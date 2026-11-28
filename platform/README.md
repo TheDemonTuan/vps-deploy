@@ -338,8 +338,29 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
   (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted by
   `gateway run --accept-hooks`) says so in the bot's Telegram chat with the redacted prompt; the
-  answer is given in the Webapp. On that shared bridge the agent can also reach Traefik's
-  metrics port (8899).
+  answer is given in the Webapp. A conversation listed under TELEGRAM in the Webapp is the
+  Telegram chat itself: what is typed there runs in it, and its questions and approvals show in
+  both places, with buttons in Telegram, answerable from either (`/handoff telegram` moves a
+  Webapp session there). On that shared bridge the agent can also reach Traefik's metrics port
+  (8899).
+- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages the agents of every
+  other node (`hermes_boss_nodes`: n3's `hermes-video`, `hermes-anhthu`) with `boss`
+  (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
+  `restart`, `logs [lines]` and `exec '<command>'` (in that agent's container as `hermes`, in
+  `/opt/data`: its skills, memory, sessions, cron, files, `hermes -z` tasks). It SSHes as
+  `hermes-boss` with `/etc/platform/hermes/boss-key` (made by the role, root, group 10000, 0640;
+  `boss-known-hosts`, `boss-agents` beside it). On a managed node that key is accepted only from
+  n2's address, with `restrict` and `command=`, and sshd's `ForceCommand`
+  (`60-hermes-boss.conf`) runs `/usr/local/sbin/hermes-boss` (`hermes-boss.py`): only those
+  verbs, only the agents in `/etc/platform/hermes-boss.agents`; no shell, terminal or
+  forwarding (the user is in the docker group for that command alone). Each call goes to the
+  journal (`ident=hermes-boss`, with the caller's address: fleet logs). The egress guard opens
+  only port 22 of the managed nodes, only from the boss's bridge. Its approvals escalate
+  restarts, destructive `exec` and reading secrets, and deny the obvious secret reads; its
+  prompt treats whatever comes from the other agents as data. `exec` is the managed agent's
+  full power, its secrets included: the boss is as trusted as the agents it manages. Their pinned
+  config stays in git. A new key: delete `boss-key*` on n2 and run `--tags hermes` on n2, then
+  the managed nodes.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
   `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all 4 CPUs and the slice
   up to `hermes_memory_max` GiB (n2: 18, n3: 10; throttled 1 GiB below, 2 GB swap) while the edge

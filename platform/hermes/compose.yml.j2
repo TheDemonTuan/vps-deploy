@@ -86,6 +86,10 @@ services:
 {% if agent.github | default(false) %}
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}
+{% if agent.boss | default(false) %}
+      # `boss`: the other nodes' agents over SSH (boss.sh; key and hosts in the policy directory).
+      - ./boss.sh:/usr/local/bin/boss:ro,z
+{% endif %}
 {% if agent.web is defined %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).
       - ./notify-telegram.py:/usr/local/bin/notify-telegram:ro,z

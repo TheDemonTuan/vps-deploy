@@ -32,7 +32,9 @@ def main() -> None:
     chat = cfg.get("TELEGRAM_HOME_CHANNEL") or cfg.get("TELEGRAM_ALLOWED_USERS", "").split(",")[0]
     kind = extra.get("kind", "")
     prompt = (extra.get("prompt") or "").strip()
-    text = f"🔔 Hermes trên web đang chờ bạn ({KINDS.get(kind, kind)}):\n{prompt[:1500]}\n\nTrả lời ở {sys.argv[1]}"
+    text = (f"🔔 Hermes trên web đang chờ bạn ({KINDS.get(kind, kind)}):\n{prompt[:1500]}\n\nTrả lời ở {sys.argv[1]}\n"
+            "Muốn trả lời ngay trên Telegram: trên web chat trong cuộc trò chuyện ở mục TELEGRAM, "
+            "hoặc gõ /handoff telegram trong phiên web.")
     body = urllib.parse.urlencode({"chat_id": chat.strip(), "text": text, "disable_web_page_preview": "true"}).encode()
     urllib.request.urlopen(f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}/sendMessage", body, timeout=10)
 

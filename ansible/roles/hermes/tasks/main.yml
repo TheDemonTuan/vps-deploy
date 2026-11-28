@@ -62,6 +62,113 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+# The boss agent (`boss: true` on hermes_boss_host) manages the agents of hermes_boss_nodes over SSH:
+# its `boss` command (boss.sh) there, user hermes-boss with ForceCommand hermes-boss.py here.
+- name: Boss agent's SSH key, host keys and agents
+  when: inventory_hostname == hermes_boss_host and hermes_boss_agent | length > 0
+  block:
+    - name: Boss key (the managed nodes let it run hermes-boss only)
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C hermes-boss@{{ edge_id }} -f /etc/platform/{{ hermes_boss_agent }}/boss-key
+      args:
+        creates: /etc/platform/{{ hermes_boss_agent }}/boss-key
+
+    - name: Boss key readable by its agent (group 10000) only
+      when: not ansible_check_mode
+      ansible.builtin.file:
+        path: /etc/platform/{{ hermes_boss_agent }}/boss-key
+        owner: root
+        group: "10000"
+        mode: "0640"
+
+    - name: The managed nodes' host keys
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: "{{ item }}"
+      loop: "{{ hermes_boss_nodes }}"
+      register: hermes_boss_host_keys
+
+    - name: Boss known hosts and agents (boss.sh)
+      ansible.builtin.copy:
+        dest: /etc/platform/{{ hermes_boss_agent }}/{{ item.file }}
+        content: "{{ item.content }}"
+        owner: root
+        group: "10000"
+        mode: "0640"
+      loop:
+        - file: boss-known-hosts
+          content: |
+            {% for r in hermes_boss_host_keys.results if r.content is defined %}
+            {{ hostvars[r.item].edge_ip }} {{ r.content | b64decode | trim }}
+            {% endfor %}
+        - file: boss-agents
+          content: |
+            {% for node in hermes_boss_nodes %}
+            {% for a in hostvars[node].hermes_agents %}
+            {{ a.name }} {{ hostvars[node].edge_ip }}
+            {% endfor %}
+            {% endfor %}
+      loop_control:
+        label: "{{ item.file }}"
+
+- name: Boss access to this node's agents (hermes-boss)
+  when: inventory_hostname in hermes_boss_nodes and hermes_boss_agent | length > 0
+  block:
+    - name: User hermes-boss (docker group; sshd forces hermes-boss.py)
+      ansible.builtin.user:
+        name: hermes-boss
+        system: true
+        create_home: false
+        home: /
+        shell: /bin/sh
+        groups: docker
+        append: true
+
+    - name: Command hermes-boss and the agents it may touch
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        src: "{{ item.src | default(omit) }}"
+        content: "{{ item.content | default(omit) }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {dest: /usr/local/sbin/hermes-boss, src: "{{ platform_src }}/hermes/hermes-boss.py", mode: "0755"}
+        - {dest: /etc/platform/hermes-boss.agents, content: "{{ hermes_agents | map(attribute='name') | join('\n') }}\n", mode: "0644"}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: The boss agent's public key
+      ansible.builtin.slurp:
+        src: /etc/platform/{{ hermes_boss_agent }}/boss-key.pub
+      delegate_to: "{{ hermes_boss_host }}"
+      register: hermes_boss_pubkey
+      failed_when: not ansible_check_mode and hermes_boss_pubkey.content is not defined
+
+    - name: It may log in only from its node's address, without a terminal or forwarding
+      ansible.builtin.copy:
+        dest: /etc/ssh/hermes-boss.keys
+        content: |
+          # ansible/roles/hermes: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
+          restrict,command="/usr/local/sbin/hermes-boss",from="{{ hostvars[hermes_boss_host].edge_ip }}" {{ hermes_boss_pubkey.content | default('') | b64decode | trim }}
+        owner: root
+        group: root
+        mode: "0644"
+      register: hermes_boss_keys
+
+    - name: "Sshd: hermes-boss runs hermes-boss.py and nothing else"
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/hermes/60-hermes-boss.conf"
+        dest: /etc/ssh/sshd_config.d/60-hermes-boss.conf
+        owner: root
+        group: root
+        mode: "0600"
+      register: hermes_boss_sshd
+
+    - name: Reload sshd for it
+      when: hermes_boss_keys.changed or hermes_boss_sshd.changed
+      ansible.builtin.shell: restorecon /etc/ssh/hermes-boss.keys /etc/ssh/sshd_config.d/60-hermes-boss.conf && /usr/sbin/sshd -t && systemctl reload sshd
+      changed_when: true
+
 - name: Look for the bot-api sidecars' Telegram app
   ansible.builtin.stat:
     path: /etc/platform/telegram-bot-api.env
@@ -213,6 +320,15 @@
     mode: "0755"
   register: hermes_gh_token
 
+- name: Boss command for the boss agent (boss)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/boss.sh"
+    dest: /opt/platform/hermes/boss.sh
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_boss_cmd
+
 - name: Nightly backup script (hermes-backup.service)
   ansible.builtin.template:
     src: "{{ platform_src }}/hermes/hermes-backup.sh.j2"
@@ -233,6 +349,7 @@
     or (hermes_render.changed and item.agent.render_offload | default(false))
     or (hermes_notify.changed and item.agent.web is defined)
     or (hermes_gh_token.changed and item.agent.github | default(false))
+    or (hermes_boss_cmd.changed and item.agent.boss | default(false))
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr

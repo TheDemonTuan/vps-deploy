@@ -19,6 +19,10 @@ table inet hermes_egress_guard {
         # An agent and its own bot-api sidecar, or Traefik on the agent's <agent>-web, if br_netfilter
         # ever sends bridged frames here. Each bridge holds one agent; its name keeps the rest below.
         iifname . oifname { {{ (hermes_agents + hermes_web_networks) | map(attribute='bridge') | map('regex_replace', '^(.*)$', '"\\1" . "\\1"') | join(', ') }} } accept
+{% for a in hermes_agents if a.boss | default(false) and hermes_boss_nodes %}
+        # The boss agent's SSH to the managed nodes' hermes-boss (boss.sh): their Hermes agents only.
+        iifname "{{ a.bridge }}" ip daddr { {{ hermes_boss_nodes | map('extract', hostvars, 'edge_ip') | join(', ') }} } tcp dport 22 accept
+{% endfor %}
         iifname "br-hermes*" meta nfproto ipv6 drop
         iifname "br-hermes*" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
         iifname "br-hermes*" ip daddr @fleet drop
