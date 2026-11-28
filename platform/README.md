@@ -351,6 +351,16 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   "still working" notices name the current step and the call count. Telegram's own defaults show
   nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
   files written in the last 10 minutes (`gateway.strict`).
+- Google Drive (`drive: <folder id>`, both video agents): `drive ls|get|put|mkdir`
+  (`platform/hermes/drive.py`, mounted at `/usr/local/bin/drive`) lists, downloads into the
+  workspace and uploads within that agent's own folder of the owner's Drive ("Hermes/hermes-video",
+  "Hermes/hermes-anhthu"); `put` refuses a name that exists. The sidecar `<agent>-drive` (rclone
+  `serve webdav` with `--drive-root-folder-id`, no cache, uid 10001, read-only root, on the
+  agent's own network) holds the token and serves that folder only: the agent never sees the
+  token and cannot reach the rest of the Drive. Anything deleted lands in Drive's trash (30
+  days). Their prompt: up or down when the user asks, never delete or overwrite. Files from
+  elsewhere in the Drive: move them, or add a shortcut, into the folder. Anh Thu sees her
+  agent's folder once the owner shares it with her.
 - Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages the agents of every
   other node (`hermes_boss_nodes`: n3's `hermes-video`, `hermes-anhthu`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
@@ -465,7 +475,12 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
   token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
-  file: rotate its bot token and keys if it is ever suspected.
+  file: rotate its bot token and keys if it is ever suspected. A Drive agent's token:
+  `/etc/platform/<agent>-drive/rclone.conf` (10001:10001 0600, never in the agent): a `[drive]`
+  remote, `type = drive`, `scope = drive` and the `token` that `rclone authorize drive` prints
+  after the owner's consent on a machine with a browser (rclone's own client id). It reaches the
+  whole Drive if read from n3: revoke "rclone" at myaccount.google.com/permissions if ever
+  suspected, then authorize again.
 - Backups: `hermes-backup.timer` (03:00 Vietnam) runs `/opt/platform/hermes/backup.sh`: a full
   `hermes backup` of each agent into `/var/lib/hermes/backups/<agent>/` (the newest two stay), then
   the compose `backup` service (rclone) copies them to R2 `hermes-backups/<agent>/`, locked for 30

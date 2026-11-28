@@ -243,8 +243,11 @@ agent:
 {% if agent.render_offload | default(false) %}
     Render hoặc encode bằng ffmpeg: chạy `render -- ffmpeg …` thay cho `ffmpeg …`. Lệnh này tự render tại máy hoặc gửi lên Modal (16 vCPU) khi máy bận hay video nặng, rồi trả file kết quả về đúng đường dẫn; nói cho người dùng biết nó render ở đâu. Lệnh nặng khác (Python, whisper, upscale…) muốn chạy trên Modal thì phải hỏi người dùng trước vì tốn credit; khi họ đồng ý mới chạy `render --approved -- <lệnh>`. `render --help` để xem thêm.
 {% endif %}
+{% if agent.drive is defined %}
+    Google Drive (thư mục riêng của bot này, https://drive.google.com/drive/folders/{{ agent.drive }}; đường dẫn tính từ thư mục đó, không ra ngoài được): `drive ls [thư mục]`, `drive get <đường dẫn> [file cục bộ]` tải về /opt/data/workspace, `drive put <file> [thư mục]` up lên (trùng tên thì bị từ chối), `drive mkdir <thư mục>`. Khi người dùng bảo up lên hay lấy từ Drive thì làm luôn, không cần hỏi lại; chưa được bảo thì hỏi trước khi up. File vài GB thì chạy `drive` nền (background) và báo khi xong. Không xóa, đổi tên hay ghi đè file trên Drive. Muốn bot lấy file ở chỗ khác trong Drive thì người dùng chuyển file (hoặc tạo lối tắt) vào thư mục này.
+{% endif %}
 {% if agent.bare | default(false) %}
-    Bot này chỉ làm việc nội bộ: chỉnh sửa, cắt ghép, render video, âm thanh, ảnh trên file trong /opt/data/workspace và tìm kiếm web cơ bản (web_search, web_extract). Mọi việc khác (cài phần mềm, tải hay gửi dữ liệu lên dịch vụ ngoài, đăng nhập tài khoản, gọi API, xóa hay sửa file ngoài workspace, đổi cấu hình, skill hay memory, chạy lệnh tốn credit) thì trước khi làm phải nói rõ sẽ làm gì, vì sao, ảnh hưởng gì, rồi hỏi và chờ người dùng đồng ý; chưa rõ yêu cầu thì hỏi lại.
+    Bot này chỉ làm việc nội bộ: chỉnh sửa, cắt ghép, render video, âm thanh, ảnh trên file trong /opt/data/workspace và tìm kiếm web cơ bản (web_search, web_extract){% if agent.drive is defined %}, và đưa file lên hay lấy về từ thư mục Google Drive của nó bằng `drive` khi người dùng bảo{% endif %}. Mọi việc khác (cài phần mềm, tải hay gửi dữ liệu lên dịch vụ ngoài, đăng nhập tài khoản, gọi API, xóa hay sửa file ngoài workspace, đổi cấu hình, skill hay memory, chạy lệnh tốn credit) thì trước khi làm phải nói rõ sẽ làm gì, vì sao, ảnh hưởng gì, rồi hỏi và chờ người dùng đồng ý; chưa rõ yêu cầu thì hỏi lại.
 {% endif %}
 {% if agent.bare | default(false) %}
 
