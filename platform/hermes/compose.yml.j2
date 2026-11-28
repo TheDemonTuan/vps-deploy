@@ -1,6 +1,6 @@
 # Hermes Agent (Nous Research): one container per Telegram bot, each with its own state, policy,
-# secrets and network, listed in host_vars `hermes_agents` (n3). Rendered by the hermes role to
-# /opt/platform/hermes/compose.yml; from there:   docker compose up -d
+# secrets and network, listed in host_vars `hermes_agents` (n2: coding, n3: video). Rendered by
+# the hermes role to /opt/platform/hermes/compose.yml; from there:   docker compose up -d
 # Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
 # code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
 # No published port.
@@ -21,8 +21,8 @@ x-agent: &agent
   cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
   security_opt: [no-new-privileges:true]
   pids_limit: 2048
-  # No limit of its own: every agent and sidecar shares hermes.slice (platform/hermes/hermes.slice),
-  # which may use all 4 CPUs and up to 10 GB while the edge is idle, and yields to it when both are busy.
+  # No limit of its own: every agent and sidecar of the node shares hermes.slice (hermes.slice.j2):
+  # all CPUs and up to hermes_memory_max GiB while the edge is idle; it yields when both are busy.
   cgroup_parent: hermes.slice
   # Under memory pressure the kernel kills an agent's process, never the edge's.
   oom_score_adj: 500

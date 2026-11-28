@@ -99,14 +99,23 @@
     mode: "0644"
   notify: Reload Hermes egress guard
 
-- name: Egress guard, shared resource slice, media prune and backup units
+- name: Egress guard, media prune and backup units
   ansible.builtin.copy:
     src: "{{ platform_src }}/hermes/{{ item }}"
     dest: /etc/systemd/system/{{ item }}
     owner: root
     group: root
     mode: "0644"
-  loop: [hermes-egress-guard.service, hermes.slice, hermes-media-prune.service, hermes-media-prune.timer, hermes-backup.service, hermes-backup.timer]
+  loop: [hermes-egress-guard.service, hermes-media-prune.service, hermes-media-prune.timer, hermes-backup.service, hermes-backup.timer]
+  notify: Reload systemd for Hermes
+
+- name: Shared resource slice (hermes_memory_max)
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/hermes.slice.j2"
+    dest: /etc/systemd/system/hermes.slice
+    owner: root
+    group: root
+    mode: "0644"
   notify: Reload systemd for Hermes
 
 # The slice's limits must be loaded before a container joins it.
@@ -194,8 +203,9 @@
   register: hermes_bare
   changed_when: "'created' in hermes_bare.stdout"
 
+# An agent moved to another node is removed here; its volume stays until removed by hand.
 - name: Hermes containers
-  ansible.builtin.command: docker compose up -d
+  ansible.builtin.command: docker compose up -d --remove-orphans
   args:
     chdir: /opt/platform/hermes
   register: hermes_up

@@ -1,17 +1,6 @@
-# Hermes agents (platform/hermes): x86-64 with 16 GB, the node with the most room beside its edge share.
-# One Telegram bot each. name: container and /etc/platform/<name>/ (policy, secrets); volume:
-# Docker volume hermes_<volume>; bridge (at most 15 characters, br-hermes*) and subnet: its own
-# network; provider/model: default model (providers in platform/hermes/config.yaml.j2);
-# fallback: false = no automatic fallback; bot_api: a telegram-bot-api sidecar for 2 GB files;
-# bare: its user sets it up from scratch: no Hermes bundled skills (only hermes-agent), only video
-# and web tools, and only the models, the sidecar, who may chat, secret redaction and the language
-# are pinned; omniroute_quota: reads OmniRoute account quotas (OMNIROUTE_QUOTA_KEY in its .env);
-# render_offload: `render` sends heavy ffmpeg renders to Modal (RENDER_* in its .env); fleet_read:
-# read-only fleet metrics and logs (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md);
-# github: git and the GitHub API with the owner's token (GITHUB_PAT in its .env).
+# Hermes agents (fields: group_vars/edge.yml): the video agents, x86 with 16 GB; heavy renders go
+# to Modal (`render`).
 hermes_agents:
-  # The owner's coding agent, @tdt_hermes_n3_bot.
-  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, omniroute_quota: true, fleet_read: true, github: true}
   # The owner's video edit/render agent, @tdt_hermes_video_bot.
   - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: omniroute-claude, model: cc/claude-opus-5-5, bot_api: true, bare: true, render_offload: true}
   # Anh Thu's video agent (her skills, her OmniRoute key), @tdt_hermes_anhthu_bot. Gemini Flash

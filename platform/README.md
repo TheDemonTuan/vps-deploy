@@ -303,16 +303,17 @@ How it fits together (`platform/monitor/compose.yml`):
 Not covered: alert rules (alerts stay with the edge cron, `peer.sh` and CrowdSec on Telegram;
 UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs data source).
 
-## Hermes agents (n3)
+## Hermes agents (n2, n3)
 
 [Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per Telegram bot,
-listed in `hermes_agents` in the node's `host_vars` (n3):
+listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
+`ansible/group_vars/edge.yml`):
 
-| Agent | Bot | Who may chat | Default model | OmniRoute key |
-|---|---|---|---|---|
-| `hermes` (coding) | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
-| `hermes-video` (video edit/render) | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
-| `hermes-anhthu` (video, her skills) | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
+| Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
+|---|---|---|---|---|---|
+| `hermes` (coding) | n2 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
+| `hermes-video` (video edit/render) | n3 | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
+| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
 
 `hermes` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
@@ -323,16 +324,19 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
-- Resources: no per-container limit. Every agent, sidecar and the backup share `hermes.slice`
-  (`platform/hermes/hermes.slice`): one agent may use all 4 CPUs and the slice up to 10 GB (throttled
-  above 9 GB, 2 GB swap) while the edge is idle; when both are busy the edge (`system.slice`) gets
-  four times their CPU share, and under memory pressure the kernel kills an agent's process first
-  (`oom_score_adj: 500`).
+- Resources: no per-container limit. Every agent, sidecar and the backup of a node share
+  `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all 4 CPUs and the slice
+  up to `hermes_memory_max` GiB (n2: 18, n3: 10; throttled 1 GiB below, 2 GB swap) while the edge
+  is idle; when both are busy the edge (`system.slice`) gets four times their CPU share, and
+  under memory pressure the kernel kills an agent's process first (`oom_score_adj: 500`). The
+  coding agent is alone on n2 (ARM64 like n1 and CI), so its builds and tests never wait for a
+  render; per core n2 is about 1.7 times slower than n3.
 - Tools: the video agents (`bare: true`) have only shell, files, code, web search/extract, the
   browser, vision, video analysis, their own skills and memory, todo and clarify on Telegram (no
   cron jobs, subagents, connections, image or speech generation, computer use). `hermes` has all
   of them, reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
-  key `hermes-n3-quota`: read-only, Models endpoint only, n3's IP only) and queries the fleet's
+  key `hermes-n3-quota`: read-only, Models endpoint only; its stored IP allow list (n3's, which
+  the dashboard cannot edit) is not enforced by OmniRoute) and queries the fleet's
   metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
   `github: true` it works on every repo of the owner's: fine-grained token "hermes-n3 (coding
   bot)" (all repositories: contents, issues and pull requests read/write; no administration,
@@ -394,7 +398,8 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   days and deleted after 35 (`cloudflare/tofu/r2.tf`). A failure goes to the alert chat.
   `/etc/platform/hermes-backup.env` (root 0600): `RCLONE_CONFIG_R2_ENDPOINT`,
   `RCLONE_CONFIG_R2_ACCESS_KEY_ID`, `RCLONE_CONFIG_R2_SECRET_ACCESS_KEY` (token
-  `hermes-backups-n3`: objects of `hermes-backups`, n3's IP). Restore an agent:
+  `hermes-backups-n2`, `hermes-backups-n3`: objects of `hermes-backups`, that node's IP). Restore
+  an agent:
 
   ```sh
   cd /opt/platform/hermes
@@ -410,6 +415,15 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
 - Another agent: a BotFather bot, an OmniRoute key, its `.env`, then an entry in `hermes_agents`
   with its own bridge name (at most 15 characters, `br-hermes*`) and a free `/28` in
   172.31.248.0/24.
+- Moving an agent to another node (`hermes` went from n3 to n2): its `.env` and a
+  `hermes-backup.env` (an R2 token for that node's IP) on the new node, its entry in the new
+  node's `host_vars`; `docker stop <agent>` on the old
+  node, `--tags hermes` on the new one (starts it on an empty volume), `docker stop <agent>` there,
+  copy the volume through the workstation (`docker run --rm -v hermes_<volume>:/opt/data:ro
+  --entrypoint tar <image> -C /opt/data -cz .` into an emptied `… -xz` on the new node, as root),
+  `docker start <agent>`, then `--tags hermes` on the old node (it removes the container) and
+  remove the old volume and `/etc/platform/<agent>`. Native packages built for the other CPU in
+  its workspace need a reinstall.
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.
 
