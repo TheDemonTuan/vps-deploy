@@ -300,15 +300,37 @@ listed in `hermes_agents` in the node's `host_vars` (n3):
 | `hermes-anhthu` (video, her skills) | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
 
 `hermes` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
-`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model`
-switches a chat to any OmniRoute model. A bot ignores everyone not in `TELEGRAM_ALLOWED_USERS`
-(its gateway logs `Unauthorized user: <id>`).
+`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
+the pinned providers only: Claude (opus, sonnet, haiku 5-5), GPT (Codex) and Gemini. A bot ignores
+everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
-  directory and no published port, and limits of 2 CPU and 4 GB each. Code goes in
-  `/opt/data/workspace`.
+  directory and no published port. Code goes in `/opt/data/workspace`.
+- Resources: no per-container limit. Every agent, sidecar and the backup share `hermes.slice`
+  (`platform/hermes/hermes.slice`): one agent may use all 4 CPUs and the slice up to 10 GB (throttled
+  above 9 GB, 2 GB swap) while the edge is idle; when both are busy the edge (`system.slice`) gets
+  four times their CPU share, and under memory pressure the kernel kills an agent's process first
+  (`oom_score_adj: 500`).
+- Tools: the video agents (`bare: true`) have only shell, files, code, web search/extract, the
+  browser, vision, video analysis, their own skills and memory, todo and clarify on Telegram (no
+  cron jobs, subagents, connections, image or speech generation, computer use). `hermes` has all
+  of them and reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
+  key `hermes-n3-quota`: read-only, Models endpoint only, n3's IP only).
+- Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
+  (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
+  Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
+  of that agent runs, the video is 4K or n3 would need more than 2 minutes (it does 1080p x264
+  medium at about 2x real time). The files travel through R2 bucket `hermes-render` (deleted when
+  the job ends, by R2 after a day) and come back to the paths the command names; a Modal or R2
+  failure renders on n3. Other commands go to Modal only with `--approved`, after the user agreed
+  in chat. Modal workspace `thedemontuan` (Starter, signed in with GitHub): its usage limit is the
+  hard cap ($1 a month of credits until a payment method is added; then set the usage limit to
+  $30, the monthly credits). GPU functions need that payment method. Redeploy after a change:
+  `modal deploy platform/hermes/render/app.py` (API token in the workstation's `~/.modal.toml`).
+  Modal secret `hermes-render-r2` holds R2 token `hermes-render-modal` (bucket `hermes-render`
+  only, no IP filter: Modal's addresses change).
 - Video agents (`bot_api: true`) have a `telegram-bot-api --local` sidecar (`<agent>-bot-api`)
   on their own bridge. Telegram files go up to 2 GB both ways (the public Bot API stops at 20 MB
   in, 50 MB out). The sidecar runs as uid 10000 like its agent and keeps its data in
@@ -321,10 +343,11 @@ switches a chat to any OmniRoute model. A bot ignores everyone not in `TELEGRAM_
   tunnel), other bridges and containers, private and link-local ranges, every fleet node's
   `edge_ip`, SMTP and IPv6. The public internet stays open (npm, PyPI, GitHub, docs).
 - Vietnamese: `display.language: vi` with `platform/hermes/locales/vi.yaml` (mounted read-only at
-  `/opt/data/locales/vi.yaml`; machine-translated from the image's `locales/en.yaml`, only what
-  Telegram shows; missing keys stay English; re-check after an upgrade) and
+  `/opt/data/locales/vi.yaml`; every string of the image's `locales/en.yaml` machine-translated,
+  then reviewed for placeholders, markup and terms; re-check after an upgrade) and
   `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
-  on them.
+  on them. `hermes` shows 15 everyday commands in Telegram's menu (written once into its own
+  `config.yaml`; the managed scope cannot set the menu); the video agents keep Hermes' default.
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
   It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
   the agent's own config. It pins models, smart approvals (flagged commands are denied in cron
@@ -335,16 +358,37 @@ switches a chat to any OmniRoute model. A bot ignores everyone not in `TELEGRAM_
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
-  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`. An agent can
-  still read its own file: rotate its bot token and key if it is ever suspected.
+  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
+  `OMNIROUTE_QUOTA_KEY`, the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal proxy token
+  "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
+  token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
+  file: rotate its bot token and keys if it is ever suspected.
+- Backups: `hermes-backup.timer` (03:00 Vietnam) runs `/opt/platform/hermes/backup.sh`: a full
+  `hermes backup` of each agent into `/var/lib/hermes/backups/<agent>/` (the newest two stay), then
+  the compose `backup` service (rclone) copies them to R2 `hermes-backups/<agent>/`, locked for 30
+  days and deleted after 35 (`cloudflare/tofu/r2.tf`). A failure goes to the alert chat.
+  `/etc/platform/hermes-backup.env` (root 0600): `RCLONE_CONFIG_R2_ENDPOINT`,
+  `RCLONE_CONFIG_R2_ACCESS_KEY_ID`, `RCLONE_CONFIG_R2_SECRET_ACCESS_KEY` (token
+  `hermes-backups-n3`: objects of `hermes-backups`, n3's IP). Restore an agent:
+
+  ```sh
+  cd /opt/platform/hermes
+  docker compose run --rm backup lsf r2:hermes-backups/<agent>/   # pick a zip
+  docker compose run --rm -v /var/lib/hermes/backups/<agent>:/restore backup copy r2:hermes-backups/<agent>/<zip> /restore
+  docker cp /var/lib/hermes/backups/<agent>/<zip> <agent>:/tmp/ && docker exec <agent> chown hermes /tmp/<zip>
+  docker exec -u hermes <agent> hermes import --force /tmp/<zip> && docker restart <agent>
+  ```
+
+- `hermes-media-prune.timer` (daily) deletes what the bot-api sidecars received after a day
+  (Hermes copies it on arrival) and Hermes' media cache (`cache/{videos,documents,images,audio}`)
+  after 30 days; workspaces are never touched.
 - Another agent: a BotFather bot, an OmniRoute key, its `.env`, then an entry in `hermes_agents`
   with its own bridge name (at most 15 characters, `br-hermes*`) and a free `/28` in
   172.31.248.0/24.
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.
 
-Not covered: backups of the agent volumes (sessions, memory, skills), access to the other nodes,
-and a GitHub token.
+Not covered: access to the other nodes and a GitHub token for `hermes`.
 
 ## Publish content (mc-hub `import`)
 

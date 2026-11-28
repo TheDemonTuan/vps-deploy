@@ -9,22 +9,40 @@ timezone: Asia/Ho_Chi_Minh
 # Models: all through OmniRoute, one key in /etc/platform/{{ agent.name }}/.env. Its HERMES_PROVIDER_*_API_KEY
 # name is what Hermes strips from every shell and script it spawns; a key_env named only here (the
 # managed scope) would not be. /model switches a chat; the default and the fallbacks stay here.
+# /model lists exactly these models (discover_models: false): OmniRoute's /v1/models has 800+.
 providers:
   omniroute-claude:
+    name: Claude
     api: https://omniroute-api.tuannguyenviet.site
     key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
     transport: anthropic_messages
+    discover_models: false
     models:
       cc/claude-opus-5-5: {context_length: 500000}
       cc/claude-sonnet-5-5: {context_length: 500000}
+      cc/claude-haiku-5-5: {context_length: 500000}
   omniroute-codex:
+    name: GPT (Codex)
     api: https://omniroute-api.tuannguyenviet.site/v1
     key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
     transport: codex_responses
+    discover_models: false
+    models:
+      cx/gpt-6.2-sol: {context_length: 500000}
+      cx/gpt-6.2-astra: {context_length: 500000}
+      cx/gpt-6.1-terra: {context_length: 500000}
+      cx/gpt-6-luna: {context_length: 500000}
   omniroute:
+    name: Gemini
     api: https://omniroute-api.tuannguyenviet.site/v1
     key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
     transport: chat_completions
+    discover_models: false
+    models:
+      agy/gemini-3.8-flash-high: {}
+      agy/gemini-3.8-flash-medium: {}
+      agy/gemini-3.8-flash-low: {}
+      agy/gemini-pro-agent: {}
 model:
   provider: custom:{{ agent.provider }}
   default: {{ agent.model }}
@@ -52,13 +70,17 @@ auxiliary:
   vision:
     provider: omniroute
     model: agy/gemini-3.8-flash-medium
+{% if not agent.bare | default(false) %}
 # Compact long chats at 200K tokens rather than half the 500K window: faster, steadier turns.
 compression:
   threshold_tokens: 200000
+{% endif %}
 
-# Commands run in this container (the container is the boundary); the approval checks stay on.
+# Commands run in this container (the container is the boundary).
 terminal:
   backend: local
+{% if not agent.bare | default(false) %}
+# The approval checks stay on.
 approvals:
   mode: smart
   timeout: 300
@@ -90,6 +112,7 @@ skills:
   guard_agent_created: true
 memory:
   write_approval: true
+{% endif %}
 
 security:
   redact_secrets: true
@@ -110,6 +133,20 @@ agent:
     Giữ nguyên tiếng Anh cho mã nguồn, lệnh, đường dẫn, tên file, tên model và thông báo lỗi trích dẫn.
 {% if agent.bot_api | default(false) %}
     Bot này chạy qua telegram-bot-api local: nhận và gửi file tới 2 GB, không bị giới hạn 20/50 MB, nên đừng nén hay cắt video chỉ để vừa giới hạn đó.
+{% endif %}
+{% if agent.omniroute_quota | default(false) %}
+    Hạn mức OmniRoute (các tài khoản Claude, Codex, Gemini): `curl -s -H "Authorization: Bearer $OMNIROUTE_QUOTA_KEY" https://omniroute-api.tuannguyenviet.site/v1/me/status`; trong `accountQuotas[]`: provider (claude = Claude, codex = GPT/Codex, agy = Gemini và các model Antigravity), label (tài khoản), quotas.<cửa sổ hoặc model>.remainingPercentage (% còn lại) và resetAt (giờ UTC, đổi sang giờ Việt Nam khi trả lời). Chi tiết theo model: `/v1/me/quota/<provider>`. Key này chỉ đọc được hạn mức, không gọi model được.
+{% endif %}
+{% if agent.render_offload | default(false) %}
+    Render hoặc encode bằng ffmpeg: chạy `render -- ffmpeg …` thay cho `ffmpeg …`. Lệnh này tự render tại máy hoặc gửi lên Modal (16 vCPU) khi máy bận hay video nặng, rồi trả file kết quả về đúng đường dẫn; nói cho người dùng biết nó render ở đâu. Lệnh nặng khác (Python, whisper, upscale…) muốn chạy trên Modal thì phải hỏi người dùng trước vì tốn credit; khi họ đồng ý mới chạy `render --approved -- <lệnh>`. `render --help` để xem thêm.
+{% endif %}
+{% if agent.bare | default(false) %}
+
+# Video edit/render and web data only: shell (ffmpeg and the user's own tools), files, scripts,
+# web search/extract and a browser, looking at images and video, the user's skills and memory.
+# No cron jobs, subagents, connections, image/speech generation or computer use.
+platform_toolsets:
+  telegram: [terminal, file, code_execution, web, browser, vision, video, skills, memory, session_search, todo, clarify]
 {% endif %}
 {% if agent.bot_api | default(false) %}
 

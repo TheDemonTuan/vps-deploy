@@ -21,9 +21,11 @@ x-agent: &agent
   cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
   security_opt: [no-new-privileges:true]
   pids_limit: 2048
-  # Three agents at their limit plus the edge stay under n3's 15 GB.
-  cpus: 2
-  mem_limit: 4g
+  # No limit of its own: every agent and sidecar shares hermes.slice (platform/hermes/hermes.slice),
+  # which may use all 4 CPUs and up to 10 GB while the edge is idle, and yields to it when both are busy.
+  cgroup_parent: hermes.slice
+  # Under memory pressure the kernel kills an agent's process, never the edge's.
+  oom_score_adj: 500
   # Chromium (browser tool, video renders) needs more than Docker's 64 MB.
   shm_size: 1g
   logging: &logging
@@ -45,6 +47,7 @@ x-bot-api: &bot-api
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   pids_limit: 256
+  cgroup_parent: hermes.slice
   mem_limit: 512m
   logging: *logging
 services:
@@ -62,6 +65,10 @@ services:
       # Vietnamese UI strings (display.language: vi): Hermes accepts a language only from its
       # built-in list or $HERMES_HOME/locales, not from the image's locales directory.
       - ./vi.yaml:/opt/data/locales/vi.yaml:ro,z
+{% if agent.render_offload | default(false) %}
+      # `render -- ffmpeg …`: n3 or Modal, whichever fits (render/render.py, RENDER_* in its .env).
+      - ./render.py:/usr/local/bin/render:ro,z
+{% endif %}
 {% if agent.bot_api | default(false) %}
       - /var/lib/hermes/{{ agent.name }}-bot-api:/var/lib/telegram-bot-api:ro,z
     depends_on: [{{ agent.name }}-bot-api]
@@ -77,6 +84,31 @@ services:
     networks: [{{ agent.name }}]
 {% endif %}
 {% endfor %}
+  # Run by backup.sh (hermes-backup.timer), never by `up`: copies the agents' nightly backups to R2.
+  # /etc/platform/hermes-backup.env (root 0600): RCLONE_CONFIG_R2_ENDPOINT, RCLONE_CONFIG_R2_ACCESS_KEY_ID,
+  # RCLONE_CONFIG_R2_SECRET_ACCESS_KEY (account token hermes-backups-n3: objects of hermes-backups, n3's IP).
+  backup:
+    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    profiles: [backup]
+    user: "10000:10000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cgroup_parent: hermes.slice
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    env_file: /etc/platform/hermes-backup.env
+    environment:
+      HOME: /tmp
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+    # Every backup has a new name, so copy only adds (R2's lock refuses overwrites anyway); .* = unfinished.
+    command: [copy, /backups, "r2:hermes-backups", --exclude, ".*", --size-only, --fast-list, --stats-one-line, -v]
+    volumes:
+      - /var/lib/hermes/backups:/backups:ro,z
+    logging: *logging
 volumes:
 {% for agent in hermes_agents %}
   {{ agent.volume }}:

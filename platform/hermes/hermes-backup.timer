@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up the Hermes agents to R2 nightly
+
+# 03:00 in Vietnam, when its users sleep.
+[Timer]
+OnCalendar=*-*-* 20:00:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Prune old Telegram media of the Hermes agents (platform/hermes)
+
+# The bot-api sidecars keep every file a bot receives forever; Hermes copies it into its own cache on
+# arrival, so their copy goes after a day. Hermes' own media cache (what users sent and got) goes
+# after 30 days; the agents' workspaces are never touched.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find /var/lib/hermes -mindepth 3 -type f -path '/var/lib/hermes/*-bot-api/*/*' ! -name '*.binlog' -mtime +0 -delete
+ExecStart=/usr/bin/sh -c 'for d in /var/lib/docker/volumes/hermes_*/_data/cache; do [ -d "$d" ] && find "$d/videos" "$d/documents" "$d/images" "$d/audio" -type f -mtime +29 -delete 2>/dev/null; done; exit 0'

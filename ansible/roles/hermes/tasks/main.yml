@@ -40,6 +40,16 @@
     fail_msg: "write /etc/platform/telegram-bot-api.env on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
   when: hermes_bot_api_env is not skipped
 
+- name: Look for the backup's R2 token
+  ansible.builtin.stat:
+    path: /etc/platform/hermes-backup.env
+  register: hermes_backup_env
+
+- name: Backups need /etc/platform/hermes-backup.env first
+  ansible.builtin.assert:
+    that: hermes_backup_env.stat.exists
+    fail_msg: "write /etc/platform/hermes-backup.env on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+
 - name: Bot-api sidecar data root
   ansible.builtin.file:
     path: /var/lib/hermes
@@ -47,6 +57,14 @@
     owner: root
     group: root
     mode: "0755"
+
+- name: Nightly backups (written by root, uploaded by rclone as 10000)
+  ansible.builtin.file:
+    path: /var/lib/hermes/backups
+    state: directory
+    owner: "10000"
+    group: "10000"
+    mode: "0700"
 
 - name: Bot-api sidecar data (written by the sidecar, read by its agent; both uid 10000)
   ansible.builtin.file:
@@ -81,15 +99,17 @@
     mode: "0644"
   notify: Reload Hermes egress guard
 
-- name: Egress guard unit
+- name: Egress guard, shared resource slice, media prune and backup units
   ansible.builtin.copy:
-    src: "{{ platform_src }}/hermes/hermes-egress-guard.service"
-    dest: /etc/systemd/system/hermes-egress-guard.service
+    src: "{{ platform_src }}/hermes/{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
     owner: root
     group: root
     mode: "0644"
+  loop: [hermes-egress-guard.service, hermes.slice, hermes-media-prune.service, hermes-media-prune.timer, hermes-backup.service, hermes-backup.timer]
   notify: Reload systemd for Hermes
 
+# The slice's limits must be loaded before a container joins it.
 - name: Flush Hermes guard handlers
   ansible.builtin.meta: flush_handlers
 
@@ -98,6 +118,13 @@
     name: hermes-egress-guard.service
     enabled: true
     state: started
+
+- name: Media prune and backup timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [hermes-media-prune.timer, hermes-backup.timer]
 
 - name: Hermes Compose project directory
   ansible.builtin.file:
@@ -116,13 +143,31 @@
     mode: "0644"
   register: hermes_locale
 
-# Hermes reads its managed scope and locales at start; a running chat of that agent is cut off.
-- name: Restart agents whose managed settings or UI strings changed
+- name: Render command for render_offload agents (n3 or Modal)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/render/render.py"
+    dest: /opt/platform/hermes/render.py
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_render
+
+- name: Nightly backup script (hermes-backup.service)
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/hermes-backup.sh.j2"
+    dest: /opt/platform/hermes/backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+# Hermes reads its managed scope and locales at start, a bind-mounted file is replaced by a new one;
+# a running chat of that agent is cut off.
+- name: Restart agents whose managed settings, UI strings or render command changed
   ansible.builtin.command: docker restart {{ item.agent.name }}
   loop: "{{ hermes_settings.results }}"
   loop_control:
     label: "{{ item.agent.name }}"
-  when: item.changed or hermes_locale.changed
+  when: item.changed or hermes_locale.changed or (hermes_render.changed and item.agent.render_offload | default(false))
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr
@@ -135,9 +180,56 @@
     group: root
     mode: "0644"
 
+# Before an agent's first start: Hermes seeds its bundled skills on every boot unless this marker
+# (hermes profile create --no-skills) exists; with it only hermes-agent. Creates the volume if new.
+- name: Bare agents get no bundled skills
+  ansible.builtin.command: >-
+    docker compose run --rm --no-deps -T --entrypoint sh {{ item.name }} -c
+    'f=/opt/data/.no-bundled-skills; [ -e "$f" ] || { touch "$f" && chown 10000:10000 "$f" && echo created; }'
+  args:
+    chdir: /opt/platform/hermes
+  loop: "{{ hermes_agents | selectattr('bare', 'defined') | selectattr('bare') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_bare
+  changed_when: "'created' in hermes_bare.stdout"
+
 - name: Hermes containers
   ansible.builtin.command: docker compose up -d
   args:
     chdir: /opt/platform/hermes
   register: hermes_up
   changed_when: hermes_up.stderr is search('Creat|Recreat|Start')
+
+# The 15 everyday commands in the Telegram menu instead of the first 60 of 108 (the rest still
+# work when typed). Hermes reads command_menu from the agent's own config.yaml only, not the
+# managed scope, so it is written there once and the agent may change it. Bare agents keep the default.
+- name: Short Telegram menu for agents set up here
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - hermes
+      - "{{ item.name }}"
+      - sh
+      - -c
+      - >-
+        grep -q '^ *command_menu:' /opt/data/config.yaml && exit 0;
+        hermes config set platforms.telegram.extra.command_menu.priority_mode replace >/dev/null &&
+        hermes config set platforms.telegram.extra.command_menu.max_commands 15 >/dev/null &&
+        hermes config set platforms.telegram.extra.command_menu.priority
+        '[help, new, stop, status, model, resume, sessions, retry, undo, approve, deny, skills, memory, usage, commands]' >/dev/null &&
+        echo set
+  loop: "{{ hermes_agents | rejectattr('bare', 'defined') | list + hermes_agents | selectattr('bare', 'defined') | rejectattr('bare') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_menu
+  changed_when: "'set' in hermes_menu.stdout"
+
+- name: Restart agents whose menu was just written
+  ansible.builtin.command: docker restart {{ item.item.name }}
+  loop: "{{ hermes_menu.results | selectattr('changed') }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  changed_when: true
