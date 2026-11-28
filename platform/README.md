@@ -343,6 +343,10 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   both places, with buttons in Telegram, answerable from either (`/handoff telegram` moves a
   Webapp session there). On that shared bridge the agent can also reach Traefik's metrics port
   (8899).
+- Telegram progress (every agent, `display.platforms.telegram` in `config.yaml.j2`): each step of
+  a turn (command, file, search; 40-character preview) shows in one message edited as it goes,
+  and the busy and "still working" notices name the current step and the call count. Telegram's
+  own defaults show nothing but "typing".
 - Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages the agents of every
   other node (`hermes_boss_nodes`: n3's `hermes-video`, `hermes-anhthu`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,

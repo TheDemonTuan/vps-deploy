@@ -161,6 +161,12 @@ unauthorized_dm_behavior: ignore
 # Vietnamese: the app's own messages (locales/vi.yaml) and the agent's replies.
 display:
   language: vi
+  platforms:
+    telegram:
+      # Telegram's own defaults are off and terse: show each step in one edited bubble
+      # (40-char previews), and the step and its count in the busy and heartbeat notices.
+      tool_progress: all
+      busy_ack_detail: true
 agent:
   reasoning_overrides:
 {% for base, levels in efforts.items() %}
