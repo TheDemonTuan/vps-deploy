@@ -419,8 +419,10 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   `hermes-backup.env` (an R2 token for that node's IP) on the new node, its entry in the new
   node's `host_vars`; `docker stop <agent>` on the old
   node, `--tags hermes` on the new one (starts it on an empty volume), `docker stop <agent>` there,
-  copy the volume through the workstation (`docker run --rm -v hermes_<volume>:/opt/data:ro
-  --entrypoint tar <image> -C /opt/data -cz .` into an emptied `… -xz` on the new node, as root),
+  copy the volume through the workstation (`docker run --rm --log-driver none -v
+  hermes_<volume>:/opt/data:ro --entrypoint tar <image> -C /opt/data -cz .` into an emptied `… -xz`
+  on the new node, as root; without `--log-driver none` Docker logs the whole archive and Fluent
+  Bit ships it),
   `docker start <agent>`, then `--tags hermes` on the old node (it removes the container) and
   remove the old volume and `/etc/platform/<agent>`. Native packages built for the other CPU in
   its workspace need a reinstall.

@@ -104,7 +104,8 @@ services:
       - /var/log/journal:/var/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
       - fluent-bit-state:/state
-    mem_limit: 128m
+    # fluent-bit.conf keeps about 32 MB of chunks in memory; 28 MiB idle.
+    mem_limit: 256m
   victoriametrics:
     <<: *hardening
     profiles: [hub]
