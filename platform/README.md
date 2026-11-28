@@ -227,6 +227,11 @@ the nodes' `opc` keys); CI only lints it.
    ansible-playbook site.yml
    ```
 
+   Run it on every node at once (not `--limit` the new one first): the new node's SSH tunnels
+   to the LAPI node fail until that node lists its keys, and CrowdSec bans it there for
+   `ssh-slow-bf` (n4: every node's port 22 timed out). Lift that with `cscli decisions delete -i
+   <its address>` on the LAPI node; its fleet whitelist then keeps it from coming back.
+
    Shared secrets (alert bot, the Worker's `NODE_KEY`, R2 keys, origin certificates, the
    monitoring service token, GHCR login, app runtime env) are copied from `secrets_source`
    (`group_vars/edge.yml`) to a node that lacks them, never overwritten and never on the
