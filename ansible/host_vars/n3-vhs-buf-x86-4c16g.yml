@@ -8,7 +8,7 @@
 # are pinned; omniroute_quota: reads OmniRoute account quotas (OMNIROUTE_QUOTA_KEY in its .env);
 # render_offload: `render` sends heavy ffmpeg renders to Modal (RENDER_* in its .env); fleet_read:
 # read-only fleet metrics and logs (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md);
-# github: reads the owner's GitHub repos with a read-only token (GITHUB_PAT in its .env).
+# github: git and the GitHub API with the owner's token (GITHUB_PAT in its .env).
 hermes_agents:
   # The owner's coding agent, @tdt_hermes_n3_bot.
   - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, omniroute_quota: true, fleet_read: true, github: true}
