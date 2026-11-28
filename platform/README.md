@@ -473,7 +473,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`)
+  `OMNIROUTE_CLAUDE_CODE_KEY` (key `hermes-claude-code`: Models `cc/*` only, IP allow list n2's
+  address; the Claude Code CLI in its volume reads it through `apiKeyHelper`), `hermes` the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
