@@ -10,6 +10,18 @@
     name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
     state: present
 
+# Docker's NAT chains go through firewalld's direct rules, which need the iptables binary; a cloud
+# image without it (n4) fails Docker's start with "INVALID_IPV: 'ipv4' is not a valid backend".
+# firewalld finds it only when it starts again.
+- name: Iptables for firewalld's direct rules
+  ansible.builtin.dnf:
+    name: iptables-nft
+    state: present
+  notify: Restart firewalld
+
+- name: Firewalld has iptables before Docker starts
+  ansible.builtin.meta: flush_handlers
+
 - name: Docker daemon settings (read at the next Docker start; never restarted from here)
   ansible.builtin.copy:
     src: "{{ platform_src }}/base/docker-daemon.json"

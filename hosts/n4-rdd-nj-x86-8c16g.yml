@@ -1,0 +1,39 @@
+version: 1
+host: n4-rdd-nj-x86-8c16g
+# ReadyDedis (cloud.readydedis.com), New Jersey DC1, AlmaLinux 10.2 x86-64 (GenericCloud image,
+# opc and the rest of "Add a node" step 1 from cloud-init user data), 8 vCPU (EPYC Rome), 16 GB,
+# 200 GB NVMe. Balanced apps; about twice n3's throughput on all cores (openssl sha256 -multi).
+platform: linux/amd64
+ssh:
+  address: 193.25.214.107
+  port: 22
+  fingerprint: SHA256:CyM0LxtzRFoUu6IbnViNgj4abujLeVXL9Dvhc03PRsc
+  host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0xHimzl/glSzbND5JdcmQ+c2bqvWNlgt3HL1BgeJMX
+traefik:
+  container: edge-traefik
+  dynamic_dir: /opt/platform/edge/dynamic
+  mount: /etc/traefik/dynamic
+# New Jersey: shares the readers nearest the US East coast (the Americas, Europe) with n3.
+edge:
+  id: n4
+  tunnel: 4cf5a269-246c-4012-8317-fa364ebd20a9
+  weight: 0
+  location: [40.74, -74.17]
+apps:
+  mc-hub:
+    # Same bindings as on n1: the edge load balancer serves both hosts from either node.
+    api_host: thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: tuannguyenviet.site
+    work_dir: /opt/mc-hub
+    compose_project: mc-hub
+    edge_network: edge-mc-hub
+    route_name: mc-hub.yml
+  mc-hub-api:
+    api_host: api.thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: minecraft-api.tuannguyenviet.site
+    work_dir: /opt/mc-hub-api
+    compose_project: mc-hub-api
+    edge_network: edge-mc-hub-api
+    route_name: mc-hub-api.yml
