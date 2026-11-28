@@ -17,7 +17,7 @@ traefik:
 edge:
   id: n4
   tunnel: 4cf5a269-246c-4012-8317-fa364ebd20a9
-  weight: 0
+  weight: 60
   location: [40.74, -74.17]
 apps:
   mc-hub:
