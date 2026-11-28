@@ -73,6 +73,10 @@ services:
       GIT_CONFIG_KEY_2: user.email
       GIT_CONFIG_VALUE_2: 362332754+tdt-hermes[bot]@users.noreply.github.com
 {% endif %}
+{% if agent.drive is defined %}
+      # `drive` (drive.py): this agent's Google Drive folder through its <agent>-drive sidecar.
+      DRIVE_HOST: {{ agent.name }}-drive:8080
+{% endif %}
     volumes:
       - {{ agent.volume }}:/opt/data
       - /etc/platform/{{ agent.name }}:/etc/hermes-policy:ro,z
@@ -89,6 +93,9 @@ services:
 {% if agent.boss | default(false) %}
       # `boss`: the other nodes' agents over SSH (boss.sh; key and hosts in the policy directory).
       - ./boss.sh:/usr/local/bin/boss:ro,z
+{% endif %}
+{% if agent.drive is defined %}
+      - ./drive.py:/usr/local/bin/drive:ro,z
 {% endif %}
 {% if agent.web is defined %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).
@@ -116,6 +123,33 @@ services:
       # Created by the hermes role, owned by 10000.
       - /var/lib/hermes/{{ agent.name }}-bot-api:/var/lib/telegram-bot-api:z
     networks: [{{ agent.name }}]
+{% endif %}
+{% if agent.drive is defined %}
+  # The agent's Google Drive folder (host_vars `drive`: its folder id) as WebDAV on the agent's own
+  # network, for `drive`. The owner's token (rclone.conf, /etc/platform/<agent>-drive/, uid 10001
+  # 0600) is mounted here only, never in the agent; rclone serves that folder and nothing above it.
+  # No cache: an upload is in Drive when its PUT returns. Deleted files go to Drive's trash.
+  {{ agent.name }}-drive:
+    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    container_name: {{ agent.name }}-drive
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    cgroup_parent: hermes.slice
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    environment:
+      HOME: /tmp
+    command: [serve, webdav, "drive:", --addr, ":8080", --config, /config/rclone.conf, --drive-root-folder-id, "{{ agent.drive }}", --vfs-cache-mode, "off", --drive-chunk-size, 32M, --dir-cache-time, 15s]
+    volumes:
+      # rclone writes refreshed access tokens back into rclone.conf.
+      - /etc/platform/{{ agent.name }}-drive:/config:z
+    networks: [{{ agent.name }}]
+    logging: *logging
 {% endif %}
 {% endfor %}
   # Run by backup.sh (hermes-backup.timer), never by `up`: copies the agents' nightly backups to R2.

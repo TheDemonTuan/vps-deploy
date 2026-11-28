@@ -62,6 +62,35 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+# Drive agents: the owner's Google token for rclone, readable by their <agent>-drive sidecar (uid
+# 10001) only, outside the policy directory the agent sees (platform/README.md, Hermes agents).
+- name: Drive token directories (the sidecar's own)
+  ansible.builtin.file:
+    path: /etc/platform/{{ item.name }}-drive
+    state: directory
+    owner: "10001"
+    group: "10001"
+    mode: "0700"
+  loop: "{{ hermes_agents | selectattr('drive', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Look for each Drive agent's token
+  ansible.builtin.stat:
+    path: /etc/platform/{{ item.name }}-drive/rclone.conf
+  loop: "{{ hermes_agents | selectattr('drive', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_drive_conf
+
+- name: Each Drive agent needs its token first
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.uid == 10001 and item.stat.mode == '0600'
+    fail_msg: "write /etc/platform/{{ item.item.name }}-drive/rclone.conf (10001:10001 0600) on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+  loop: "{{ hermes_drive_conf.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 # The boss agent (`boss: true` on hermes_boss_host) manages the agents of hermes_boss_nodes over SSH:
 # its `boss` command (boss.sh) there, user hermes-boss with ForceCommand hermes-boss.py here.
 - name: Boss agent's SSH key, host keys and agents
@@ -312,6 +341,15 @@
     mode: "0755"
   register: hermes_notify
 
+- name: Drive command for drive agents (their Google Drive folder)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/drive.py"
+    dest: /opt/platform/hermes/drive.py
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_drive
+
 - name: GitHub App token command for github agents (gh-token)
   ansible.builtin.copy:
     src: "{{ platform_src }}/hermes/gh-token.py"
@@ -358,7 +396,8 @@
       or (hermes_render.changed and item.agent.render_offload | default(false))
       or (hermes_notify.changed and item.agent.web is defined)
       or (hermes_gh_token.changed and item.agent.github | default(false))
-      or (hermes_boss_cmd.changed and item.agent.boss | default(false)) }}
+      or (hermes_boss_cmd.changed and item.agent.boss | default(false))
+      or (hermes_drive.changed and item.agent.drive is defined) }}
   ansible.builtin.shell: |
     {% if hermes_recreate | bool %}
     ./drain.sh stop {{ item.agent.name }}
