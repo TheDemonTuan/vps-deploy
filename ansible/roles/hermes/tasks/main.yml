@@ -46,6 +46,22 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+- name: Look for each GitHub agent's App key
+  ansible.builtin.stat:
+    path: /etc/platform/{{ item.name }}/github-app.pem
+  loop: "{{ hermes_agents | selectattr('github', 'defined') | selectattr('github') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_github_key
+
+- name: Each GitHub agent needs the App's private key first
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "write the tdt-hermes App key to /etc/platform/{{ item.item.name }}/github-app.pem (root:10000 0640) on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+  loop: "{{ hermes_github_key.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 - name: Look for the bot-api sidecars' Telegram app
   ansible.builtin.stat:
     path: /etc/platform/telegram-bot-api.env
@@ -188,6 +204,15 @@
     mode: "0755"
   register: hermes_notify
 
+- name: GitHub App token command for github agents (gh-token)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/gh-token.py"
+    dest: /opt/platform/hermes/gh-token.py
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_gh_token
+
 - name: Nightly backup script (hermes-backup.service)
   ansible.builtin.template:
     src: "{{ platform_src }}/hermes/hermes-backup.sh.j2"
@@ -198,7 +223,7 @@
 
 # Hermes reads its managed scope and locales at start, a bind-mounted file is replaced by a new one;
 # a running chat of that agent is cut off.
-- name: Restart agents whose managed settings, UI strings, render or notify command changed
+- name: Restart agents whose managed settings, UI strings, render, notify or gh-token command changed
   ansible.builtin.command: docker restart {{ item.agent.name }}
   loop: "{{ hermes_settings.results }}"
   loop_control:
@@ -207,6 +232,7 @@
     item.changed or hermes_locale.changed
     or (hermes_render.changed and item.agent.render_offload | default(false))
     or (hermes_notify.changed and item.agent.web is defined)
+    or (hermes_gh_token.changed and item.agent.github | default(false))
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr

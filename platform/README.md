@@ -357,13 +357,25 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   scopes `self:usage`, `self:account-quota`, Models endpoint only, IP allow list n2's address) and
   queries the fleet's
   metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
-  `github: true` it works on every repo of the owner's: fine-grained token "hermes-n3 (coding
-  bot)" (all repositories: contents, issues and pull requests read/write; no administration,
-  Actions, workflows or secrets; expires 2027-11-28). Hermes strips `GH_TOKEN`/`GITHUB_TOKEN`
-  from every shell, so the token is `GITHUB_PAT`, and compose gives git a credential helper for
-  `https://github.com` that reads it (never in a URL or `.git/config`); commits are "Hermes (n3)"
-  with the owner's noreply address. `vps-deploy`'s `main` takes only pull requests that pass
-  `verify`, with no review: the agent could merge its own; its prompt says to ask first.
+  `github: true` it works on GitHub as the App `tdt-hermes` (App ID 5966075, the owner's, private,
+  no webhook), installed (186822653) on every repo of the owner's except OmniRoute (public, so
+  readable; its own automation merges): contents, issues and pull requests read/write; Actions,
+  checks and commit statuses read; no administration, workflows, secrets or environments.
+  `gh-token` (`platform/hermes/gh-token.py`, mounted at `/usr/local/bin/gh-token`) signs a JWT
+  with the App key `/etc/platform/hermes/github-app.pem` (root, group 10000, 0640; GitHub keeps
+  only its fingerprint: lost or leaked, generate a new one on the App's page, delete the old) and
+  prints an installation token (an hour, cached in `~/.cache`); compose gives git a credential
+  helper for `https://github.com` that runs it (never in a URL or `.git/config`), and the agent
+  calls the API with `$(gh-token)`. Commits and pull requests are `tdt-hermes[bot]`'s. Ruleset
+  "Deploy branches: owner and Renovate only" on each of those repos (default branch, and
+  `feat/cloudflare-central-deploy` in `vps-deploy`): no creation, update, deletion or force-push
+  except by the owner (repository admin) and the Renovate app (`thedemontuan-renovate-oss`,
+  which merges through the API, `platformAutomerge: false`). The agent pushes its branches and
+  opens pull requests; it can neither push nor merge into those branches, nor change a
+  workflow. The owner merges its pull requests with `gh pr merge --admin` or "Bypass rules" on
+  the page (also his own: the classic protection and its checks still apply). The `vps-deploy`
+  pull-request plan (`cloudflare-infra.yml`) runs with the Cloudflare and state secrets only when
+  the owner or Renovate started the run: re-run the job after reading the agent's change.
 - Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
   (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
   Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
@@ -407,7 +419,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
   `OMNIROUTE_QUOTA_KEY`, `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`), `GITHUB_PAT` and the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+  `hermes-n3-fleet-read`) and the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
