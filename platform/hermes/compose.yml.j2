@@ -1,0 +1,93 @@
+# Hermes Agent (Nous Research): one container per Telegram bot, each with its own state, policy,
+# secrets and network, listed in host_vars `hermes_agents` (n3). Rendered by the hermes role to
+# /opt/platform/hermes/compose.yml; from there:   docker compose up -d
+# Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
+# code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
+# No published port.
+# /etc/platform/<agent>/ (mounted at /etc/hermes-policy, read-only, root-owned): Hermes' managed
+# scope. config.yaml (config.yaml.j2) pins models, approvals and write gates; .env (node only,
+# never in git) holds the bot token, the OmniRoute key and who may chat (platform/README.md).
+# Networks: bridges br-hermes*, which hermes-egress-guard.nft limits to the public internet.
+# Video agents get a telegram-bot-api --local sidecar on their own bridge: Telegram files up to
+# 2 GB both ways (the public Bot API stops at 20 MB in, 50 MB out). Hermes reads what the
+# sidecar downloaded from /var/lib/hermes/<agent>-bot-api, mounted read-only.
+name: hermes
+x-agent: &agent
+  image: nousresearch/hermes-agent:v0.23.4@sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f
+  command: [gateway, run]
+  restart: unless-stopped
+  # s6-overlay starts as root (volume ownership), then runs everything as hermes (uid 10000).
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 2048
+  # Three agents at their limit plus the edge stay under n3's 15 GB.
+  cpus: 2
+  mem_limit: 4g
+  # Chromium (browser tool, video renders) needs more than Docker's 64 MB.
+  shm_size: 1g
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+x-bot-api: &bot-api
+  image: aiogram/telegram-bot-api:10.5@sha256:ae4eb86377a8c67e42de8fe7337ca7cd39c44494c3ed120596c6080d94a32b0f
+  restart: unless-stopped
+  # TELEGRAM_API_ID and TELEGRAM_API_HASH (read by the server itself): the owner's my.telegram.org app.
+  env_file: /etc/platform/telegram-bot-api.env
+  # The agent's uid, not the image's 101: the server writes files 0640 in directories 0750, which
+  # the agent reads through its read-only mount. The image entrypoint would switch to 101.
+  user: "10000:10000"
+  entrypoint: [telegram-bot-api]
+  # /tmp: the image's /tmp/telegram-bot-api belongs to 101; uploads up to 2 GB stay on disk, not in RAM.
+  command: [--local, --dir=/var/lib/telegram-bot-api, --temp-dir=/tmp, --http-port=8081]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 256
+  mem_limit: 512m
+  logging: *logging
+services:
+{% for agent in hermes_agents %}
+  {{ agent.name }}:
+    <<: *agent
+    container_name: {{ agent.name }}
+    environment:
+      # Set here, not in a .env the agent can write: it selects the pinned policy.
+      HERMES_MANAGED_DIR: /etc/hermes-policy
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - {{ agent.volume }}:/opt/data
+      - /etc/platform/{{ agent.name }}:/etc/hermes-policy:ro,z
+      # Vietnamese UI strings (display.language: vi): Hermes accepts a language only from its
+      # built-in list or $HERMES_HOME/locales, not from the image's locales directory.
+      - ./vi.yaml:/opt/data/locales/vi.yaml:ro,z
+{% if agent.bot_api | default(false) %}
+      - /var/lib/hermes/{{ agent.name }}-bot-api:/var/lib/telegram-bot-api:ro,z
+    depends_on: [{{ agent.name }}-bot-api]
+{% endif %}
+    networks: [{{ agent.name }}]
+{% if agent.bot_api | default(false) %}
+  {{ agent.name }}-bot-api:
+    <<: *bot-api
+    container_name: {{ agent.name }}-bot-api
+    volumes:
+      # Created by the hermes role, owned by 10000.
+      - /var/lib/hermes/{{ agent.name }}-bot-api:/var/lib/telegram-bot-api:z
+    networks: [{{ agent.name }}]
+{% endif %}
+{% endfor %}
+volumes:
+{% for agent in hermes_agents %}
+  {{ agent.volume }}:
+{% endfor %}
+networks:
+{% for agent in hermes_agents %}
+  {{ agent.name }}:
+    name: {{ agent.name }}
+    driver_opts:
+      com.docker.network.bridge.name: {{ agent.bridge }}
+    ipam:
+      config:
+        - subnet: {{ agent.subnet }}
+{% endfor %}

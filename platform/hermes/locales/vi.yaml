@@ -1,0 +1,2014 @@
+# Vietnamese UI strings for Hermes Agent v0.23.4 (display.language: vi), mounted read-only at
+# /opt/data/locales/vi.yaml. Machine-translated from the image's locales/en.yaml: the sections
+# Telegram shows (gateway, slash, approval, explainer, plan_usage, shared, display,
+# platform.telegram/shared). Missing keys fall back to English. approval.inputs keep the
+# English answers and add Vietnamese ones. Re-check after a Hermes upgrade.
+gateway:
+  approval_expired: ⚠️ Yêu cầu duyệt đã hết hạn (agent không còn chờ nữa). Hãy yêu cầu agent thử lại.
+  draining: ⏳ Đang chờ {count} agent đang hoạt động hoàn tất trước khi khởi động lại...
+  goal_cleared: ✓ Đã xóa mục tiêu.
+  no_active_goal: Không có mục tiêu nào đang hoạt động.
+  config_read_failed: '⚠️ Không thể đọc config.yaml: {error}'
+  config_save_failed: '⚠️ Không thể lưu cấu hình: {error}'
+  model:
+    error_prefix: 'Lỗi: {error}'
+    switched: Đã chuyển model sang `{model}`
+    provider_label: 'Nhà cung cấp: {provider}'
+    context_label: 'Ngữ cảnh: {tokens} token'
+    max_output_label: 'Đầu ra tối đa: {tokens} token'
+    cost_label: 'Chi phí: {cost}'
+    capabilities_label: 'Khả năng: {capabilities}'
+    prompt_caching_enabled: 'Prompt caching: đã bật'
+    warning_prefix: 'Cảnh báo: {warning}'
+    saved_global: Đã lưu vào config.yaml (`--global`)
+    session_only_hint: _(chỉ cho phiên này — thêm `--global` để lưu lâu dài)_
+    current_label: 'Hiện tại: `{model}` trên {provider}'
+    current_tag: ' (hiện tại)'
+    more_models_suffix: ' (+{count} model khác)'
+    usage_switch_model: '`/model <name>` — chuyển model'
+    usage_switch_provider: '`/model <name> --provider <slug>` — chuyển nhà cung cấp'
+    usage_persist: '`/model <name> --global` — lưu lâu dài'
+    usage_reset: '`/model reset` — xóa model ghi đè của phiên này'
+    reset_done: Đã xóa model ghi đè của phiên — hiện đang dùng `{model}` (mặc định của kênh/toàn cục). Lịch sử hội thoại vẫn được giữ.
+    reset_none: Không có model ghi đè nào cho phiên — đang dùng `{model}` (mặc định của kênh/toàn cục).
+    err_skew: 'Gateway này đang chạy mã từ {boot_rev} nhưng bản checkout trên đĩa hiện là {disk_rev}. Chuyển model có thể gây lỗi do module cũ — hãy khởi động lại gateway để tải mã mới: hermes gateway restart'
+    err_switch_failed: Chuyển sang model {model} thất bại ({error}); vẫn dùng {current}.
+    err_config_not_updated: config.yaml chưa được cập nhật ({error})
+    err_stale_override: đã lưu vào config.yaml, nhưng chưa xóa được model ghi đè cũ của phiên ({error})
+    next_turn_only: '    (chỉ lượt tiếp theo — khôi phục sau một phản hồi)'
+    switch_cancelled: 🟡 Đã hủy chuyển model. Model hiện tại không đổi ({model}).
+    guard_confirm: '⚠️ **{title}**
+
+
+      {message}
+
+
+      _Phương án văn bản: trả lời `{prefix}approve` để chuyển hoặc `{prefix}cancel` để giữ model hiện tại._'
+    err_once_local: '`--once` không khả dụng trong phiên này; hãy dùng `/model <name>` và chuyển lại sau lượt.'
+    local_next_turn: Áp dụng từ tin nhắn tiếp theo của bạn.
+  agents:
+    header: 🤖 **Agent & tác vụ đang hoạt động**
+    active_agents: '**Agent đang hoạt động:** {count}'
+    this_chat: ' · cuộc trò chuyện này'
+    more: '... và {count} mục khác'
+    running_processes: '**Tiến trình nền đang chạy:** {count}'
+    async_jobs: '**Tác vụ bất đồng bộ của gateway:** {count}'
+    background_delegations: '**Tác vụ ủy thác chạy nền:** {count}'
+    none: Không có agent hay tác vụ nào đang chạy.
+    state_starting: đang khởi động
+    state_running: đang chạy
+    no_progress: ' · không có tiến triển {seconds}s'
+    quiet_for: ' · im lặng {seconds}s'
+    between_turns: giữa các lượt
+    child_row: '  - con {index}: {calls} lệnh gọi API · {doing}'
+    active_ago: ' · hoạt động {seconds}s trước'
+  approve:
+    no_pending: Không có lệnh nào đang chờ duyệt.
+    once_singular: ✅ Đã duyệt lệnh. Agent đang tiếp tục...
+    once_plural: ✅ Đã duyệt các lệnh ({count} lệnh). Agent đang tiếp tục...
+    session_singular: ✅ Đã duyệt lệnh (mẫu được duyệt cho phiên này). Agent đang tiếp tục...
+    session_plural: ✅ Đã duyệt các lệnh (mẫu được duyệt cho phiên này) ({count} lệnh). Agent đang tiếp tục...
+    always_singular: ✅ Đã duyệt lệnh (mẫu được duyệt vĩnh viễn). Agent đang tiếp tục...
+    always_plural: ✅ Đã duyệt các lệnh (mẫu được duyệt vĩnh viễn) ({count} lệnh). Agent đang tiếp tục...
+  background:
+    usage: 'Cách dùng: /bg <prompt>
+
+      Ví dụ: /bg Tóm tắt các tin nổi bật trên HN hôm nay
+
+
+      Chạy prompt trong một phiên riêng. Bạn có thể tiếp tục trò chuyện — kết quả sẽ hiện ở đây khi xong.'
+    started: '🔄 Đã bắt đầu tác vụ nền: "{preview}"
+
+      ID tác vụ: {task_id}
+
+      Bạn có thể tiếp tục trò chuyện — kết quả sẽ hiện khi xong.'
+    task_finished: ✅ Tác vụ nền đã hoàn tất
+    task_failed: ❌ Tác vụ nền thất bại
+    exit_code: mã thoát {code}
+    last_output: '. Đầu ra cuối:
+
+      ```
+
+      {tail}
+
+      ```'
+    rerun_hint: '
+
+      Hãy yêu cầu tôi chạy lại hoặc hiển thị toàn bộ log.'
+    no_credentials: ❌ Không thể bắt đầu tác vụ nền vì chưa cấu hình đăng nhập model AI. Dùng /login, hoặc chạy `hermes setup` trên máy chủ.
+    complete_header: '✅ Tác vụ nền đã hoàn tất
+
+      Prompt: "{preview}"
+
+
+      '
+    no_response: (Không có phản hồi)
+    failed: ❌ Tác vụ nền "{preview}" của bạn đã thất bại trước khi hoàn tất. Gửi lại /bg để thử lại, hoặc /agents để xem những gì còn đang chạy.
+    final_output: '{header}
+
+
+      Đầu ra cuối cùng:
+
+      ```
+
+      {output}
+
+      ```'
+    still_running: ⏳ Tác vụ nền vẫn đang chạy
+    recent_output: '{header}
+
+
+      Đầu ra gần đây:
+
+      ```
+
+      {output}
+
+      ```'
+  btw:
+    usage: 'Cách dùng: /btw <câu hỏi>
+
+      Ví dụ: /btw lỗi đó nằm ở file nào?
+
+
+      Trả lời nhanh một câu hỏi phụ về cuộc trò chuyện này mà không làm gián đoạn nó. Để chạy một tác vụ nền độc lập, hãy dùng /bg <prompt>.'
+    no_history: Chưa có cuộc trò chuyện nào — hãy gửi câu hỏi của bạn như một tin nhắn bình thường.
+    no_provider: '❌ Không thể trả lời câu hỏi phụ: chưa cấu hình thông tin xác thực provider.'
+    started: '💬 Câu hỏi phụ: "{preview}"
+
+      Đang trả lời dựa trên bản chụp của cuộc trò chuyện này — công việc hiện tại vẫn tiếp tục.'
+    answer: '💬 /btw: "{preview}"
+
+
+      {answer}'
+    failed: '❌ /btw thất bại: "{preview}"
+
+      {error}'
+  branch:
+    db_unavailable: Cơ sở dữ liệu phiên không khả dụng.
+    no_conversation: Không có cuộc trò chuyện để tạo nhánh — hãy gửi một tin nhắn trước.
+    create_failed: 'Không thể tạo nhánh: {error}'
+    switch_failed: Đã tạo nhánh nhưng không thể chuyển sang nhánh đó.
+    branched_one: '⑂ Đã tạo nhánh **{title}** (đã sao chép {count} tin nhắn)
+
+      Gốc: `{parent}`
+
+      Nhánh: `{new}`
+
+      Dùng `/resume` để quay lại phiên gốc.'
+    branched_many: '⑂ Đã tạo nhánh **{title}** (đã sao chép {count} tin nhắn)
+
+      Gốc: `{parent}`
+
+      Nhánh: `{new}`
+
+      Dùng `/resume` để quay lại phiên gốc.'
+    branched_thread_one: '⑂ Đã tạo nhánh **{title}** trong một thread mới (đã sao chép {count} tin nhắn)
+
+      Thread: {thread}
+
+      Gốc: `{parent}` — cuộc trò chuyện này vẫn giữ phiên gốc
+
+      Nhánh: `{new}`
+
+      Dùng `/branch --here` để tạo nhánh ngay trong cuộc trò chuyện này.'
+    branched_thread_many: '⑂ Đã tạo nhánh **{title}** trong một thread mới (đã sao chép {count} tin nhắn)
+
+      Thread: {thread}
+
+      Gốc: `{parent}` — cuộc trò chuyện này vẫn giữ phiên gốc
+
+      Nhánh: `{new}`
+
+      Dùng `/branch --here` để tạo nhánh ngay trong cuộc trò chuyện này.'
+    thread_fallback: Không thể tạo thread ở đây, nên nhánh đã thay thế phiên của cuộc trò chuyện này.
+  commands:
+    usage: 'Cách dùng: `/commands [page]`'
+    skill_header: '⚡ **Lệnh skill**:'
+    default_desc: Lệnh skill
+    none: Không có lệnh nào.
+    header: 📚 **Lệnh** (tổng {total}, trang {page}/{total_pages})
+    nav_prev: '`/commands {page}` ← trước'
+    nav_next: sau → `/commands {page}`
+    out_of_range: _(Trang {requested} vượt quá phạm vi, đang hiển thị trang {page}.)_
+  compress:
+    not_enough: Cuộc trò chuyện chưa đủ dài để nén (cần ít nhất 4 tin nhắn).
+    no_provider: Chưa cấu hình provider -- không thể nén.
+    nothing_to_do: Chưa có gì để nén (toàn bộ bản ghi vẫn là ngữ cảnh được bảo vệ).
+    aggressive_unsupported: --aggressive không được hỗ trợ; dùng '/compress here [N]' để chỉ giữ các lượt trao đổi gần đây, hoặc /undo để bỏ bớt lượt.
+    focus_line: 'Trọng tâm: "{topic}"'
+    summary_failed: ⚠️ Tạo bản tóm tắt thất bại ({error}). {count} tin nhắn cũ đã bị xóa và thay bằng một placeholder; ngữ cảnh trước đó không thể khôi phục. Bạn nên kiểm tra cấu hình model auxiliary.compression.
+    aborted: ⚠️ Đã hủy nén ({error}). Không tin nhắn nào bị xóa — cuộc trò chuyện không thay đổi. Chạy /compress để thử lại, /reset để bắt đầu phiên mới, hoặc kiểm tra cấu hình model auxiliary.compression.
+    aux_failed: ℹ️ Model nén đã cấu hình `{model}` thất bại ({error}). Đã khôi phục bằng model chính — ngữ cảnh vẫn nguyên vẹn — nhưng bạn nên kiểm tra `auxiliary.compression.model` trong config.yaml.
+    turnhold_deferred: ℹ️ Đã hoãn nén ngữ cảnh — bản tóm tắt vẫn đang được truyền. Tiếp tục mà không nén ở lượt này.
+    failed: 'Nén thất bại: {error}'
+    hygiene_timeout: ⚠️ Rút gọn lịch sử trò chuyện mất quá nhiều thời gian, nên mình đã bỏ qua và giữ nguyên mọi thứ. Chạy /compress để thử lại hoặc /new để bắt đầu mới.
+    hygiene_timeout_doctor_hint: ' Nếu lỗi này tiếp tục xảy ra, hãy chạy `hermes doctor` trên máy chủ.'
+    hygiene_failed: ⚠️ Rút gọn lịch sử trò chuyện thất bại, nên mình đã giữ nguyên mọi thứ. Chạy /compress để thử lại hoặc /new để bắt đầu mới. Nếu lỗi này tiếp tục xảy ra, hãy chạy `hermes doctor` trên máy chủ.
+    codex_nothing: '🗜️ Không có gì để nén: phiên này chạy trên runtime Codex app-server, ngữ cảnh nằm trong một thread do Codex quản lý và chỉ tồn tại khi agent đang hoạt động. Hãy gửi một tin nhắn trước rồi /compress — hoặc /reset để bắt đầu mới.'
+    codex_compacted: 🗜️ Đã nén thread Codex app-server (thread/compact). Bản sao bản ghi được giữ nguyên theo thiết kế — app-server hiện đang giữ ngữ cảnh đã nén.
+    codex_incomplete: ⚠️ Nén Codex app-server chưa hoàn tất — thread không thay đổi. Kiểm tra log của app-server, thử lại /compress, hoặc /reset để bắt đầu phiên mới.
+  debug:
+    upload_failed: '✗ Không thể tải lên báo cáo debug: {error}'
+    header: '**Đã tải lên báo cáo debug:**'
+    auto_delete: ⏱ Các paste sẽ tự động xóa sau 6 giờ.
+    full_logs_hint: Bản tóm tắt này không có dòng log nào. Nếu bộ phận hỗ trợ cần log đầy đủ, hãy chạy `hermes debug share --nous` từ CLI (lưu trữ riêng tư).
+    share_hint: Chia sẻ các liên kết này với đội ngũ Hermes để được hỗ trợ.
+    report_label: Báo cáo
+    local_refused: '`/debug local` giữ báo cáo trên máy đang chạy Hermes, nên không thể xem từ cuộc trò chuyện. Gửi `/debug upload` để tải lên báo cáo tóm tắt.'
+    upload_hint: Chưa có gì được tải lên. Gửi `/debug upload` để tải lên báo cáo tóm tắt.
+    upload_hint_local: Chưa có gì được tải lên. Gửi `/debug upload` để tải lên báo cáo tóm tắt, hoặc `/debug local` để xem tại đây.
+    nous_refused: 'Chưa có gì được tải lên. Không thể tải lên Nous riêng tư từ đây: hãy chạy `hermes debug share --nous` trong terminal, hoặc dùng Send diagnostics trong ứng dụng desktop. `/debug upload` sẽ tải bản tóm tắt lên một paste công khai.'
+  deny:
+    stale: ❌ Đã từ chối lệnh (yêu cầu duyệt đã hết hạn).
+    no_pending: Không có lệnh nào đang chờ để từ chối.
+    denied_singular: ❌ Đã từ chối lệnh.
+    denied_plural: ❌ Đã từ chối lệnh ({count} lệnh).
+    denied_reason_singular: '❌ Đã từ chối lệnh. Lý do đã được chuyển cho agent: "{reason}"'
+    denied_reason_plural: '❌ Đã từ chối lệnh ({count} lệnh). Lý do đã được chuyển cho agent: "{reason}"'
+  usage_limit:
+    picker_title: 'Tiếp tục với model khác:'
+    switch_choice: Chuyển sang {model} ({note})
+  fast:
+    not_supported: ⚡ /fast chỉ khả dụng cho các model OpenAI hỗ trợ Priority Processing.
+    status: '⚡ Priority Processing
+
+
+      Chế độ hiện tại: `{mode}`
+
+
+      _Cách dùng:_ `/fast <normal|fast|auto|cold|ultrafast|status>`'
+    unknown_arg: '⚠️ Tham số không xác định: `{arg}`
+
+
+      **Tùy chọn hợp lệ:** normal, fast, auto, cold, ultrafast, status'
+    saved: '⚡ ✓ Priority Processing: **{label}** (đã lưu vào config)
+
+      _(có hiệu lực từ tin nhắn tiếp theo)_'
+    session_only: '⚡ ✓ Priority Processing: **{label}** (chỉ phiên này)'
+    label_fast: NHANH
+    label_normal: THƯỜNG
+    status_fast: nhanh
+    status_normal: thường
+    picker_title: '⚡ **Priority Processing**
+
+
+      Chế độ hiện tại: `{mode}`
+
+
+      Chọn một tùy chọn:'
+    choice_fast: fast — bật Priority Processing
+    choice_normal: normal — xử lý tiêu chuẩn
+    choice_auto: auto — nhanh trong vài giây đầu mỗi lượt
+    choice_cold: cold — chỉ nhanh ở lượt đầu tiên của phiên
+    choice_ultrafast: ultrafast — OpenAI Ultrafast, giá gấp 6 lần
+    ultrafast_not_supported: ⚡ Ultrafast không khả dụng cho `{model}` trên tài khoản hoặc tuyến này.
+  footer:
+    status: '📎 Footer runtime: **{state}**
+
+      Trường: `{fields}`
+
+      Nền tảng: `{platform}`'
+    usage: 'Cách dùng: `/footer [on|off|status]`'
+    saved: '📎 Footer runtime: **{state}**{example}
+
+      _(đã lưu toàn cục — có hiệu lực từ tin nhắn tiếp theo)_'
+    example_line: '
+
+      Ví dụ: `{preview}`'
+    state_on: BẬT
+    state_off: TẮT
+  goal:
+    unavailable: Phiên này không hỗ trợ mục tiêu.
+    no_goal_set: Chưa đặt mục tiêu.
+    paused: '⏸ Đã tạm dừng mục tiêu: {goal}'
+    no_resume: Không có mục tiêu để tiếp tục.
+    resumed: '▶ Đã tiếp tục mục tiêu: {goal}
+
+      Đang tiếp tục — mình sẽ thực hiện bước tiếp theo ngay.'
+    invalid: 'Mục tiêu không hợp lệ: {error}'
+    set: '⊙ Đã đặt mục tiêu (ngân sách {budget} lượt): {goal}
+
+      Mình sẽ tiếp tục làm cho đến khi hoàn thành mục tiêu, bạn tạm dừng/xóa nó, hoặc hết ngân sách.
+
+      Điều khiển: /goal status · /goal pause · /goal resume · /goal clear'
+    gate_add_admin_only: ⛔ /goal gate add yêu cầu admin gateway được cấu hình rõ ràng (allow_admin_from cho DM, group_allow_admin_from cho nhóm).
+  help:
+    header: '📖 **Lệnh Hermes**
+
+      '
+    skill_header: '
+
+      ⚡ **Lệnh skill** ({count} đang hoạt động):'
+    more_use_commands: '
+
+      ... và {count} lệnh khác. Dùng `/commands` để xem danh sách đầy đủ theo trang.'
+  insights:
+    invalid_days: 'Giá trị --days không hợp lệ: {value}'
+    error: 'Lỗi khi tạo thống kê: {error}'
+  kanban:
+    error_prefix: '⚠ lỗi kanban: {error}'
+    subscribed_suffix: (đã theo dõi — bạn sẽ được thông báo khi {task_id} hoàn thành hoặc bị chặn)
+    truncated_suffix: … (đã cắt bớt; dùng `hermes kanban …` trong terminal để xem đầy đủ)
+    no_output: (không có kết quả)
+    wake:
+      completed: đã hoàn thành
+      gave_up: đã bỏ cuộc (hết lượt thử lại)
+      crashed: bị sập (worker đã thoát); dispatcher sẽ thử lại
+      timed_out: quá thời gian; dispatcher sẽ thử lại
+      blocked: bị chặn; cần xử lý
+      review_requested: đã chuyển sang review; phần triển khai đã xong
+      changes_requested: review yêu cầu thay đổi (BLOCK); phần triển khai chưa được duyệt
+      block_loop_detected: đã chuyển sang triage sau nhiều lần bị chặn; cần điều phối xử lý
+      status_default: trạng thái đã thay đổi
+      status_joiner: ', '
+      message: '[kanban] Task {task_id} {status}.
+
+        Tiêu đề: {title}
+
+        Người thực hiện: @{assignee}
+
+        Bảng: {board}
+
+
+        Hãy kiểm tra kết quả hoặc quyết định bước tiếp theo.'
+      handoff: 'Kết quả: {summary}'
+      review_detail: 'Phản hồi review: {reason}
+
+        Kiểm tra thẻ hiện có và lượt review hiện tại; trả công việc về cùng task triển khai. Không coi BLOCK này là đã duyệt và không tạo task trùng lặp.'
+      guidance: Đây là thông báo trạng thái task tự động, không phải yêu cầu chia nhỏ task lại. Hãy kiểm tra bảng hiện tại trước khi tạo task tiếp theo; không tạo lại task hoặc đồ thị đã tồn tại.
+    ping:
+      completed: ✔ {head} xong — {title}{handoff}
+      review_requested: 👀 {head} sẵn sàng để review — {title}{handoff}
+      changes_default_reason: phản hồi của reviewer yêu cầu thay đổi
+      reviewer_suffix: ' — reviewer @{reviewer}'
+      implementer_suffix: ' → người triển khai @{implementer}'
+      changes_requested: '🛑 {board_tag}Kanban {task_id} review yêu cầu thay đổi/BLOCK: {reason}{provenance}'
+      triage: 🛑 {head} đã chuyển sang TRIAGE — {why}{recurrences}{reason}
+      triage_decision: cần con người quyết định
+      triage_attention: cần điều phối xử lý
+      triage_recurrences: ' (bị chặn {value} lần vì cùng nguyên nhân)'
+      reason_suffix: ': {value}'
+      failed_n_times: đã thất bại {count} lần liên tiếp
+      kept_failing: liên tục thất bại
+      last_error: ' (lần cuối: {value})'
+      gave_up: '⛔ {head} hiện bị chặn: {count}{last}. Khắc phục nguyên nhân, rồi chạy `hermes kanban unblock {task_id}` (hoặc `hermes kanban reassign {task_id}`). Log: `hermes kanban log {task_id}`.'
+      limit_minutes: giới hạn {minutes} phút
+      limit_generic: giới hạn thời gian
+      timed_out: ⏱ {head} đã chạy quá {span} và bị dừng; sẽ tự động thử lại.
+      blocked: ⏸ {head} bị chặn{reason}
+      crashed: ✖ {head} — worker dừng bất ngờ; sẽ tự động thử lại.
+      status: 🔄 {head} → {status}
+      board_tag: '[{board}] '
+      assignee_tag: '@{assignee} '
+      head: '{board_tag}{assignee_tag}Kanban {task_id}'
+  personality:
+    none_configured: Chưa cấu hình personality nào trong `{path}/config.yaml`
+    header: '🎭 **Personality khả dụng**
+
+      '
+    none_option: • `none` — (không áp personality)
+    item: • `{name}` — {preview}
+    usage: '
+
+      Cách dùng: `/personality <name>`'
+    save_failed: '⚠️ Không thể lưu thay đổi tính cách: {error}'
+    cleared: '🎭 Đã xóa tính cách — dùng hành vi agent cơ bản.
+
+      _(có hiệu lực từ tin nhắn tiếp theo)_'
+    set_to: '🎭 Đã đặt tính cách thành **{name}**
+
+      _(có hiệu lực từ tin nhắn tiếp theo)_'
+    unknown: 'Tính cách không xác định: `{name}`
+
+
+      Có sẵn: {available}'
+    err_config_write: ghi config thất bại
+  profile:
+    header: 👤 **Profile:** `{profile}`
+    home: 📂 **Thư mục gốc:** `{home}`
+    plain: 'Profile: {profile}
+
+      Thư mục gốc: {home}'
+  reasoning:
+    level_default: medium (mặc định)
+    level_disabled: none (đã tắt)
+    scope_session: ghi đè cho phiên
+    scope_global: config toàn cục
+    status: '🧠 **Cài đặt suy luận**
+
+
+      **Mức độ:** `{level}`
+
+      **Phạm vi:** {scope}
+
+      **Hiển thị:** {display}
+
+
+      _Cách dùng:_ `/reasoning <none|minimal|low|medium|high|xhigh|max|ultra|reset|show|hide> [--global]`'
+    display_on: bật ✓
+    display_off: tắt
+    display_set_on: '🧠 ✓ Hiển thị suy luận: **BẬT**
+
+      Quá trình suy nghĩ của model sẽ được hiển thị trước mỗi phản hồi trên **{platform}**.'
+    display_set_off: '🧠 ✓ Hiển thị suy luận: **TẮT** trên **{platform}**'
+    reset_global_unsupported: ⚠️ Không hỗ trợ `/reasoning reset --global`. Dùng `/reasoning <level> --global` để đổi mặc định toàn cục.
+    reset_done: 🧠 ✓ Đã xóa ghi đè suy luận của phiên; quay về config toàn cục.
+    unknown_arg: '⚠️ Tham số không xác định: `{arg}`
+
+
+      **Mức hợp lệ:** none, minimal, low, medium, high, xhigh, max, ultra
+
+      **Hiển thị:** show, hide
+
+      **Lưu lâu dài:** thêm `--global` để lưu ngoài phiên này'
+    picker_title: '🧠 **Cài đặt suy luận**
+
+
+      **Mức độ:** `{level}`
+
+      **Phạm vi:** {scope}
+
+      **Hiển thị:** {display}
+
+
+      Chọn một tùy chọn:'
+    choice_none: none — tắt suy luận
+    choice_reset: reset — xóa ghi đè của phiên
+    choice_show: hiện suy luận trong phản hồi
+    choice_hide: ẩn suy luận khỏi phản hồi
+    set_global: '🧠 ✓ Đã đặt mức suy luận thành `{effort}` (đã lưu vào config)
+
+      _(có hiệu lực từ tin nhắn tiếp theo)_'
+    set_global_save_failed: '🧠 ✓ Đã đặt mức suy luận thành `{effort}` (chỉ cho phiên — lưu config thất bại)
+
+      _(có hiệu lực từ tin nhắn tiếp theo)_'
+    set_session: '🧠 ✓ Đã đặt mức suy luận thành `{effort}` (chỉ cho phiên — thêm `--global` để lưu lâu dài)
+
+      _(có hiệu lực từ tin nhắn tiếp theo)_'
+    quote_label_discord: -# 💭 Suy luận
+    quote_label_md: '> 💭 **Suy luận:**'
+    more_lines: '
+
+      _... (còn {count} dòng)_'
+    block: '💭 **Suy luận:**
+
+      ```
+
+      {reasoning}
+
+      ```
+
+
+      {response}'
+  reload_mcp:
+    cancelled: 🟡 Đã hủy /reload-mcp. Công cụ MCP không thay đổi.
+    always_followup: 'ℹ️ Các lần gọi `/reload-mcp` sau sẽ chạy không cần xác nhận. Bật lại bằng `approvals.mcp_reload_confirm: true` trong config.yaml.'
+    confirm_prompt: '⚠️ **Xác nhận /reload-mcp**
+
+
+      Tải lại máy chủ MCP sẽ dựng lại bộ công cụ cho phiên này và **làm mất hiệu lực bộ nhớ đệm prompt của nhà cung cấp** — tin nhắn tiếp theo sẽ gửi lại toàn bộ token đầu vào.  Với model ngữ cảnh dài hoặc suy luận cao, việc này có thể tốn kém.
+
+
+      Chọn:
+
+      • **Duyệt một lần** — tải lại ngay
+
+      • **Luôn duyệt** — tải lại ngay và tắt vĩnh viễn lời nhắc này
+
+      • **Hủy** — giữ nguyên công cụ MCP
+
+
+      _Dự phòng bằng văn bản: trả lời `/approve`, `/always` hoặc `/cancel`._'
+    header: '🔄 **Đã tải lại máy chủ MCP**
+
+      '
+    reconnected: '♻️ Đã kết nối lại: {names}'
+    added: '➕ Đã thêm: {names}'
+    removed: '➖ Đã gỡ: {names}'
+    none_connected: Không có máy chủ MCP nào được kết nối.
+    tools_available: '
+
+      🔧 Có {tools} công cụ từ {servers} máy chủ'
+    failed: '❌ Tải lại MCP thất bại: {error}'
+  reload_skills:
+    header: '🔄 **Đã tải lại skill**
+
+      '
+    no_new: Không phát hiện skill mới.
+    total: '
+
+      📚 Có {count} skill'
+    added_header: ➕ **Skill đã thêm:**
+    removed_header: ➖ **Skill đã gỡ:**
+    item_with_desc: '    - {name}: {desc}'
+    item_no_desc: '    - {name}'
+    failed: '❌ Tải lại skill thất bại: {error}'
+  reset:
+    header_default: ✨ Đã đặt lại phiên! Bắt đầu mới.
+    header_new: ✨ Đã bắt đầu phiên mới!
+    header_titled: '✨ Đã bắt đầu phiên mới: {title}'
+    title_rejected: '
+
+      ⚠️ Tiêu đề bị từ chối: {error}'
+    title_error_untitled: '
+
+      ⚠️ {error} — phiên được bắt đầu không có tiêu đề.'
+    title_empty_untitled: '
+
+      ⚠️ Tiêu đề trống sau khi làm sạch — phiên được bắt đầu không có tiêu đề.'
+    tip: '
+
+      ✦ Mẹo: {tip}'
+    paused_left: '
+
+      ⚠️ {count} tin nhắn bạn gửi khi cuộc trò chuyện trước bị tạm dừng vẫn được lưu ở cuộc trò chuyện đó và chưa được trả lời. Để chạy chúng: /resume {session_id}, rồi {discard}.'
+  restart:
+    in_progress: ⏳ Gateway đang được khởi động lại...
+    restarting: ♻ Đang khởi động lại gateway. Nếu bạn không nhận được thông báo trong 60 giây, hãy khởi động lại từ console bằng `hermes gateway restart`.
+  resume:
+    db_unavailable: Cơ sở dữ liệu phiên không khả dụng.
+    parse_error: '⚠️ Không thể phân tích tham số `/resume`: {error}.
+
+      Dùng dấu ngoặc kép cho tiêu đề có khoảng trắng, ví dụ: `/resume "Project A Plan"`.'
+    matrix_no_named_sessions: 'Không tìm thấy phiên có tên nào cho phòng Matrix này.
+
+      Dùng `/title My Session` để đặt tên phiên hiện tại của phòng, `/resume --all` để liệt kê mọi phiên Matrix, hoặc `/resume --cross-room <session name>` để chủ động vượt ranh giới phòng.'
+    matrix_blocked_no_origin: '⚠️ Đã chặn /resume trên Matrix: phiên có tên này không có phòng gốc được ghi nhận, nên mặc định Hermes sẽ không tiếp tục nó trong phòng hiện tại. Dùng `/resume --cross-room {name}` nếu bạn chủ ý muốn vượt ranh giới phòng.'
+    matrix_blocked_other_room: '⚠️ Đã chặn /resume trên Matrix: phiên đó thuộc về một phòng Matrix khác ({room}). Dùng `/resume --cross-room {name}` nếu bạn chủ ý muốn tiếp tục nó ở đây.'
+    matrix_cross_room_success: '⚠️ Tiếp tục liên phòng: đã tiếp tục **{title}** trong phòng Matrix **{room}**.
+
+      Các tin nhắn sau trong phòng này sẽ dùng bản ghi đó cho đến khi `/reset` hoặc `/resume` khác.{msg_part}'
+    blocked_not_owner: '⚠️ Đã chặn /resume: ''**{name}**'' thuộc về người dùng hoặc cuộc trò chuyện khác. Bạn chỉ có thể tiếp tục các phiên từ cuộc trò chuyện này.'
+    no_named_sessions: 'Không tìm thấy phiên có tên nào.
+
+      Dùng `/title My Session` để đặt tên phiên hiện tại, rồi `/resume My Session` để quay lại sau.'
+    all_requires_admin: '_Lưu ý: `--all` (liệt kê liên cuộc trò chuyện) cần có admin được cấu hình; chỉ hiển thị các phiên của cuộc trò chuyện này._'
+    list_header: '📋 **Phiên có tên**
+
+      '
+    list_item: • **{title}**{preview_part}
+    list_item_numbered: '{index}. **{title}**{preview_part}'
+    list_preview_suffix: ' — _{preview}_'
+    list_footer: '
+
+      Cách dùng: `/resume <session name>`'
+    list_footer_numbered: '
+
+      Cách dùng: `/resume <session name>` hoặc `/resume <number>` (ví dụ `/resume 1` cho phiên gần nhất)'
+    list_failed: 'Không thể liệt kê các phiên: {error}'
+    out_of_range: 'Chỉ số tiếp tục {index} nằm ngoài phạm vi.
+
+      Dùng `/resume` không kèm tham số để xem các phiên hiện có.'
+    not_found: 'Không tìm thấy phiên nào khớp với ''**{name}**''.
+
+      Dùng `/resume` không kèm tham số để xem các phiên hiện có.'
+    already_on: 📌 Bạn đang ở phiên **{name}** rồi.
+    switch_failed: Chuyển phiên thất bại.
+    resumed_one: ↻ Đã tiếp tục phiên **{title}** ({count} tin nhắn). Cuộc trò chuyện đã được khôi phục.
+    resumed_many: ↻ Đã tiếp tục phiên **{title}** ({count} tin nhắn). Cuộc trò chuyện đã được khôi phục.
+    resumed_no_count: ↻ Đã tiếp tục phiên **{title}**. Cuộc trò chuyện đã được khôi phục.
+    msg_count_one: ' ({count} tin nhắn)'
+    msg_count_other: ' ({count} tin nhắn)'
+  retry:
+    no_previous: Không có tin nhắn trước đó để thử lại.
+    unsafe: 'Không thể thử lại tin nhắn đó một cách an toàn: {error}'
+    failed_unchanged: Thử lại thất bại; bản ghi hội thoại không bị thay đổi.
+  rollback:
+    not_enabled: "Checkpoint chưa được bật.\nBật trong config.yaml:\n```\ncheckpoints:\n  enabled: true\n```"
+    none_found: Không tìm thấy checkpoint nào cho {cwd}
+    invalid_number: Số checkpoint không hợp lệ. Hãy dùng 1-{max}.
+    restored: '✅ Đã khôi phục về checkpoint {hash}: {reason}
+
+      Một bản snapshot trước khi rollback đã được tự động lưu.'
+    kept_user_edits: '↷ Đã giữ các chỉnh sửa thủ công của bạn: {files}
+
+      Dùng /rollback <N> --all để khôi phục cả những file này.'
+    kept_oversize: '↷ Đã giữ (quá lớn cho checkpoint, không có bản lưu để hoàn nguyên): {files}'
+    failed_deletes: '⚠️ Không thể xóa (vẫn giữ nguyên): {files}'
+    restore_failed: ❌ {error}
+  diff:
+    not_enabled: "Checkpoint chưa được bật nên không có mốc gốc của phiên.\nBật trong config.yaml:\n```\ncheckpoints:\n  enabled: true\n```\n/diff thông thường vẫn hoạt động — nó dùng git trực tiếp."
+    no_changes: Không có thay đổi.
+    failed: '{error}'
+    err_default: Không thể tạo diff
+    more_untracked: '
+
+      ... và {count} mục khác'
+    untracked_label: '**Chưa theo dõi:**'
+    truncated_note: '
+
+      ... (đã cắt bớt — tổng cộng {lines} dòng; dùng /diff --stat để xem tóm tắt)'
+  set_home:
+    save_failed: 'Lưu kênh chính thất bại: {error}'
+    success: '✅ Đã đặt kênh chính là **{name}** (ID: {chat_id}).
+
+      Các cron job và tin nhắn đa nền tảng sẽ được gửi đến đây.'
+    err_missing_platform: Thiếu nền tảng logic
+    err_relay_unauthenticated: Relay không xác thực đích chính logic này
+  context:
+    header: 🧠 **Cửa sổ ngữ cảnh**
+    model: 'Model: `{model}`'
+    window: 'Cửa sổ: {total} token'
+    in_use: 'Đang dùng: {used} / {total} ({pct}%)'
+    bar: '{bar}'
+    headroom: 'Còn trống đến giới hạn: {headroom} token'
+    threshold: 'Tự động nén tại: {threshold} ({threshold_pct}%) — còn {to_go}'
+    over_threshold: ⚠️ **Đã vượt ngưỡng tự động nén ({threshold}, {threshold_pct}%)**
+    compressions: 'Số lần nén trong phiên này: {count}'
+    last_savings: 'Lần nén gần nhất đã giải phóng: {savings}% ngữ cảnh'
+    totals_header: Tổng của phiên (cộng dồn qua {calls} lệnh gọi API)
+    totals_line: Đầu vào {input} · Đầu ra {output} · Suy luận {reasoning}
+    total_billed: 'Tổng tính phí: {total}'
+    throughput_note: _Đây là lưu lượng, không phải kích thước ngữ cảnh — mỗi lệnh gọi đều gửi lại cửa sổ ở trên._
+    estimated: 'Ngữ cảnh ước tính: ~{count} token trên {messages} tin nhắn'
+    detail_after_first: _(Thống kê đầy đủ về nén và lưu lượng sẽ có sau phản hồi đầu tiên của agent)_
+    no_data: Chưa có dữ liệu ngữ cảnh. Hãy gửi tin nhắn để bắt đầu phiên.
+    category:
+      system_prompt: System prompt
+      tool_definitions: Định nghĩa công cụ
+      rules: Quy tắc
+      skills: Skill
+      mcp: MCP
+      subagent_definitions: Định nghĩa subagent
+      memory: Bộ nhớ
+      conversation: Hội thoại
+    category_header: Mức dùng ước tính theo danh mục
+    no_data_yet: '  (chưa có dữ liệu — hãy gửi tin nhắn trước)'
+    free_space: Dung lượng trống
+    category_row: '{glyph} {label} ~{tokens} token ~{pct}%'
+    toolset_row: '  {toolset} {count} công cụ ~{tokens} token'
+    not_available: n/a
+    skill_row: '  {name} chỉ mục ~{index_tokens}  SKILL.md {md_tokens} token'
+    and_more: '  … và {count} mục khác'
+    toolsets_title: Toolset theo chi phí schema (lớn nhất trước)
+    skills_title: Skill theo chi phí (index = luôn bật; SKILL.md = chi phí khi được tải)
+    window_line: 'Cửa sổ ngữ cảnh: {mark}{used} / {max} token ({mark}{pct}%)'
+    source:
+      local_estimate: ước tính cục bộ
+      provider_usage: mức dùng từ nhà cung cấp
+      provider_usage_plus_estimate: mức dùng từ nhà cung cấp + ước tính tin nhắn mới
+    source_line: 'Nguồn: {source}; số liệu theo danh mục là ước tính cục bộ.'
+    hint_all: Dùng /context all để xem chi phí theo từng skill và từng toolset.
+    cache_warm: 'Prompt cache: còn ấm đến {until} (còn {remaining}; {ttl}, {confidence}).'
+    cache_expired: 'Prompt cache: đã hết hạn {ago} trước ({ttl}, {confidence}); tin nhắn tiếp theo sẽ xử lý lại toàn bộ prompt.'
+    cache_maybe_warm: 'Prompt cache: có thể vẫn còn ấm đến {until} (tối đa thêm {remaining}; {ttl}, {confidence}).'
+    cache_unknown_moved: 'Prompt cache: không rõ (route, phiên hoặc ngữ cảnh đã thay đổi kể từ yêu cầu được cache gần nhất).'
+    cache_unknown_route: 'Prompt cache: không rõ (nhà cung cấp này không công bố thời gian lưu cache).'
+    cache_unknown_runtime: 'Prompt cache: không rõ (runtime này tự đặt tùy chọn cache, Hermes không thể quan sát).'
+    cache_unknown_storage: 'Prompt cache: không rõ (không thể đọc kho lưu phiên).'
+    cache_warming_off: 'Keep-alive: tắt (đã lỡ hai lần).'
+    cache_tier_pending: 'Tier: 5m cho đến lần tạm dừng đầu tiên quá 5 phút, sau đó 1h.'
+    cache_learned: 'Đã học: {rule}.'
+    cache_confidence:
+      proven: đã xác minh
+      declared: đã công bố
+      assumed: giả định
+  status:
+    header: 📊 **Trạng thái Hermes Gateway**
+    matrix_scope_header: '**Phạm vi Matrix:**'
+    matrix_scope_room: '  room: {room}'
+    matrix_scope_room_id: '  room_id: {room_id}'
+    matrix_scope_thread: '  thread_id: {thread_id}'
+    matrix_scope_mode: '  session_scope: {scope}'
+    matrix_scope_key: '  session_key: {session_key}'
+    session_id: '**ID phiên:** `{session_id}`'
+    title: '**Tiêu đề:** {title}'
+    created: '**Tạo lúc:** {timestamp}'
+    last_activity: '**Hoạt động gần nhất:** {timestamp}'
+    model: '**Model:** `{model}`'
+    model_provider: '**Model:** `{model}` ({provider})'
+    context: '**Ngữ cảnh:** {used} / {total} ({pct}%)'
+    context_used: '**Ngữ cảnh:** ~{used} token'
+    tokens: '**Tổng token đã tính phí:** {tokens} _(không phải kích thước ngữ cảnh hiện tại; dùng `/context`)_'
+    agent_running: '**Agent đang chạy:** {state}'
+    state_yes: Có ⚡
+    state_no: Không
+    queued: '**Tin nhắn chờ xử lý:** {count}'
+    platforms: '**Nền tảng đã kết nối:** {platforms}'
+  discard:
+    nothing: 'Không có gì để hủy: cuộc trò chuyện này không có lượt nào bị mất do khởi động lại.'
+    done: 🗑️ Đã hủy {count} lượt bị mất; chúng sẽ không được chạy lại. Các tin nhắn đã lưu của bạn sẽ được trả lời ngay bây giờ.
+  stop:
+    stopped_pending: ⚡ Đã dừng. Agent chưa bắt đầu — bạn có thể tiếp tục phiên này.
+    stopped: ⚡ Đã dừng. Bạn có thể tiếp tục phiên này.
+    no_active: Không có tác vụ nào đang chạy để dừng.
+    force_stopped_pending: ⚡ Đã buộc dừng. Agent vẫn đang khởi động — phiên đã được mở khóa.
+  title:
+    db_unavailable: Cơ sở dữ liệu phiên không khả dụng.
+    warn_prefix: ⚠️ {error}
+    empty_after_clean: ⚠️ Tiêu đề trống sau khi làm sạch. Vui lòng dùng ký tự in được.
+    set_to: '✏️ Đã đặt tiêu đề phiên: **{title}**'
+    not_found: Không tìm thấy phiên trong cơ sở dữ liệu.
+    current_with_title: '📌 Phiên: `{session_id}`
+
+      Tiêu đề: **{title}**'
+    current_no_title: '📌 Phiên: `{session_id}`
+
+      Chưa đặt tiêu đề. Cách dùng: `/title Tên phiên của tôi`'
+  topic:
+    not_telegram_dm: Lệnh /topic chỉ dùng được trong cuộc trò chuyện riêng trên Telegram.
+    no_session_db: Cơ sở dữ liệu phiên không khả dụng.
+    unauthorized: Bạn không có quyền dùng /topic trên bot này.
+    restore_needs_topic: Để khôi phục phiên, trước tiên hãy tạo hoặc mở một topic Telegram, rồi gửi /topic <session-id> trong topic đó. Để tạo topic mới, mở All Messages và gửi một tin nhắn bất kỳ ở đó.
+    topics_disabled: 'Topic Telegram chưa được bật cho bot này.
+
+
+      Cách bật:
+
+      1. Mở @BotFather.
+
+      2. Chọn bot của bạn.
+
+      3. Mở Bot Settings → Threads Settings.
+
+      4. Bật Threaded Mode và đảm bảo người dùng được phép tạo thread mới.
+
+
+      Sau đó gửi lại /topic.'
+    topics_user_disallowed: 'Topic Telegram đã được bật, nhưng người dùng không được phép tạo topic.
+
+
+      Mở @BotFather → chọn bot của bạn → Bot Settings → Threads Settings, rồi tắt ''Disallow users to create new threads''.
+
+
+      Sau đó gửi lại /topic.'
+    enable_failed: 'Không thể bật chế độ topic Telegram: {error}'
+    bound_status: 'Topic này được liên kết với:
+
+      Phiên: {label}
+
+      ID: {session_id}
+
+
+      Dùng /new để thay topic này bằng một phiên mới.
+
+      Để làm việc song song, mở All Messages và gửi một tin nhắn ở đó để tạo topic khác.'
+    thread_ready: 'Đã bật topic đa phiên trên Telegram.
+
+
+      Topic này sẽ được dùng như một phiên Hermes độc lập. Dùng /new để thay phiên hiện tại của topic này. Để làm việc song song, mở All Messages và gửi một tin nhắn ở đó để tạo topic khác.'
+    untitled_session: Phiên chưa đặt tên
+    restore_step_1: 1. Tạo hoặc mở một topic. Để tạo topic mới, mở All Messages và gửi một tin nhắn bất kỳ ở đó.
+    restore_step_2: 2. Gửi /topic <session-id> trong topic đó.
+    default_title: Hermes Chat
+    root_lobby: 'Cuộc trò chuyện chính này dành cho các lệnh hệ thống.
+
+
+      Để bắt đầu cuộc trò chuyện Hermes mới, mở topic All Messages ở đầu giao diện bot và gửi một tin nhắn bất kỳ ở đó. Telegram sẽ tạo một topic mới cho tin nhắn đó; mỗi topic hoạt động như một phiên Hermes độc lập.'
+    root_new: 'Để bắt đầu một cuộc trò chuyện Hermes song song mới, mở topic All Messages ở đầu giao diện bot và gửi một tin nhắn bất kỳ ở đó. Telegram sẽ tạo một topic mới cho tin nhắn đó.
+
+
+      Mỗi topic là một phiên Hermes độc lập. Chỉ dùng /new trong một topic có sẵn nếu bạn muốn thay phiên hiện tại của topic đó.'
+    new_header: 'Đã bắt đầu một phiên Hermes mới trong topic này.
+
+
+      Mẹo: để làm việc song song, hãy mở All Messages và gửi tin nhắn ở đó để tạo một topic riêng thay vì dùng /new tại đây. /new sẽ thay thế phiên gắn với topic hiện tại.'
+    help: "/topic — bật chế độ DM nhiều phiên (một bot, nhiều cuộc trò chuyện song song)\n\nCách dùng:\n  /topic             Bật chế độ topic, hoặc hiện trạng thái nếu đã bật\n  /topic help        Hiện tin nhắn này\n  /topic off         Tắt chế độ topic và xóa liên kết topic\n  /topic <id>        Trong một topic: khôi phục phiên trước đó theo ID\n\nCách hoạt động:\n1. Chạy /topic một lần trong DM này — Hermes kiểm tra BotFather Threads\n   Settings đã được bật và kích hoạt chế độ nhiều phiên.\n2. Nhấn All Messages ở đầu bot và gửi một tin nhắn bất kỳ.\n   Telegram tạo một topic mới cho tin nhắn đó; mỗi topic là\n   một phiên Hermes độc lập (lịch sử mới, ngữ cảnh mới).\n3. DM gốc trở thành sảnh hệ thống — gửi /topic, /status,\n   /help, /usage ở đó. Prompt thông thường gửi trong topic.\n4. /new trong một topic chỉ đặt lại phiên của topic đó.\n5. /topic <id> trong một topic khôi phục phiên cũ vào topic đó."
+    setup_image_caption: BotFather → Bot Settings → Threads Settings
+    no_chat_id: Không xác định được chat ID.
+    mode_not_enabled: Chế độ topic nhiều phiên hiện chưa được bật cho cuộc trò chuyện này.
+    disable_failed: 'Không tắt được chế độ topic: {error}'
+    mode_disabled: 'Chế độ topic nhiều phiên đã TẮT cho cuộc trò chuyện này.
+
+
+      Các topic hiện có trong Telegram không bị xóa — chúng chỉ không còn được tách thành các phiên độc lập. DM gốc hoạt động lại như cuộc trò chuyện Hermes bình thường. Chạy /topic để bật lại sau.'
+    status_enabled: Topic nhiều phiên của Telegram đã được bật.
+    status_how_to: Để tạo cuộc trò chuyện Hermes mới, hãy mở All Messages ở đầu giao diện bot này và gửi một tin nhắn bất kỳ. Telegram sẽ tạo một topic mới cho tin nhắn đó.
+    previous_unlinked: 'Các phiên chưa liên kết trước đây:'
+    restore_one: 'Để khôi phục một phiên:'
+    restore_example: 'Ví dụ: Gửi /topic {session_id} trong một topic.'
+    no_unlinked: Không tìm thấy phiên Telegram chưa liên kết nào trước đây.
+    restore_later: 'Để khôi phục phiên trước đó sau này:'
+    session_not_found: 'Không tìm thấy phiên: {session_id}'
+    not_telegram_session: Phiên đó không phải phiên Telegram nên không thể khôi phục vào topic này.
+    not_your_session: Phiên đó không thuộc về người dùng Telegram này.
+    already_linked: Phiên đó đã được liên kết với một topic Telegram khác.
+    restored: 'Đã khôi phục phiên: {title}'
+    restored_last_message: '
+
+
+      Tin nhắn cuối của Hermes:
+
+      {text}'
+  undo:
+    nothing: Không có gì để hoàn tác.
+    removed: '↩️ Đã hoàn tác {turns} lượt ({count} tin nhắn).
+
+      Đã sao lưu: "{preview}"
+
+      Sao chép/sửa đoạn văn bản trên và gửi để prompt lại từ đây.'
+    invalid_count: Số lượng không hợp lệ "{arg}" — dùng /undo hoặc /undo N.
+  update:
+    platform_not_messaging: ✗ /update chỉ dùng được từ nền tảng nhắn tin. Hãy chạy `hermes update` từ terminal.
+    not_git_repo: ✗ Không phải git repository — không thể cập nhật.
+    hermes_cmd_not_found: ✗ Không tìm thấy lệnh `hermes`. Hermes đang chạy, nhưng lệnh cập nhật không tìm thấy file thực thi trên PATH hoặc qua trình thông dịch Python hiện tại. Hãy thử chạy `hermes update` thủ công trong terminal.
+    start_failed: '✗ Không khởi động được cập nhật: {error}'
+    already_running: ⏳ Đã có một bản cập nhật đang chạy; các câu hỏi của nó chỉ nhận trả lời từ người đã khởi động. Hãy đợi hoàn tất rồi thử lại /update.
+    starting: ☤ Đang bắt đầu cập nhật Hermes… Tiến trình sẽ được hiển thị tại đây.
+    reply_failed: '✗ Không gửi được phản hồi tới tiến trình cập nhật: {error}'
+    reply_sent: ✓ Đã gửi `{label}` tới tiến trình cập nhật.
+    failed_notice: ❌ Cập nhật Hermes thất bại; phiên bản cũ vẫn đang chạy. Hãy chạy `hermes update` trên máy chủ để xem lỗi đầy đủ, hoặc thử lại /update sau.
+    prompt_default: ' (mặc định: {default})'
+    prompt: '☤ **Cập nhật cần bạn nhập thông tin:**
+
+
+      {prompt}{default_hint}
+
+
+      Trả lời `{prefix}approve` (có) hoặc `{prefix}deny` (không), hoặc nhập trực tiếp câu trả lời.'
+    finished: ✅ Cập nhật Hermes đã hoàn tất.
+    timed_out: ❌ Cập nhật Hermes hết thời gian sau 30 phút.
+    finished_success: ✅ Cập nhật Hermes thành công.
+    last_lines: '{msg}
+
+
+      Các dòng cuối:
+
+      ```
+
+      {tail}
+
+      ```'
+    managed_action: cập nhật Hermes Agent
+    not_applicable: '✗ `hermes update` không áp dụng cho bản cài đặt này ({method}).
+
+      Cập nhật bằng: {command}'
+  usage:
+    rate_limits: ⏱️ **Giới hạn tốc độ:** {state}
+    header_session: 📊 **Token đã dùng trong phiên**
+    label_model: 'Model: `{model}`'
+    label_input_tokens: 'Token đầu vào: {count}'
+    label_cache_read: 'Token đọc cache: {count}'
+    label_cache_write: 'Token ghi cache: {count}'
+    label_output_tokens: 'Token đầu ra: {count}'
+    label_total: 'Tổng: {count}'
+    label_api_calls: 'Lượt gọi API: {count}'
+    label_cost: 'Chi phí: {prefix}${amount}'
+    label_cost_included: 'Chi phí: đã bao gồm'
+    label_context: 'Ngữ cảnh: {used} / {total} ({pct}%)'
+    label_compressions: 'Số lần nén: {count}'
+    breakdown_header: 🧩 **Phân tích ngữ cảnh** _(ước tính)_
+    breakdown_line: '• {label}: ~{count} ({pct}%)'
+    breakdown_cat_system_prompt: System prompt
+    breakdown_cat_tool_definitions: Định nghĩa công cụ
+    breakdown_cat_rules: Quy tắc
+    breakdown_cat_skills: Skill
+    breakdown_cat_mcp: MCP
+    breakdown_cat_subagent_definitions: Định nghĩa subagent
+    breakdown_cat_memory: Bộ nhớ
+    breakdown_cat_conversation: Hội thoại
+    header_session_info: 📊 **Thông tin phiên**
+    label_messages: 'Tin nhắn: {count}'
+    label_estimated_context: 'Ngữ cảnh ước tính: ~{count} token'
+    detailed_after_first: _(Chi tiết mức sử dụng sẽ có sau phản hồi đầu tiên của agent)_
+    no_data: Không có dữ liệu sử dụng cho phiên này.
+    unknown_subcommand: 'Lệnh con /usage không xác định: `{args}`. Hãy thử `/usage` hoặc `/usage reset [--force]`.'
+    reset_wrong_provider: Chỉ có thể đặt lại mức sử dụng tích lũy trên provider openai-codex. Hãy chuyển bằng `/model` trước.
+  credits:
+    not_logged_in: Chưa đăng nhập Nous Portal. Hãy đăng nhập để xem số dư credit và nạp thêm.
+  verbose:
+    not_enabled: "Lệnh `/verbose` chưa được bật cho các nền tảng nhắn tin.\n\nBật lệnh này trong `config.yaml`:\n```yaml\ndisplay:\n  tool_progress_command: true\n```"
+    mode_off: '⚙️ Tiến trình tool: **OFF** — không hiển thị hoạt động của tool.'
+    mode_new: '⚙️ Tiến trình tool: **NEW** — hiển thị khi đổi tool (độ dài xem trước: `display.tool_preview_length`, mặc định 40).'
+    mode_all: '⚙️ Tiến trình tool: **ALL** — hiển thị mọi lệnh gọi tool (độ dài xem trước: `display.tool_preview_length`, mặc định 40).'
+    mode_verbose: '⚙️ Tiến trình tool: **VERBOSE** — mọi lệnh gọi tool kèm đầy đủ tham số.'
+    mode_log: '⚙️ Tiến trình tool: **LOG** — im lặng trong chat; lệnh gọi tool được ghi vào ~/.hermes/logs/tool_calls.log.'
+    saved_suffix: _(đã lưu cho **{platform}** — có hiệu lực từ tin nhắn tiếp theo)_
+    save_failed: '_(không thể lưu vào config: {error})_'
+  voice:
+    enabled_voice_only: 'Đã bật chế độ giọng nói.
+
+      Mình sẽ trả lời bằng giọng nói khi bạn gửi tin nhắn thoại.
+
+      Dùng /voice tts để nhận trả lời bằng giọng nói cho mọi tin nhắn.'
+    disabled_text: Đã tắt chế độ giọng nói. Chỉ trả lời bằng văn bản.
+    tts_enabled: 'Đã bật Auto-TTS.
+
+      Mọi câu trả lời sẽ kèm tin nhắn thoại.'
+    status_mode: 'Chế độ giọng nói: {label}'
+    status_channel: 'Kênh thoại: #{channel}'
+    status_participants: 'Người tham gia: {count}'
+    status_member: '  - {name}{status}'
+    speaking: ' (đang nói)'
+    enabled_short: Đã bật chế độ giọng nói.
+    disabled_short: Đã tắt chế độ giọng nói.
+    label_off: Tắt (chỉ văn bản)
+    label_voice_only: Bật (trả lời thoại cho tin nhắn thoại)
+    label_all: TTS (trả lời thoại cho mọi tin nhắn)
+    help: '{toggle}
+
+
+      **Cách dùng /voice**
+
+      • `/voice on` — trả lời bằng giọng nói khi bạn gửi tin nhắn thoại
+
+      • `/voice tts` — trả lời bằng giọng nói cho *mọi* tin nhắn
+
+      • `/voice off` — quay lại chỉ trả lời bằng văn bản
+
+      • `/voice status` — xem chế độ hiện tại
+
+      • `/voice` (không tham số) — bật/tắt nhanh{channels}'
+    help_channels: '
+
+
+      **Kênh thoại trực tiếp (Discord)**
+
+      • Vào một kênh thoại trước, rồi dùng `/voice channel` — mình sẽ vào, nghe và nói câu trả lời
+
+      • `/voice leave` — rời kênh thoại'
+    transcript_echo_short: 🎙️ "{text}"
+    channel_unsupported: Nền tảng này không hỗ trợ kênh thoại.
+    channel_guild_only: Lệnh này chỉ dùng được trong server Discord.
+    channel_not_in_voice: Bạn cần vào một kênh thoại trước.
+    channel_join_failed: 'Không thể vào kênh thoại: {error}'
+    channel_deps_missing: 'Thiếu thư viện giọng nói (PyNaCl / davey). Hãy chạy: `{hint}`'
+    channel_join_permissions: Không thể vào kênh thoại. Hãy kiểm tra quyền của bot (Connect + Speak).
+    channel_joined: 'Đã vào kênh thoại **{name}**.
+
+      Mình sẽ nói câu trả lời và lắng nghe bạn. Dùng /voice leave để ngắt kết nối.'
+    channel_not_joined: Không ở trong kênh thoại nào.
+    channel_left: Đã rời kênh thoại.
+    transcript_echo: '**[Voice]** <@{user}>: {text}'
+  yolo:
+    disabled: ⚠️ Chế độ YOLO **OFF** cho phiên này — các lệnh nguy hiểm sẽ cần được duyệt.
+    enabled: ⚡ Chế độ YOLO **ON** cho phiên này — mọi lệnh được tự động duyệt. Hãy dùng thận trọng.
+  shared:
+    fallback_model_suffix: ' — dự phòng cho `{primary}`'
+    session_db_unavailable: Cơ sở dữ liệu phiên không khả dụng.
+    session_db_unavailable_prefix: Cơ sở dữ liệu phiên không khả dụng
+    session_not_found: Không tìm thấy phiên trong cơ sở dữ liệu.
+    warn_passthrough: ⚠️ {error}
+    unknown_error: lỗi không xác định
+    error_prefix: 'Lỗi: {error}'
+    history_unreadable: ⚠️ Hiện mình không đọc được lịch sử cuộc trò chuyện này (các tin nhắn trước vẫn còn nhưng không tải được). Hãy chạy `hermes doctor --fix` trên máy chủ, hoặc dùng /new để bắt đầu lại.
+    agent_running_retry_later: Agent đang chạy — hãy đợi lượt này xong rồi dùng /{command}.
+    none_marker: (không có)
+    none_value: không có
+    unknown_value: không xác định
+  exec_approval:
+    header: Hermes muốn chạy một lệnh cần bạn đồng ý
+    reason_label: Lý do bị gắn cờ
+    default_reason: lệnh nguy hiểm
+    smart_deny_line: 'Smart DENY: quyền ghi đè của chủ sở hữu chỉ áp dụng cho thao tác này.'
+    smart_deny_heading: ⚠️ **Smart DENY — chủ sở hữu ghi đè cho một thao tác:**
+    timed_out_notice: ⌛ Hết thời gian duyệt sau {window} — lệnh KHÔNG được chạy. Hãy bảo mình thử lại nếu bạn vẫn muốn, hoặc tăng approvals.timeout trong config.yaml.
+    timed_out_card_body: '{notice}
+
+      ```
+
+      {command}
+
+      ```'
+    action_once: Cho phép một lần
+    action_session: Cho phép trong phiên
+    action_always: Luôn cho phép
+    action_deny: Từ chối
+    deadline: Nếu bạn không trả lời trong {window}, lệnh sẽ KHÔNG được chạy.
+    not_requester: Chỉ {requester} mới có thể trả lời yêu cầu duyệt này.
+    not_requester_admins_only: Chỉ admin hoặc người duyệt trong danh sách mới có thể trả lời yêu cầu duyệt này.
+    text_choice_once: Trả lời `{prefix}approve` để chạy một lần
+    text_choice_session: '`{prefix}approve session` để cho phép mẫu lệnh này trong phần còn lại của phiên'
+    text_choice_always: '`{prefix}approve always` để cho phép vĩnh viễn'
+    text_choice_deny: '`{prefix}deny` để hủy'
+    text_choice_joiner: ', '
+    text_choice_last: ', hoặc {choice}.
+
+      '
+    text_body: '{heading}
+
+      ```
+
+      {command}
+
+      ```
+
+      {reason_label}: {reason}
+
+
+      '
+    truncated_full_above: 'Bản xem trước đã được rút gọn: lệnh đầy đủ ({total} ký tự) nằm trong tin nhắn phía trên.'
+    truncated_deny_only: Bản xem trước đã được rút gọn ({total} ký tự) và không thể hiển thị lệnh đầy đủ ở đây, nên chỉ có tùy chọn Từ chối. Hãy xem lại trong CLI hoặc ứng dụng Desktop.
+    text_prompt_deny_only: Yêu cầu duyệt đầy đủ quá dài cho nền tảng này, nên chỉ có tùy chọn Từ chối. Hãy xem lại trong CLI hoặc ứng dụng Desktop.
+  notify:
+    media_kind:
+      audio: âm thanh
+      video: video
+      file: tệp
+      image: hình ảnh
+    media_delivery_failed: ⚠️ Không thể gửi tệp đính kèm {kind}.
+    media_delivery_failed_with_name: ⚠️ Không thể gửi tệp đính kèm {kind} ({file_name}).
+    delivery_failed_retry: ⚠️ Gửi tin nhắn thất bại sau nhiều lần thử. Vui lòng thử lại — yêu cầu của bạn đã được xử lý nhưng không thể gửi phản hồi.
+    plain_fallback_prefix: '(Định dạng phản hồi thất bại, văn bản thuần:)
+
+
+      {content}'
+    turn_error: Xin lỗi, tôi đã gặp lỗi.
+    context_injection_refused: Đã từ chối chèn ngữ cảnh.
+    no_home_channel: '📬 Chưa đặt kênh chính cho {platform}. Kênh chính là nơi Hermes gửi kết quả cron job và tin nhắn liên nền tảng.
+
+
+      Gõ {sethome_cmd} để đặt cuộc trò chuyện này làm kênh chính, hoặc bỏ qua.'
+  unauthorized:
+    action_notice: Bot này là riêng tư và bạn không có trong danh sách được phép. Nếu bạn là chủ sở hữu, hãy chạy `hermes pairing approve {platform} <request-id>` trên máy chủ (`hermes pairing list` hiển thị id).
+    admin_only_can_run: 'Bạn có thể chạy: '
+    admin_only_whoami_hint: . Dùng /whoami để xem danh sách đầy đủ.
+    admin_only_none: Không có lệnh slash nào được bật cho người không phải admin trên nền tảng này. Hãy nhờ admin thêm bạn vào allow_admin_from hoặc đặt user_allowed_commands.
+    admin_only: ⛔ /{command} chỉ dành cho admin ở đây. {suffix}
+    owner_hint_env: thêm ID vào {env_var} trong {home}/.env và khởi động lại gateway
+    owner_hint_generic: thêm ID vào danh sách người dùng được phép của nền tảng này và khởi động lại gateway
+    owner_notice: 'Đã bỏ qua tin nhắn từ người dùng {platform} không xác định {who}. Nếu đó là bạn hoặc người bạn tin tưởng, hãy {allowlist}; hoặc đặt `unauthorized_dm_behavior: pair` cho {platform} trong {home}/config.yaml để người gửi lạ nhận mã ghép nối mà bạn có thể duyệt bằng `hermes pairing approve {platform} <code>`.'
+  picker:
+    page_info: ' ({start}–{end} trên {total})'
+  clarify:
+    hint_single: Trả lời bằng số, nội dung tùy chọn hoặc câu trả lời của riêng bạn.
+    hint_multi: Có thể chọn nhiều — trả lời bằng các số cách nhau bởi dấu phẩy hoặc khoảng trắng (ví dụ "1, 3"), nội dung tùy chọn hoặc câu trả lời của riêng bạn.
+    option_line: '  {index}. {choice}'
+    question: ❓ {question}
+    answered: '✅ đã trả lời: {response}'
+    cancelled: ↩️ Đã hủy làm rõ — tin nhắn của bạn sẽ được xử lý như tin nhắn tiếp theo.
+    expired: ⏳ Yêu cầu này đã hết hạn — vui lòng gửi yêu cầu mới.
+    native_stream_placeholder: 💬 Đang chờ bạn chọn...
+    skip_hint: Trả lời "skip" để bỏ qua câu hỏi này.
+  errors:
+    rate_limited: ⏱️ Dịch vụ AI model đang giới hạn tốc độ yêu cầu. Hãy đợi một lát rồi dùng /retry.
+    auth_failed: ⚠️ Đăng nhập vào dịch vụ AI model thất bại. Dùng /login để đăng nhập lại, hoặc nhờ người vận hành bot chạy `hermes doctor` trên máy chủ.
+    bad_request: ⚠️ Dịch vụ AI model đã từ chối yêu cầu này. Hãy thử diễn đạt lại tin nhắn, hoặc dùng /model để đổi model.
+    connection_interrupted: ⚠️ Kết nối tới dịch vụ AI model bị gián đoạn giữa chừng — thường chỉ là tạm thời. Dùng /retry để thử lại; nếu vẫn tiếp diễn, hãy chạy `hermes doctor` trên máy chủ.
+    unreachable: ⚠️ Hiện không thể kết nối tới dịch vụ AI model — endpoint model đã cấu hình không chạy hoặc không truy cập được. Hãy đợi một lát rồi dùng /retry; nếu vẫn lỗi, hãy chạy `hermes doctor` trên máy chủ.
+    connection_unknown: ⚠️ Hermes không thể kết nối tới dịch vụ AI model (SDK không cung cấp thêm chi tiết). Dùng /retry để thử lại; nếu vẫn lỗi, hãy chạy `hermes doctor` trên máy chủ.
+    context_overflow: ⚠️ Cuộc trò chuyện này đã quá dài để tôi đọc hết một lần. Dùng /compress để rút gọn lịch sử, hoặc /new để bắt đầu cuộc trò chuyện mới.
+    usage_limit_resets: ⏱️ Đã đạt giới hạn sử dụng của dịch vụ AI model; sẽ đặt lại sau {window}. Dùng /retry sau đó, hoặc /model để đổi model.
+    provider_kept_failing: ⚠️ Dịch vụ AI model liên tục gặp lỗi. Dùng /retry để thử lại, hoặc /model để đổi model. Chi tiết có trong log gateway (`hermes logs`).
+    session_storage_unavailable_disk: ⚠️ Bộ lưu trữ phiên tạm thời không khả dụng, nên lượt này đã dừng để bảo vệ lịch sử trò chuyện của bạn. Vui lòng kiểm tra dung lượng đĩa còn trống, rồi gửi lại tin nhắn.
+    session_storage_unavailable: ⚠️ Bộ lưu trữ phiên tạm thời không khả dụng, nên lượt này đã dừng để bảo vệ lịch sử trò chuyện của bạn. Tin nhắn của bạn có lẽ đã được lưu — vui lòng gửi lại sau giây lát.
+    generic_failed: ⚠️ Đã xảy ra lỗi và tôi không thể hoàn thành câu trả lời này. Dùng /retry để thử lại, hoặc /new để bắt đầu cuộc trò chuyện mới. Chi tiết kỹ thuật có trong log gateway (`hermes logs`).
+    interrupted_before_start: ⚠️ Tin nhắn của bạn bị gián đoạn trước khi bắt đầu xử lý (có thể do /stop gần đây). Vui lòng gửi lại.
+    processing_incomplete: xử lý chưa hoàn tất
+    stopped_before_finishing: ⚠️ Tôi phải dừng trước khi hoàn tất{reason}. Dùng /retry để thử lại, hoặc /compress nếu cuộc trò chuyện đã quá dài.
+    no_response: ⚠️ Đã xử lý xong nhưng không tạo được phản hồi. Đây có thể là lỗi tạm thời — hãy thử gửi lại tin nhắn.
+    previous_turn_cleanup: ⚠️ Tin nhắn của bạn chưa được xử lý (lượt trước vẫn đang được dọn dẹp). Vui lòng gửi lại.
+    unexpected_silence: ⚠️ Model chỉ trả về dấu im lặng cho một tin nhắn cần phản hồi. Hãy thử lại hoặc diễn đạt lại.
+    empty_response_model_label: Model
+    hint_auth: ' Phiên đăng nhập vào dịch vụ AI model đã hết hạn hoặc API key không đúng. Dùng /login tại đây, hoặc chạy `{relogin}` trên máy chủ.'
+    hint_quota: ' Số dư hoặc hạn mức dịch vụ AI model của bạn đã hết. Hãy nạp thêm trên trang web của dịch vụ, hoặc dùng /model để đổi model.'
+    hint_overloaded: ' Dịch vụ AI model đang tạm thời quá tải. Hãy đợi một lát rồi dùng /retry.'
+    hint_rate_limited: ' Bạn đang bị giới hạn tốc độ. Vui lòng đợi một lát rồi thử lại.'
+    hint_usage_limit_resets: ' Đã đạt giới hạn sử dụng của gói. Sẽ đặt lại sau ~{hours} giờ.'
+    hint_usage_limit: ' Đã đạt giới hạn sử dụng của gói. Vui lòng đợi đến khi được đặt lại.'
+    hint_rejected: ' Dịch vụ AI model đã từ chối yêu cầu.'
+    generic_failed_with_hint: '⚠️ Đã xảy ra lỗi và tôi không thể hoàn thành câu trả lời này.{hint}
+
+      Dùng /retry để thử lại, hoặc /new để bắt đầu cuộc trò chuyện mới. Chi tiết kỹ thuật có trong log gateway (`hermes logs`).'
+    history_unavailable: ⚠️ Lịch sử của phiên này tạm thời không khả dụng, nên tin nhắn này chưa được xử lý. Hãy nhờ người vận hành kiểm tra state.db, rồi gửi lại khi đã ổn. Chỉ dùng /reset nếu bạn thực sự muốn bắt đầu cuộc trò chuyện mới.
+    no_credentials: ⚠️ Tôi không thể kết nối tới dịch vụ AI model, nên tin nhắn này chưa được xử lý. Dùng /login để đăng nhập lại, hoặc /model để chọn model khác. Nếu vẫn lỗi, hãy chạy `hermes doctor` trên máy chủ.
+    cron_session_read_only: ⚠️ Cuộc trò chuyện này thuộc về một tác vụ đã lên lịch và chỉ chạy tác vụ đó, nên tin nhắn của bạn không được chạy. Hãy bắt đầu cuộc trò chuyện mới để gửi.
+    workspace_unavailable: ⚠️ Thư mục làm việc của cuộc trò chuyện này không còn tồn tại ({path}), nên tin nhắn của bạn không được chạy. Hãy tạo lại thư mục, hoặc chuyển cuộc trò chuyện sang thư mục khác (`/worktree new` trong CLI, Move to project trong ứng dụng desktop), rồi gửi lại tin nhắn.
+    launch_credentials_unavailable: ⚠️ Cuộc trò chuyện này không thể dùng API key đã khởi tạo nó nữa{detail}, nên không thể chạy gì trong đó. Cuộc trò chuyện đang mở không bao giờ tự chuyển sang key khác, nên /retry cũng sẽ lỗi tương tự. Dùng /new để bắt đầu cuộc trò chuyện mới với key hiện tại.
+  skills:
+    disabled: 'Skill **{name}** đã được cài đặt nhưng đang bị tắt.
+
+      Bật bằng: `hermes skills config`'
+    not_installed: 'Skill **{name}** có sẵn nhưng chưa được cài đặt.
+
+      Cài đặt bằng: `hermes skills install {install_name}`'
+    disabled_for_platform: 'Skill **{name}** đang bị tắt cho {platform}.
+
+      Bật bằng: `hermes skills config`'
+    stacked_disabled: 'Các skill **{names}** trong lần gọi xếp chồng này đang bị tắt cho {platform}.
+
+      Bật bằng: `hermes skills config`'
+    stacked_load_failed: Không thể tải các skill xếp chồng cho /{command}.
+    gate_off: Tính năng duyệt ghi skill đang tắt (skills.write_approval). Bật bằng /skills approval on, rồi xem lại các thao tác ghi đang chờ tại đây bằng /skills pending.
+    unknown_subcommand: 'Lệnh con /skills không xác định trên nền tảng này. Dùng: pending, approve <id>, reject <id>, diff <id>, approval <on|off>. (Search/install chỉ có trên CLI.)'
+    diff_truncated: '
+
+      … (đã cắt bớt — diff đầy đủ trong ~/.hermes/pending/skills/{pending_id}.json)'
+  busy:
+    action_restarting: đang khởi động lại
+    action_shutting_down: đang tắt
+    reject_model: Agent đang chạy — hãy chờ hoặc /stop trước, rồi mới đổi model.
+    reject_codex_runtime: Agent đang chạy — hãy chờ hoặc /stop trước, rồi mới đổi runtime.
+    reject_moa: Agent đang chạy — hãy chờ hoặc /stop trước, rồi mới chạy /moa.
+    drain_queued: ⏳ Gateway {action} — đã xếp hàng cho lượt tiếp theo sau khi hoạt động trở lại.
+    drain_rejected: ⏳ Gateway {action} và hiện không nhận thêm lượt nào.
+    drain_rejected_new_work: ⏳ Gateway {action} và hiện không nhận việc mới.
+    demoted_tail: ' — tin nhắn của bạn đã được xếp hàng chờ đến khi xong (dùng /stop để hủy tất cả).'
+    elapsed_min: đã qua {minutes} phút
+    running_tool: 'đang chạy: {tool}'
+    ack_detail_wrap: ' ({detail})'
+    ack_detail_joiner: ', '
+    ack: '{head}{detail}{tail}'
+    steered_subagents_head: ⏩ Đã điều hướng vào lượt chạy hiện tại và các subagent đang hoạt động
+    steered_subagents_tail: . Tin nhắn của bạn sẽ đến sau lần gọi công cụ tiếp theo của chúng.
+    steered_head: ⏩ Đã điều hướng vào lượt chạy hiện tại
+    steered_tail: . Tin nhắn của bạn sẽ đến sau lần gọi công cụ tiếp theo.
+    redirected_head: ↪ Đã chuyển hướng lượt chạy hiện tại
+    redirected_tail: . Mình sẽ điều chỉnh theo góp ý của bạn.
+    subagent_working_head: ⏳ Subagent đang làm việc
+    compressing_head: ⏳ Đang nén ngữ cảnh
+    queued_head: ⏳ Đã xếp hàng cho lượt tiếp theo
+    queued_tail: . Mình sẽ phản hồi khi tác vụ hiện tại hoàn tất.
+    interrupting_head: ⚡ Đang ngắt tác vụ hiện tại
+    interrupting_tail: . Mình sẽ phản hồi tin nhắn của bạn ngay.
+    slash_rejected: ⏳ Agent đang chạy — không thể chạy `/{command}` giữa lượt. Hãy chờ phản hồi hiện tại hoặc `/stop` trước.
+    reject_goal: Agent đang chạy — dùng /goal status / pause / clear / wait khi đang chạy, hoặc /stop trước khi đặt mục tiêu mới.
+    reject_loop: Agent đang chạy — dùng /loop status / pause / stop khi đang chạy, hoặc /stop trước khi đặt vòng lặp mới.
+    draining_maintenance: ⏳ Agent này đang dừng dần để bảo trì và hiện không nhận lượt mới. Sẽ hoạt động lại ngay — vui lòng gửi lại sau ít phút.
+    another_turn_running: ⏳ Một lượt khác vẫn đang chạy trong phiên này. Để bảo vệ bản ghi hội thoại, tin nhắn này chưa được xử lý. Hãy chờ lượt hiện tại xong rồi gửi lại.
+    setup_timeout: ⏳ Việc khởi tạo lượt bị treo, không có hoạt động của agent nên đã bị hủy. Vui lòng gửi lại tin nhắn.
+    setup_waiting: ⏳ Vẫn đang khởi động lượt này ({minutes} phút, chưa có hoạt động của agent). Tin nhắn của bạn đã được xếp hàng. Dùng /stop để hủy nó và mọi thứ đang chờ.
+    behavior_queue_short: xếp hàng cho lượt tiếp theo
+    behavior_queue_long: Tin nhắn sẽ được xếp hàng cho lượt tiếp theo khi Hermes đang bận.
+    behavior_steer_short: điều hướng vào lượt hiện tại (sau lần gọi công cụ tiếp theo)
+    behavior_steer_long: Tin nhắn sẽ được điều hướng vào lượt chạy hiện tại (sau lần gọi công cụ tiếp theo).
+    behavior_interrupt_short: ngắt lượt hiện tại
+    behavior_interrupt_long: Tin nhắn sẽ ngắt lượt chạy hiện tại khi Hermes đang bận.
+    status: '**Chế độ nhập khi bận: `{mode}`
+
+      Tin nhắn khi bận: _{behavior}_
+
+      Đổi bằng `/busy queue`, `/busy steer` hoặc `/busy interrupt`.'
+    unknown_mode: Chế độ `{arg}` không xác định. Dùng `/busy queue`, `/busy steer` hoặc `/busy interrupt`.
+    save_failed: Không thể lưu chế độ nhập khi bận vào config. Chế độ không thay đổi.
+    set: 'Đã đặt chế độ nhập khi bận thành **`{mode}`** (đã lưu).
+
+      _{behavior}_'
+  pause:
+    resumed: ▶️ Đã tiếp tục — lại nhận việc mới.
+    not_paused: Hermes không bị tạm dừng.
+    reason_suffix: ' (lý do: {reason})'
+    already_paused: ⏸️ Hermes đã được tạm dừng{suffix}. Dùng `/pause off` để tiếp tục.
+    paused: ⏸️ Đã tạm dừng{suffix}. Việc mới từ cron/kanban/gateway được giữ lại; việc đang chạy vẫn hoàn tất bình thường. Dùng `/pause off` để tiếp tục.
+  queue:
+    usage: 'Cách dùng: /queue <prompt>'
+    queued: Đã xếp hàng cho lượt tiếp theo.
+    queued_depth: ' ({depth} đang chờ)'
+  steer:
+    usage: 'Cách dùng: /steer <prompt>'
+    usage_idle: 'Cách dùng: /steer <prompt>  (không có agent nào đang chạy; gửi như tin nhắn thường)'
+    queued_starting: Agent vẫn đang khởi động — /steer đã được xếp hàng cho lượt tiếp theo.
+    queued_no_agent: Không có agent đang hoạt động — /steer đã được xếp hàng cho lượt tiếp theo.
+    failed: '⚠️ Điều hướng thất bại: {error}'
+    rejected_empty: Điều hướng bị từ chối (nội dung trống).
+    target_subagents: lượt chạy và các subagent đang hoạt động
+    target_run: lượt chạy
+    queued: '⏩ Đã xếp điều hướng vào {target} hiện tại — sẽ đến sau lần gọi công cụ tiếp theo: ''{preview}'''
+  suggestions:
+    failed: 'Lệnh gợi ý thất bại: {error}'
+  blueprint:
+    failed: 'Lệnh cron blueprint thất bại: {error}'
+  confirm:
+    destructive_prompt: '⚠️ **Xác nhận /{command}**
+
+
+      {detail}
+
+
+      Chọn:
+
+      • **Duyệt một lần** — chỉ tiếp tục lần này
+
+      • **Luôn duyệt** — tiếp tục và tắt lời nhắc này vĩnh viễn
+
+      • **Hủy** — giữ cuộc trò chuyện hiện tại
+
+
+      _Dự phòng bằng văn bản: trả lời `{prefix}approve`, `{prefix}always` hoặc `{prefix}cancel`._'
+    destructive_optout: '
+
+
+      ℹ️ Từ nay /clear, /new, /reset và /undo sẽ chạy mà không cần xác nhận. Bật lại qua `approvals.destructive_slash_confirm: true` trong config.yaml.'
+    destructive_optout_save_failed: '
+
+
+      ⚠️ Không thể lưu tùy chọn này (config.yaml không ghi được), nên /clear, /new, /reset và /undo sẽ hỏi lại lần sau. Để tắt vĩnh viễn, đặt `approvals.destructive_slash_confirm: false` trong config.yaml.'
+    cancelled: 🟡 Đã hủy /{command}. Cuộc trò chuyện không thay đổi.
+    detail_new: Thao tác này bắt đầu phiên mới và xóa lịch sử cuộc trò chuyện hiện tại.
+    detail_undo_one: Thao tác này xóa lượt trao đổi user/assistant gần nhất khỏi lịch sử.
+    detail_undo_many: Thao tác này xóa {count} lượt gần nhất của người dùng khỏi lịch sử.
+  hooks:
+    command_blocked: Lệnh `/{command}` đã bị một hook chặn.
+  prompt_command:
+    start_failed: Không thể bắt đầu /{command} — vui lòng thử lại.
+  learn:
+    ack_described: Đang học skill từ nội dung bạn mô tả…
+    ack_conversation: Đang học skill từ cuộc trò chuyện này…
+  plan:
+    ack_task: 'Đang lập kế hoạch: {task}'
+    ack_conversation: Đang lập kế hoạch từ ngữ cảnh cuộc trò chuyện này…
+  init:
+    start_failed: Không thể bắt đầu /init — vui lòng thử lại.
+    ack_update: Đang cập nhật AGENTS.md từ bản quét dự án…
+    ack_generate: Đang tạo AGENTS.md từ bản quét dự án…
+  moa:
+    prepare_failed: Không thể chuẩn bị lượt MoA.
+    managed_session: '/moa không khả dụng trong phiên này: các phiên safe-mode, config-free, kanban và managed-worker chạy mọi lượt trên model riêng của chúng. Hãy gửi prompt mà không kèm /moa.'
+  quick_command:
+    no_output: Lệnh không trả về kết quả.
+    timed_out: Lệnh nhanh đã hết thời gian chờ (30s).
+    error: 'Lỗi lệnh nhanh: {error}'
+    no_command: Lệnh nhanh '/{command}' chưa được định nghĩa lệnh.
+    unsupported_type: 'Lệnh nhanh ''/{command}'' có kiểu không được hỗ trợ (hỗ trợ: ''exec'', ''alias'').'
+    no_target: Lệnh nhanh '/{command}' chưa được định nghĩa đích.
+  unknown_command: Lệnh không xác định `/{command}`. Gõ /commands để xem các lệnh khả dụng, hoặc gửi lại không có dấu gạch chéo đầu để gửi như tin nhắn thường.
+  session:
+    auto_reset_notice: '◐ Phiên đã được đặt lại sau khi bị dừng. Lịch sử trò chuyện đã bị xóa.
+
+      Dùng /resume để duyệt và khôi phục phiên trước.
+
+      '
+    auto_reset_context_exhausted: '
+
+
+      🔄 Phiên tự động đặt lại — cuộc trò chuyện đã vượt quá kích thước ngữ cảnh tối đa và không thể nén thêm. Tin nhắn tiếp theo của bạn sẽ bắt đầu một phiên mới.'
+    info_model: '◆ Model: `{model}`'
+    info_provider: '◆ Nhà cung cấp: {provider}'
+    info_context: '◆ Ngữ cảnh: {tokens} token ({source})'
+    info_acting_model: '◆ Model thực thi (tính phí cho lượt chạy): {provider}:{model}'
+    info_endpoint: '◆ Endpoint: {url}'
+  proxy:
+    requires_aiohttp: '⚠️ Chế độ proxy cần aiohttp. Chạy: {hint}'
+    url_missing: ⚠️ Chưa cấu hình URL proxy (GATEWAY_PROXY_URL hoặc gateway.proxy_url)
+    http_error: '⚠️ Lỗi proxy ({status}): {error}'
+    closed_early: ⚠️ Kết nối proxy bị đóng trước khi phản hồi hoàn tất
+    connection_error: '⚠️ Lỗi kết nối proxy: {error}'
+    no_response: (Không có phản hồi từ agent từ xa)
+  progress:
+    status_fallback_long: vẫn đang xử lý
+    status_fallback_short: chờ chút
+    stuck_warning: ⚠️ Có vẻ mình đang bị kẹt (không có hoạt động trong {minutes} phút). Nếu không có gì thay đổi trong {remaining} phút tới, mình sẽ dừng tác vụ này. Bạn có thể tiếp tục chờ, gửi /stop để hủy, hoặc /new để bắt đầu cuộc trò chuyện mới.
+    timeout_header: ⏱️ Agent không hoạt động trong {minutes} phút — không có lệnh gọi công cụ hay phản hồi API.
+    timeout_stuck_tool: Agent có vẻ bị kẹt ở công cụ `{tool}` ({seconds}s kể từ hoạt động cuối, {progress}).
+    timeout_last_activity: 'Hoạt động cuối: {activity} ({seconds}s trước, {progress}). Agent có thể đang chờ phản hồi API.'
+    timeout_hint: 'Để tăng giới hạn, đặt agent.gateway_timeout trong config.yaml (giá trị tính bằng giây, 0 = không giới hạn) rồi khởi động lại gateway.
+
+      Hãy thử lại, hoặc dùng /reset để bắt đầu lại.'
+    working_heartbeat: ⏳ Đang xử lý — {minutes} phút{detail}
+    thinking_prefix: 💬 {text}
+    tool_head: '{emoji} {tool}'
+    tool_verbose: '{emoji} {tool}({keys})
+
+      {args}'
+    tool_preview: '{emoji} {tool}: "{preview}"'
+    tool_pending: '{emoji} {tool}...'
+    task_status_running: đang chạy
+    task_status_complete: hoàn tất
+    task_status_error: lỗi
+    task_line: '- {title} - {status}'
+    task_card_title: Hermes đang xử lý
+  pairing:
+    validity_hour: '{hours} giờ'
+    validity_hours: '{hours} giờ'
+    code_reply: 'Xin chào! Mình chưa nhận ra bạn, nên không thể trả lời cho đến khi người vận hành bot này duyệt bạn.
+
+
+      Mã ghép nối của bạn: `{code}` (hiệu lực trong {validity})
+
+
+      Nếu bạn vận hành bot này, hãy mở terminal và chạy: `{approve_cmd}`. Nếu không, hãy gửi lệnh đó cho chủ bot. Sau khi được duyệt, hãy gửi lại tin nhắn của bạn.'
+    rate_limited: Hiện có quá nhiều yêu cầu ghép nối. Hãy chờ vài phút rồi gửi lại tin nhắn.
+  shutdown:
+    action_shutting_down: đang tắt
+    action_restarting: đang khởi động lại
+    cron_interrupted: ⚠️ Tác vụ định kỳ '{job}' bị ngắt giữa chừng vì Hermes {action}; lượt này không có kết quả. Tác vụ sẽ chạy lại theo lịch, hoặc chạy ngay bằng `hermes cron run {job}` khi Hermes hoạt động trở lại.
+    notice_shutdown: ⚠️ Hermes đang tắt — tác vụ hiện tại của bạn sẽ bị gián đoạn. Khi Hermes trực tuyến trở lại, hãy gửi bất kỳ tin nhắn nào và mình sẽ cố tiếp tục từ chỗ đã dừng.
+    notice_restart: ⚠️ Hermes đang khởi động lại — tác vụ hiện tại của bạn sẽ bị gián đoạn. Hãy gửi bất kỳ tin nhắn nào sau khi khởi động lại và mình sẽ cố tiếp tục từ chỗ bạn đã dừng.
+  startup:
+    handoff_thread_title: Hermes — {title}
+    restarted: ♻ Gateway đã khởi động lại thành công. Phiên của bạn vẫn tiếp tục.
+    online: ♻️ Gateway đã trực tuyến — Hermes đã trở lại và sẵn sàng.
+    db_corrupt: "⚠️ Phát hiện cơ sở dữ liệu phiên bị hỏng. Tin nhắn có thể không được lưu. Các cách khôi phục:\n1. Chạy `hermes {profile_arg}doctor --fix`\n2. Dừng gateway, sau đó khôi phục bằng:\n   hermes {profile_arg}sessions recover --source {db_path} --inspect-only\n   (nếu báo có thể khôi phục) hermes {profile_arg}sessions recover --source {db_path} --output recovered-state.db\n   — quá trình khôi phục sẽ chụp nhanh tệp bị hỏng trước; KHÔNG chạy `sqlite3 ... \".recover\"` trên state.db đang dùng, CLI sqlite3 có lỗ hổng có thể làm hỏng thêm\n3. Khôi phục từ bản sao lưu trong {backups_dir}/\nChạy `hermes {profile_arg}doctor` để xem chẩn đoán đã được làm sạch."
+    db_fts_corrupt: '⚠️ Cơ sở dữ liệu phiên báo lỗi hỏng chỉ giới hạn ở chỉ mục tìm kiếm (FTS5); các bảng tin nhắn không bị hỏng. Tin nhắn có thể không được lưu cho đến khi sửa xong: chạy `hermes {profile_arg}doctor --fix`, rồi khởi động lại gateway. Không chạy công cụ khôi phục hay khôi phục bản sao lưu trừ khi `hermes {profile_arg}doctor` xác nhận có hư hỏng.'
+    db_then_restart: '{action} Sau đó chạy `hermes {profile_arg}gateway restart`.'
+    db_unavailable: '⚠️ Cơ sở dữ liệu phiên không khả dụng — tin nhắn có thể không được lưu và /resume sẽ trống. Nguyên nhân: {cause}. {action}'
+  cron_store:
+    unwritable: '⚠️ Kho cron {store} không thể ghi ({error}) kể từ {since}. Các tác vụ định kỳ đang bị bỏ qua cho đến khi kho ghi được trở lại. Cách sửa: {fix}.'
+    recovered: ✅ Kho cron {store} đã ghi được trở lại; {skipped} lượt chạy bị bỏ qua, sẽ chạy bù một lần cho mỗi tác vụ.
+  whoami:
+    scope_dm: DM
+    scope_group: nhóm/kênh
+    header: '**Bạn** — {platform} ({scope})
+
+      ID người dùng: `{user_id}`
+
+      '
+    tier_unrestricted: 'Cấp: không giới hạn (chưa cấu hình danh sách admin cho phạm vi này)
+
+      Lệnh slash: dùng được tất cả'
+    tier_admin: 'Cấp: **admin**
+
+      Lệnh slash: dùng được tất cả'
+    tier_user: 'Cấp: người dùng
+
+      Lệnh slash bạn có thể chạy: {commands}'
+  platform:
+    usage: "Cách dùng: /platform <list|pause|resume> [name]\n  /platform list — xem trạng thái nền tảng\n  /platform pause <name> — ngừng thử lại nền tảng đang lỗi\n  /platform resume <name> — đưa nền tảng đã tạm dừng vào hàng đợi lại"
+    header: '**Nền tảng gateway**'
+    connected: 'Đã kết nối: {platforms}'
+    reason_default: đã tạm dừng
+    reason_manual: tạm dừng qua /platform pause
+    item_paused: '  · {name} — ĐÃ TẠM DỪNG ({reason}). Tiếp tục bằng `/platform resume {name}`.'
+    item_retrying: '  · {name} — đang thử lại (lần {attempts})'
+    none_failed: 'Lỗi/tạm dừng: (không có)'
+    usage_action: 'Cách dùng: /platform {action} <name>'
+    unknown: 'Nền tảng không xác định: {name}'
+    not_queued_pause: '{name} không có trong hàng đợi thử lại (đã kết nối hoặc chưa bật).'
+    already_paused: '{name} đã được tạm dừng.'
+    paused: ✓ Đã tạm dừng {name}. Tiếp tục bằng `/platform resume {name}` hoặc `hermes gateway restart` để đặt lại.
+    not_queued_resume: '{name} không có trong hàng đợi thử lại — không có gì để tiếp tục.'
+    already_retrying: '{name} đang thử lại — không cần tiếp tục.'
+    resumed: ✓ Đã tiếp tục {name} — sẽ thử lại ở lượt kiểm tra tiếp theo.
+  bundles:
+    unavailable: 'Hệ thống bundle không khả dụng: {error}'
+    default_desc: Tải {count} skill
+    none_plain: 'Chưa cài bundle skill nào.
+
+      Tạo bằng: hermes bundles create <name> --skill <s1> --skill <s2>
+
+      Thư mục: {dir}'
+    header_plain: 'Bundle skill (đã cài {count}):'
+    item_plain: /{slug} — {desc} ({count} skill)
+    invoke_hint_plain: Gọi bundle bằng /<slug> để tải tất cả skill của nó.
+    none: "Chưa cài bundle skill nào.\nTạo trên máy chủ bằng:\n  `hermes bundles create <name> --skill <s1> --skill <s2>`\nThư mục: `{dir}`"
+    header: '**Bundle skill** (đã cài {count}):'
+    item: • `/{slug}` — {desc} _({count} skill)_
+    invoke_hint: Gọi bundle bằng `/<slug>` để tải tất cả skill của nó.
+  memory:
+    unknown_subcommand: 'Lệnh con /memory không xác định. Dùng: pending, approve <id>, reject <id>, approval <on|off>.'
+  approvals:
+    admin_only: Chỉ admin gateway mới có thể thay đổi chế độ duyệt cố định.
+  heartbeat:
+    unavailable: Heartbeat không khả dụng (không có phiên).
+    paused: '⏸ Đã tạm dừng heartbeat: {prompt}'
+    none_set: Chưa đặt heartbeat.
+    no_resume: Không có heartbeat để tiếp tục.
+    resumed: '▶ Đã tiếp tục heartbeat (mỗi {interval}): {prompt}'
+    cleared: ✓ Đã xóa heartbeat.
+    usage: 'Cách dùng: /heartbeat every <interval> <prompt>  (vd: /heartbeat every 10m Check CI)
+
+      Ngoài ra: /heartbeat status | pause | resume | clear'
+    interval_too_small: Khoảng thời gian quá nhỏ — tối thiểu là {min_seconds}s.
+    prompt_required: 'Cách dùng: /heartbeat every <interval> <prompt> — bắt buộc có prompt.'
+    invalid_prefix: Heartbeat không hợp lệ
+    set: '♥ Đã đặt heartbeat (mỗi {interval}): {prompt}
+
+      Chạy như một lượt bình thường khi phiên này rảnh và đã hết khoảng thời gian. Chỉ tồn tại khi gateway đang chạy — dùng `hermes cron` cho lịch cố định.'
+  refine:
+    unavailable: Refine không khả dụng (không có phiên).
+    nothing_yet: Chưa có gì để refine — hãy gửi tin nhắn trước.
+    empty: Chưa có gì để refine — cuộc trò chuyện đang trống.
+    start_failed: 'Không thể khởi động /refine: {error}'
+    focus_suffix: ' (trọng tâm: {focus})'
+    started: ⚗ Đang xem lại cuộc trò chuyện này trong nền{focus_suffix} — các cập nhật memory/skill sẽ được báo khi xong.
+  review:
+    unavailable: Review không khả dụng (không có phiên).
+    nothing_yet: Chưa có gì để review — hãy gửi tin nhắn trước.
+    start_failed: 'Không thể khởi động /review: {error}'
+  subgoal:
+    no_goal: Không có mục tiêu đang hoạt động. Đặt bằng /goal <text>.
+    usage_remove: 'Cách dùng: /subgoal remove <n>'
+    remove_not_int: '/subgoal remove: <n> phải là số nguyên (chỉ số bắt đầu từ 1).'
+    removed: '✓ Đã xóa mục tiêu con {index}: {text}'
+    cleared_one: ✓ Đã xóa {count} mục tiêu con.
+    cleared_other: ✓ Đã xóa {count} mục tiêu con.
+    none_to_clear: Không có mục tiêu con để xóa.
+    added: '✓ Đã thêm mục tiêu con {index}: {text}'
+  loop:
+    unavailable: Loop không khả dụng.
+    no_session: Loop không khả dụng (không có phiên đang hoạt động).
+    goal_defers_note: '
+
+      Lưu ý: một /goal đang điều khiển phiên này — loop sẽ chờ đến khi mục tiêu hoàn thành, tạm dừng hoặc tạm gác.'
+  save:
+    no_messages: Không tìm thấy tin nhắn đã lưu cho phiên này ({session_id}).
+    no_adapter: Không tìm thấy adapter nền tảng để gửi tài liệu.
+    caption: 'Xuất phiên: {filename}'
+    complete: Đã xuất xong.
+    failed: 'Lỗi khi xuất phiên: {error}'
+  sessions:
+    usage_search: 'Cách dùng: `/sessions search <query>`'
+    all_requires_admin: '_Lưu ý: `all` (liệt kê mọi cuộc trò chuyện) yêu cầu đã cấu hình admin; chỉ hiển thị phiên của cuộc trò chuyện này._'
+    title_matching: Các phiên khớp với “{query}”
+    title_all: Các phiên
+    title_named: Các phiên đã đặt tên
+  codex_runtime:
+    config_load_failed: '❌ Không thể tải cấu hình: {error}'
+  topup:
+    header: 💳 **Số dư Nous**
+    portal_link: 'Quản lý thanh toán trên cổng thông tin: {url}'
+    hint: Nạp tiền và quản lý thanh toán trên trình duyệt — số dư của bạn sẽ được cập nhật tại đây sau đó.
+  login:
+    free_tier_remaining: '
+
+      Một số cuộc trò chuyện vẫn đang dùng gói miễn phí; hãy dùng /model trong các cuộc trò chuyện đó để chuyển đổi.'
+slash:
+  rewind:
+    description: Quay lại prompt trước đó để sửa và gửi lại, hoặc rẽ nhánh từ đó (Esc Esc)
+  approve:
+    description: Duyệt một lệnh nguy hiểm đang chờ
+  bg:
+    description: Chạy prompt trong một phiên nền riêng
+  insights:
+    description: Hiển thị thông tin chi tiết và phân tích sử dụng
+  reload_mcp:
+    description: Tải lại máy chủ MCP từ cấu hình
+  resume:
+    description: Tiếp tục một phiên đã đặt tên trước đó
+  sethome:
+    description: Đặt cuộc trò chuyện này làm kênh chính
+  update:
+    description: Cập nhật Hermes Agent lên phiên bản mới nhất
+  category:
+    session: Phiên
+    configuration: Cấu hình
+    info: Thông tin
+    tools_skills: Công cụ & Skill
+    plugins: Plugin
+    exit: Thoát
+    context: Ngữ cảnh
+    background_automation: Nền & Tự động hóa
+  shared:
+    usage_suffix: '{description} (cách dùng: /{name} {args_hint})'
+    alias_for: '{description} (bí danh của /{name})'
+    alias_note: ' (bí danh: {aliases})'
+    slack_alias_for: Bí danh của /{name} — {description}
+    plugin_default_desc: Chạy /{name}
+    plugin_command_desc: Lệnh plugin
+  hermes:
+    description: Trò chuyện với Hermes hoặc chạy lệnh con
+  start:
+    description: Xác nhận tín hiệu khởi động của nền tảng mà không trả lời
+  new:
+    description: Bắt đầu phiên mới (ID phiên và lịch sử mới)
+  topic:
+    description: Bật hoặc kiểm tra phiên theo chủ đề trong DM Telegram
+  clear:
+    description: Xóa màn hình và bắt đầu phiên mới
+  redraw:
+    description: Buộc vẽ lại toàn bộ giao diện (khắc phục lỗi lệch terminal)
+  history:
+    description: Hiển thị lịch sử hội thoại
+  save:
+    description: Xuất cuộc hội thoại hiện tại (/save không kèm tham số sẽ hiện cách dùng)
+  retry:
+    description: Thử lại tin nhắn cuối (gửi lại cho agent)
+  prompt:
+    description: Soạn prompt tiếp theo trong $EDITOR (markdown), rồi gửi đi
+  undo:
+    description: Lùi lại N lượt của người dùng và nhập lại prompt (mặc định 1)
+  title:
+    description: Đặt tiêu đề cho phiên hiện tại
+  handoff:
+    description: Chuyển phiên này sang nền tảng nhắn tin (Telegram, Discord, v.v.)
+  branch:
+    description: Rẽ nhánh phiên hiện tại (luồng mới trên Discord/Telegram/Slack/Matrix; --here giữ tại đây)
+  worktree:
+    description: Hiển thị, liệt kê, tạo hoặc dọn các git worktree riêng biệt
+  compress:
+    description: Nén ngữ cảnh hội thoại (thêm 'here [N]' để giữ N lượt gần nhất; --preview xem trước kết quả)
+  rollback:
+    description: Liệt kê hoặc khôi phục checkpoint hệ thống tệp (giữ lại chỉnh sửa thủ công của bạn; --all để ghi đè)
+  snapshot:
+    description: Tạo hoặc khôi phục snapshot cấu hình/trạng thái của Hermes
+  export:
+    description: Xuất profile (cấu hình, skill, giao diện) thành tệp nén để chia sẻ
+  import:
+    description: Nhập tệp nén profile được chia sẻ thành profile mới
+  stop:
+    description: Dừng tất cả tiến trình nền đang chạy
+  discard:
+    description: Bỏ lượt bị mất khi Hermes khởi động lại để hàng đợi của cuộc trò chuyện này chạy tiếp
+  pause:
+    description: Tạm dừng mọi công việc mới (dừng khẩn cấp); '/pause off' để tiếp tục
+  deny:
+    description: Từ chối một lệnh nguy hiểm đang chờ (có thể kèm lý do)
+  btw:
+    description: Hỏi một câu bên lề về cuộc hội thoại hiện tại mà không làm gián đoạn
+  agents:
+    description: Hiển thị các agent đang hoạt động và tác vụ đang chạy
+  journey:
+    description: Mở dòng thời gian hành trình học tập
+  queue:
+    description: Xếp hàng prompt cho lượt tiếp theo, hoặc list/edit/rm/move/clear các prompt đã xếp hàng
+  steer:
+    description: Chèn tin nhắn sau lần gọi công cụ tiếp theo mà không làm gián đoạn
+  goal:
+    description: Đặt mục tiêu lâu dài để Hermes thực hiện qua các lượt cho đến khi đạt được
+  heartbeat:
+    description: Đặt prompt định kỳ quay lại phiên này khi rảnh
+  refine:
+    description: Xem lại cuộc hội thoại này và lưu bài học vào bộ nhớ/skill
+  review:
+    description: Tạo một subagent độc lập để xem xét công việc vừa thảo luận (PR, mã, tài liệu)
+  loop:
+    description: Chạy lại prompt theo chu kỳ trong phiên này
+  plan:
+    description: Viết kế hoạch triển khai bằng markdown vào .hermes/plans/ mà không thực thi gì
+  moa:
+    description: Chạy một prompt qua preset Mixture of Agents mặc định, rồi khôi phục model của bạn
+  subgoal:
+    description: Thêm hoặc quản lý tiêu chí bổ sung cho mục tiêu hiện tại
+  status:
+    description: Hiển thị thông tin phiên, model, token và ngữ cảnh
+  egress:
+    description: Hiển thị trạng thái proxy egress của Docker
+  context:
+    description: Hiển thị chi tiết cửa sổ ngữ cảnh với thước đo sử dụng, phân loại theo danh mục, thống kê nén và thông lượng
+  whoami:
+    description: Xem quyền dùng lệnh slash của bạn (admin / user)
+  profile:
+    description: Xem tên profile đang dùng và thư mục home
+  sessions:
+    description: Duyệt và tiếp tục các phiên trước
+  config:
+    description: Xem cấu hình hiện tại
+  model:
+    description: Đổi model (trong phiên; --global để lưu lâu dài)
+  codex-runtime:
+    description: Bật/tắt runtime codex app-server cho model OpenAI/Codex
+  personality:
+    description: Đặt tính cách có sẵn
+  statusbar:
+    description: Bật/tắt thanh trạng thái ngữ cảnh/model
+  battery:
+    description: Bật/tắt chỉ báo pin có màu trên thanh trạng thái
+  timestamps:
+    description: Bật/tắt dấu thời gian [HH:MM] trên tin nhắn và /history
+  diff:
+    description: Xem thay đổi git trong thư mục làm việc
+  verbose:
+    description: 'Chuyển chế độ hiển thị tiến trình công cụ: off -> new -> all -> verbose'
+  focus:
+    description: Bật/tắt chế độ tập trung — chỉ hiện prompt của bạn và câu trả lời cuối
+  footer:
+    description: Bật/tắt chân trang metadata runtime của gateway trong câu trả lời cuối
+  yolo:
+    description: Bật/tắt chế độ YOLO (bỏ qua mọi bước duyệt lệnh nguy hiểm)
+  approvals:
+    description: Xem hoặc đặt chế độ duyệt lệnh nguy hiểm cố định
+  reasoning:
+    description: Quản lý mức suy luận và cách hiển thị
+  fast:
+    description: Chế độ nhanh — OpenAI Priority Processing / Anthropic Fast Mode (normal/fast/auto/cold/ultrafast)
+  skin:
+    description: Xem hoặc đổi giao diện/theme
+  indicator:
+    description: Chọn kiểu chỉ báo bận của TUI
+  voice:
+    description: Bật/tắt chế độ giọng nói
+  wake:
+    description: Bật/tắt nghe từ đánh thức 'Hey Hermes'
+  busy:
+    description: Điều chỉnh cách xử lý tin nhắn khi Hermes đang làm việc
+  tools:
+    description: 'Quản lý công cụ: /tools [list|disable|enable] [name...]'
+  toolsets:
+    description: Liệt kê các bộ công cụ có sẵn
+  skills:
+    description: Tìm, cài đặt, xem hoặc quản lý skill
+  memory:
+    description: Xem các ghi nhớ chờ duyệt / bật/tắt bước duyệt
+  bundles:
+    description: Liệt kê gói skill (bí danh /<name> cho nhiều skill)
+  pet:
+    description: Bật/tắt hoặc nhận nuôi linh vật petdex (/pet, /pet list, /pet <slug>)
+  hatch:
+    description: Tạo thú cưng petdex mới từ mô tả
+  learn:
+    description: Học một skill tái sử dụng từ bất cứ thứ gì bạn mô tả (thư mục, URL, cuộc chat này, ghi chú)
+  init:
+    description: Tạo hoặc cập nhật hướng dẫn dự án AGENTS.md bằng cách quét repo
+  cron:
+    description: Quản lý tác vụ định kỳ
+  suggestions:
+    description: Xem các gợi ý tự động hóa (chấp nhận/bỏ qua)
+  blueprint:
+    description: Thiết lập tự động hóa từ mẫu blueprint
+  curator:
+    description: Bảo trì skill chạy nền (status, run, pin, archive, list-archived)
+  kanban:
+    description: Bảng cộng tác nhiều profile (tác vụ, liên kết, bình luận)
+  reload:
+    description: Tải lại biến .env vào phiên đang chạy
+  reload-mcp:
+    description: Tải lại máy chủ MCP từ cấu hình
+  reload-skills:
+    description: Quét lại ~/.hermes/skills/ để tìm skill mới cài hoặc đã gỡ
+  browser:
+    description: Kết nối công cụ trình duyệt với trình duyệt họ Chromium đang chạy qua CDP
+  plugins:
+    description: Liệt kê plugin đã cài và trạng thái
+  commands:
+    description: Duyệt tất cả lệnh và skill (có phân trang)
+  help:
+    description: Xem các lệnh có sẵn (/help skills liệt kê lệnh skill, /help <text> để lọc)
+  palette:
+    description: Mở bảng lệnh tìm kiếm mờ (hoặc Ctrl+P)
+  restart:
+    description: Khởi động lại gateway an toàn sau khi hoàn tất các lượt đang chạy
+  usage:
+    description: Xem lượng token đã dùng và giới hạn; `reset` dùng lượt đặt lại giới hạn Codex đã tích lũy
+  subscription:
+    description: Xem gói Nous của bạn và đổi gói trên trình duyệt
+  login:
+    description: Đăng nhập bằng tài khoản Nous (giữ nguyên các connector)
+  topup:
+    description: Xem số dư Nous và quản lý thanh toán trên portal
+  platforms:
+    description: Xem trạng thái gateway/nền tảng nhắn tin
+  platform:
+    description: Tạm dừng, tiếp tục hoặc liệt kê nền tảng gateway bị lỗi
+  copy:
+    description: Sao chép câu trả lời gần nhất của trợ lý vào clipboard
+  paste:
+    description: Đính kèm ảnh từ clipboard
+  image:
+    description: Đính kèm tệp ảnh cục bộ cho prompt tiếp theo
+  version:
+    description: Xem phiên bản Hermes Agent
+  debug:
+    description: 'Báo cáo debug (phiên bản, khóa cấu hình, số lỗi; không có nội dung log): hiện thông báo quyền riêng tư; /debug upload để chia sẻ liên kết'
+  quit:
+    description: Thoát CLI (dùng --delete để xóa cả lịch sử phiên)
+approval:
+  dangerous_header: '⚠️  LỆNH NGUY HIỂM: {description}'
+  choose_long: '      [o] một lần  |  [s] cả phiên  |  [a] luôn luôn  |  [d] từ chối'
+  choose_short: '      [o] một lần  |  [s] cả phiên  |  [d] từ chối'
+  prompt_long: '      Lựa chọn [o/s/a/D]: '
+  prompt_short: '      Lựa chọn [o/s/D]: '
+  choose_smart_deny: '      [o] một lần  |  [d] từ chối'
+  prompt_smart_deny: '      Lựa chọn [o/D]: '
+  smart_deny_once_inputs: o,once
+  smart_deny_deny_inputs: d,deny
+  timeout: '      ⏱ Không có phản hồi sau {waited} — lệnh chưa được chạy. Hãy yêu cầu lại để thử lại, hoặc tăng giới hạn: hermes config set approvals.timeout {suggested}'
+  allowed_once: '      ✓ Đã cho phép một lần'
+  allowed_session: '      ✓ Đã cho phép trong phiên này'
+  allowed_always: '      ✓ Đã thêm vào danh sách cho phép vĩnh viễn'
+  denied: '      ✗ Đã từ chối'
+  cancelled: '      ✗ Đã hủy'
+  blocklist_message: Lệnh này nằm trong danh sách chặn tuyệt đối và không thể được duyệt.
+  inputs:
+    approve: approve,yes,ok,okay,confirm,y,duyệt,đồng ý,có,ok,xác nhận,c
+    deny: deny,no,reject,cancel,n,từ chối,không,hủy,k
+    always: always,approve always,always approve,luôn luôn,luôn duyệt
+    session: session,approve session,session approve,phiên,duyệt phiên
+    confirm_once: approve,approve once,once,yes,ok,confirm,duyệt,duyệt một lần,một lần,có,đồng ý,xác nhận
+    confirm_always: always,always approve,remember,luôn luôn,luôn duyệt,ghi nhớ
+    confirm_cancel: cancel,nevermind,no,deny,hủy,thôi,không,từ chối
+  summary:
+    denied: Bạn đã từ chối {noun} này — nó không được chạy.
+    timeout: Không có phản hồi trong {window} — {noun} không được chạy.
+    notify_failed: Không thể gửi yêu cầu duyệt — {noun} không được chạy.
+    cancelled: Yêu cầu duyệt đã bị rút lại hoặc chưa đến được bạn — {noun} không được chạy.
+    blocked: '{noun} này không được phép trong phiên không có người giám sát — nó không được chạy.'
+    default: '{noun} này không được chạy.'
+  noun:
+    command: lệnh
+    code: mã
+    action: hành động
+  window:
+    hour_one: '{count} giờ'
+    hour_other: '{count} giờ'
+    minute_one: '{count} phút'
+    minute_other: '{count} phút'
+    second_one: '{count} giây'
+    second_other: '{count} giây'
+explainer:
+  no_reply_prefix: '⚠️ Không có phản hồi: '
+  empty_response: '{model} không tạo được phản hồi lần này, kể cả sau khi thử lại. Gửi `continue` để thử lại, hoặc đổi model bằng /model.'
+  exit:
+    all_retries_exhausted_no_response: nhà cung cấp model không phản hồi sau mọi lần thử lại. Gửi /retry, hoặc đổi model bằng /model.
+    partial_stream_recovery: luồng phản hồi dừng sớm và chỉ khôi phục được một phần. Gửi `continue` để tiếp tục từ chỗ đã dừng.
+    fallback_prior_turn_content: lượt này không tạo ra nội dung mới; đang hiển thị ngữ cảnh trước đó đã khôi phục. Gửi `continue` để thử lại.
+    redirect_restart_limit_exceeded: yêu cầu bị hủy bởi một chỉnh sửa mới ở mọi lần thử, nên lượt này đã dừng thay vì thử lại mãi. Chỉnh sửa cuối cùng của bạn đã được xếp hàng làm tin nhắn tiếp theo.
+    rebuilt_restart_limit_exceeded: mọi nhà cung cấp trong chuỗi dự phòng đều liên tục chuyển đổi do lỗi, nên lượt này đã dừng thay vì thử lại mãi. Gửi `continue` hoặc đổi nhà cung cấp.
+    budget_exhausted: đã hết ngân sách số vòng lặp/chi phí cho mỗi lượt trước khi có câu trả lời cuối cùng. Gửi `continue` để tiếp tục.
+    ollama_runtime_context_too_small: cửa sổ ngữ cảnh của model cục bộ quá nhỏ để hoàn thành. Hãy tăng kích thước ngữ cảnh hoặc dùng model lớn hơn.
+    pending_tool_result: lượt này đã dừng khi kết quả công cụ vẫn đang chờ và model không tạo thêm văn bản nào. Gửi `continue` để model tóm tắt.
+    interrupted_during_api_call: yêu cầu bị gián đoạn giữa chừng trước khi nhận được phản hồi. Gửi `continue` để thử lại.
+    max_iterations_reached: đã đạt giới hạn số vòng lặp công cụ tối đa trước khi có câu trả lời cuối cùng. Gửi `continue` để tiếp tục, hoặc tăng `max_iterations`.
+    error_near_max_iterations: đã xảy ra lỗi gần giới hạn vòng lặp trước khi có câu trả lời cuối cùng. Kiểm tra đầu ra công cụ ở trên, rồi gửi `continue`.
+    repeated_outer_errors: lượt này liên tục gặp lỗi lặp lại và đã dừng sớm thay vì thử lại mãi. Kiểm tra các lỗi ở trên, rồi gửi `continue` để thử lại.
+  persistence:
+    compression: lượt này đã dừng vì một tiến trình khác đang nén phiên này. Tin nhắn của bạn hẳn đã được lưu — vui lòng gửi lại sau khi quá trình nén hoàn tất.
+    compression_closed: lượt này đã dừng vì phiên đã được xoay vòng do nén ngữ cảnh và không thể tiếp nhận phần tiếp nối đang chạy. Bộ lưu trữ vẫn bình thường — hãy làm mới client (hoặc bắt đầu lượt mới) để nhận id phiên mới, rồi gửi lại tin nhắn.
+    turn_lease: lượt này đã dừng vì một tiến trình Hermes khác đã tiếp quản phiên này. Phản hồi của bạn chưa được lưu — hãy chờ tiến trình kia xong, rồi gửi lại tin nhắn.
+    session_row_missing: phiên này đã bị xóa khỏi bộ lưu trữ khi cuộc trò chuyện vẫn đang mở và Hermes không thể tạo lại, nên tin nhắn này chưa được lưu. Hãy gửi lại tin nhắn; nếu vẫn lỗi, chạy `hermes {profile_arg}doctor`.
+    locked: lượt này đã dừng vì bộ lưu trữ phiên đang bận (một tiến trình Hermes khác đang ghi vào cơ sở dữ liệu trạng thái). Tin nhắn của bạn hẳn đã được lưu — vui lòng gửi lại sau giây lát.
+    replaced: tệp cơ sở dữ liệu phiên đã bị thay thế khi Hermes đang chạy, nên tin nhắn này chưa được lưu (một bản sao được giữ trong {home}/sessions/). Dừng Hermes (`hermes {profile_arg}gateway stop`), chạy `hermes {profile_arg}doctor` — không phải `hermes {profile_arg}doctor --fix`, vì lệnh đó sẽ sửa nhầm tệp tại chỗ — rồi khởi động lại và gửi lại tin nhắn. Các bước khôi phục nâng cao có trong log.
+    deleted_wal: 'một tiến trình Hermes khác vẫn giữ bản cũ của write-ahead log của cơ sở dữ liệu phiên, nên Hermes đã ngừng ghi để giữ an toàn cho tệp và tin nhắn này chưa được lưu (một bản sao được giữ trong {home}/sessions/). Không mất dữ liệu nào. Thoát mọi tiến trình Hermes trên profile này (ứng dụng Desktop, `hermes {profile_arg}gateway stop`, dashboard, cron), chạy `hermes {profile_arg}doctor` — lệnh này sẽ chỉ ra tiến trình nào vẫn giữ log — rồi khởi động lại Hermes và gửi lại tin nhắn. Không chạy `doctor --fix` hoặc xóa bất kỳ tệp state.db nào khi chúng đang chạy. Hướng dẫn: {recovery_docs}'
+    corrupt: "lượt này đã dừng vì cơ sở dữ liệu trạng thái báo lỗi hỏng cấu trúc (bản ghi hội thoại sẽ bị mất khi khởi động lại). Giải phóng dung lượng đĩa sẽ không giúp được. Các cách khôi phục:\n1. Chạy `hermes {profile_arg}doctor --fix`\n2. Dừng gateway, rồi khôi phục bằng:\n   hermes {profile_arg}sessions recover --source {db_path} --inspect-only\n   (nếu báo có thể khôi phục) hermes {profile_arg}sessions recover --source {db_path} --output recovered-state.db\n   — quá trình khôi phục sẽ chụp nhanh tệp bị hỏng trước; KHÔNG chạy `sqlite3 ... \".recover\"` trên state.db đang dùng, CLI sqlite3 có lỗ hổng có thể làm hỏng thêm\n3. Khôi phục từ bản sao lưu trong {backups_dir}/\nSau đó gửi lại tin nhắn."
+    fts_index: 'lượt này đã dừng vì chỉ mục tìm kiếm phiên (FTS5) bị hỏng và không thể tách ra, nên tin nhắn này chưa được lưu. Kho tin nhắn không bị hỏng: đừng chạy công cụ khôi phục hay khôi phục bản sao lưu. Chạy `hermes {profile_arg}doctor --fix` (hoặc khởi động lại Hermes, nó sẽ sửa chỉ mục khi mở), rồi gửi lại tin nhắn.'
+    disk: 'Hermes không thể lưu cuộc trò chuyện này vào đĩa, nên đã dừng để không làm mất tin nhắn của bạn. Có lẽ đĩa đã đầy: hãy giải phóng dung lượng (hoặc sửa quyền truy cập của {home}/state.db), rồi gửi lại tin nhắn.'
+    default: 'Hermes không thể lưu cuộc trò chuyện này, nên đã dừng để không làm mất tin nhắn của bạn. Nguyên nhân có thể: ổ đĩa hết dung lượng, hoặc một tiến trình Hermes khác đang giữ cơ sở dữ liệu. Đóng các cửa sổ Hermes khác, chạy `hermes {profile_arg}doctor` để kiểm tra bộ lưu trữ, rồi gửi lại tin nhắn.'
+  file_mutation:
+    header: '⚠️ Trình xác minh thay đổi tệp: {count} thao tác sửa tệp đã THẤT BẠI trong lượt này, bất kể nội dung phía trên có thể gợi ý khác. Chạy `git status` hoặc `read_file` để xác nhận những gì thực sự đã được áp dụng.'
+    entry: '  • `{path}` — [{tool}] {preview}'
+    failed: thất bại
+  shared:
+    and_more: '  • … và {count} mục khác'
+    the_model: Model
+plan_usage:
+  level_free: Miễn phí
+  level_top_tier: Lớn
+  resets_in: đặt lại sau {duration}
+  resets_soon: sắp đặt lại
+  limit_reached: Đã đạt giới hạn {name} · {resets}
+  limit_day: hằng ngày
+  limit_week: hằng tuần
+  limit_month: hằng tháng
+  limit_top_tier: model lớn hằng tháng
+  then_credits: các model trả phí giờ sẽ dùng tín dụng của bạn (trả theo mức dùng)
+  then_credits_large: Các model lớn giờ sẽ dùng tín dụng của bạn (trả theo mức dùng)
+  then_wait: chỉ dùng được model Miễn phí cho đến lúc đó
+  then_wait_large: Model lớn tạm dừng cho đến lúc đó
+  large_notice: 'Model lớn: mỗi tin nhắn tiêu tốn nhiều hạn mức gói của bạn hơn.'
+  large_notice_credits: 'Model lớn: dùng nhiều credit hơn cho mỗi tin nhắn (trả theo mức dùng).'
+  large_notice_limit: 'Model lớn: bạn đã đạt giới hạn {name} ({resets}).'
+  large_notice_limit_stops: 'Model lớn: bạn đã đạt giới hạn {name} ({resets}), nên model sẽ không chạy cho đến lúc đó.'
+  large_notice_percent: 'Model lớn: dùng nhiều hạn mức gói của bạn hơn cho mỗi tin nhắn. Giới hạn model lớn hằng tháng: đã dùng {percent}.'
+shared:
+  undo_rollback:
+    list: '↶ Các file đã thay đổi trong những lượt bị hoàn tác: {files}. Chạy /rollback để xem các checkpoint và khôi phục chúng.'
+    more: +{count} mục khác
+display:
+  verb:
+    web_search: Đang tìm trên web
+    web_extract: Đang đọc
+    browser_navigate: Đang duyệt web
+    browser_click: Đang nhấp
+    browser_type: Đang nhập
+    read_file: Đang đọc
+    write_file: Đang ghi
+    patch: Đang chỉnh sửa
+    search_files: Đang tìm file
+    terminal: Đang chạy
+    execute_code: Đang chạy code
+    image_generate: Đang tạo ảnh
+    video_generate: Đang tạo video
+    text_to_speech: Đang tạo giọng nói
+    vision_analyze: Đang xem ảnh
+    session_search: Đang tìm trong các phiên trước
+    skill_view: Đang đọc skill
+    skills_list: Đang liệt kê skill
+    skill_manage: Đang cập nhật skill
+    delegate_task: Đang giao việc
+    cronjob_manage: Đang lên lịch
+    clarify: Đang hỏi
+    memory: Đang cập nhật bộ nhớ
+    todo_list: Đang cập nhật công việc
+  verb_connector:
+    search: ' cho '
+  bridge_generating:
+    tool_call: một lệnh gọi công cụ
+    tool_search: một lượt tìm công cụ
+    tool_describe: chi tiết công cụ
+  status_phrase:
+    verb: '{verb}'
+    using_tool: đang dùng {tool}
+  preview:
+    shell_plus_one: '{first} + {count} lệnh'
+    shell_plus_many: '{first} + {count} lệnh'
+    delegate_tasks: '{count} việc: {goals}'
+    delegate_parallel_tasks: '{count} việc song song'
+    todo_verb_updating: đang cập nhật
+    todo_verb_planning: đang lập kế hoạch
+    todo_reading: đang đọc danh sách công việc
+    todo_tasks: '{verb} {count} công việc'
+    missing_old_text: <thiếu old_text>
+    send_message_to: 'tới {target}: "{message}"'
+    session_search_recall: 'nhớ lại: "{query}"'
+  diff:
+    review_header: '  ┊ xem lại diff'
+    omitted_lines: … đã lược bỏ {count} dòng diff
+    omitted_files: ' trên {count} file/phần khác'
+  thinking_verbs: đang suy ngẫm,đang trầm tư,đang nghiền ngẫm,đang cân nhắc,đang ngẫm nghĩ,đang đắn đo,đang tính toán kỹ,đang suy xét,đang xử lý,đang lập luận,đang phân tích,đang tính toán,đang tổng hợp,đang hình thành ý,đang động não
+  spinner:
+    tool_line: '  [công cụ] {message}'
+    done_line: '  [xong] {message}{elapsed}'
+  failure:
+    file_not_found: 'Không tìm thấy file: {name}'
+    terminal_backend_unavailable: backend terminal không khả dụng
+    exit_code: ' [thoát {code}]'
+    memory_full: ' [đầy]'
+    generic: ' [lỗi]'
+    generic_word: lỗi
+  cute:
+    verb:
+      search: tìm
+      fetch: tải
+      terminal: $
+      read: đọc
+      write: ghi
+      patch: vá
+      find: tìm
+      grep: grep
+      navigate: điều hướng
+      snapshot: chụp
+      click: nhấp
+      type: gõ
+      scroll: cuộn
+      back: quay lại
+      press: nhấn
+      images: ảnh
+      vision: thị giác
+      plan: kế hoạch
+      recall: nhớ lại
+      memory: bộ nhớ
+      skills: skill
+      skill: skill
+      create: tạo
+      speak: nói
+      send: gửi
+      cron: cron
+      exec: thực thi
+      browser: trình duyệt
+      delegate: ủy quyền
+      proc: tiến trình
+    fetch_pages: trang
+    todo_progress: '{done}/{total} việc'
+    todo_reading: đang đọc danh sách việc
+    todo_update_progress: cập nhật {done}/{total} ✓
+    todo_update_count: cập nhật {count} việc
+    todo_count: '{count} việc'
+    cron_task_fallback: tác vụ
+    cron_create: tạo {label}
+    cron_listing: đang liệt kê
+    delegate_parallel: song song
+    process_list: liệt kê tiến trình
+    snapshot_full: đầy đủ
+    snapshot_compact: rút gọn
+    images_extracting: đang trích xuất
+    vision_analyzing_page: đang phân tích trang
+    skills_list: liệt kê {category}
+    skills_all: tất cả
+    scroll:
+      up: lên
+      down: xuống
+      left: trái
+      right: phải
+    fallback_tool_name: công cụ
+    fallback_done: xong
+    completed: ┊ ⚡ {tool} đã hoàn tất  {duration}
+  iteration_progress:
+    unbounded: vòng lặp {n}
+    bounded: vòng lặp {n}/{max}
+  review:
+    routing_fallback_warning: ⚠ Không thể định tuyến auxiliary.background_review.provider='{task_provider}' (model '{task_model}') ({error}); chuyển sang dùng {provider}/{model}
+    reasoning_effort_warning: ⚠ auxiliary.background_review.reasoning_effort='{effort}' không có tác dụng khi model review không phải model chính
+    memory_op_line: '{label} {glyph} {preview}'
+    skill_patched_verbose: '📝 Đã vá skill ''{name}'': "{old}" → "{new}"'
+    skill_changed_verbose: '📝 Skill ''{name}'' {verb}: {description}'
+    skill_message_verbose: 📝 {message}
+    skill_action: Skill {action}
+    label_updated: Đã cập nhật {label}
+    skill_result: Skill '{name}' {verb}{path}
+    skill_verb:
+      created: đã tạo
+      rewritten: đã viết lại
+      patched: đã vá
+      written: đã ghi
+      removed: đã gỡ
+      deleted: đã xóa
+    label:
+      skill: Skill
+      memory: Bộ nhớ
+      user: Profile người dùng
+    summary_cli: '  💾 Review tự cải thiện: {summary}'
+    summary_callback: '💾 Review tự cải thiện: {summary}'
+    aux_failure_label: review nền
+  notice:
+    uncompressed_context_overflow: '⚠️ Ngữ cảnh phiên (~{tokens} token) vượt quá cửa sổ ngữ cảnh của model (~{context_length} token) trong khi nén đang tắt (compression.enabled: false). Dùng /compact để nén lịch sử hoặc bật nén trong config.yaml.'
+platform:
+  telegram:
+    vault_code:
+      body: Trả lời tin nhắn này bằng mã. Hermes sẽ xóa ngay câu trả lời của bạn và nhập mã vào trang; model không bao giờ nhìn thấy mã.
+      delete_failed: Không thể xóa câu trả lời của bạn ở đây. Vui lòng tự xóa.
+    approval:
+      action_once: ✅ Cho phép một lần
+      action_session: ✅ Phiên
+      action_always: ✅ Luôn duyệt
+      action_deny: ❌ Từ chối
+      toast_invalid_data: Dữ liệu duyệt không hợp lệ.
+      toast_already_resolved: Yêu cầu duyệt này đã được xử lý.
+      resolved_once: ✅ Đã duyệt một lần
+      resolved_session: ✅ Đã duyệt cho phiên
+      resolved_always: ✅ Đã duyệt vĩnh viễn
+      resolved_deny: ❌ Đã từ chối
+      resolved_generic: Đã xử lý
+      resolved_by_user: '{label} bởi {user}'
+      expired: ⌛ Yêu cầu duyệt đã hết hạn
+      expired_detail: '{label} — không có lệnh nào đang chờ. Lệnh đã hết thời gian (và bị từ chối) hoặc đã được xử lý ở nơi khác.'
+    slash_confirm:
+      approve_once: ✅ Duyệt một lần
+      always_approve: 🔒 Luôn duyệt
+      cancel: ❌ Hủy
+      already_resolved: Yêu cầu này đã được xử lý.
+      resolved_once: ✅ Đã duyệt một lần
+      resolved_always: 🔒 Luôn duyệt
+      resolved_cancel: ❌ Đã hủy
+    picker:
+      expired_rerun: Bộ chọn đã hết hạn — hãy chạy lại lệnh.
+      invalid_selection: Lựa chọn không hợp lệ.
+      expired: Bộ chọn đã hết hạn.
+      apply_error: 'Lỗi khi áp dụng lựa chọn: {error}'
+      prev: ◀ Trước
+      next: Sau ▶
+      back: ◀ Quay lại
+      cancel: ✗ Hủy
+      more_available: Còn {count} mục khác — hãy gõ trực tiếp `/model <name>`
+      title: Cấu hình model
+      provider_label: 'Nhà cung cấp: {provider}'
+      select_model: 'Chọn một model:'
+      current_model: 'Model hiện tại: {model}'
+      select_provider: 'Chọn một nhà cung cấp:'
+      unknown_model: không rõ
+      provider_family: 'Họ nhà cung cấp: {family}'
+      invalid_model_index: Chỉ số model không hợp lệ.
+      switch_error: 'Lỗi khi chuyển model: {error}'
+      switch_failed: Chuyển thất bại.
+      switched: Đã chuyển model!
+      invalid_page: Trang không hợp lệ.
+      expired_model: Bộ chọn đã hết hạn — hãy dùng lại /model.
+      provider_not_found: Không tìm thấy nhà cung cấp.
+      switch_anyway: Vẫn chuyển
+      confirm_selection: Xác nhận chọn model
+      group_not_found: Không tìm thấy nhóm.
+      cancelled: Đã hủy chọn model.
+    prompt:
+      default_hint: ' (mặc định: {default})'
+      update_header: 'Bản cập nhật cần bạn nhập thông tin:'
+      affirm: ✓ Có
+      negate: ✗ Không
+      other: ✏️ Khác (nhập câu trả lời)
+      multi_hint: Chọn một hoặc nhiều mục, rồi nhấn Gửi.
+      send: ✅ Gửi
+      selected_count: 'Đã chọn: {count}'
+      select_one: Hãy chọn ít nhất một tùy chọn trước.
+      toggle_failed: Không thể cập nhật lựa chọn — hãy nhấn lại.
+      expired_toast: ⚠️ Yêu cầu này đã hết hạn — vui lòng /retry.
+      expired_body: ⚠️ Câu hỏi này đã hết hạn hoặc phiên đã được đặt lại — vui lòng /retry.
+      type_answer: ✏️ Nhập câu trả lời của bạn trong cuộc trò chuyện.
+      awaiting_typed: Đang chờ {user} nhập câu trả lời…
+      invalid_choice: Lựa chọn không hợp lệ.
+      update_sent: Đã gửi '{answer}' tới tiến trình cập nhật.
+      update_answered: 'Đã trả lời yêu cầu cập nhật: {answer}'
+      affirm_word: Có
+      negate_word: Không
+    media:
+      download_failed: ⚠️ Không thể tải xuống {kind}{name} của bạn ({error}). Vui lòng thử gửi lại.
+      named_suffix: ' ({name})'
+      kind_attachment: tệp đính kèm
+      kind_photo: ảnh
+      kind_voice: tin nhắn thoại
+      kind_audio: tệp âm thanh
+      kind_video: tệp video
+    gmail_triage:
+      done_send: ✓ đã gửi bản nháp
+      done_archive: ✓ đã lưu trữ
+      done_draft: ✓ đã soạn nháp trả lời
+      done_spam: ✓ đã đánh dấu spam
+      done_mute: ✓ đã tắt thông báo
+      done_mute_domain: ✓ đã tắt thông báo tên miền
+      done_trust: ✓ đã tin cậy
+      done_trust_domain: ✓ đã tin cậy tên miền
+      done_vip: ✓ đã đánh dấu VIP
+      done_vip_domain: ✓ đã đánh dấu tên miền VIP
+      invalid_data: Dữ liệu gmail-triage không hợp lệ.
+      unknown_verb: 'Thao tác không xác định: {verb}'
+      script_missing: ❌ Thiếu {script}
+      exit_code: mã thoát {code}
+      failed: '❌ {verb} thất bại: {detail}'
+      timed_out: ❌ {verb} hết thời gian chờ
+      error: '❌ Lỗi {verb}: {error}'
+      appended_by: — {label} bởi {user}
+    user_fallback: Người dùng
+    install_hint: Chạy `hermes setup` để cài đặt hỗ trợ Telegram.
+  shared:
+    vault_code:
+      title: 🔐 Mã xác minh cho {site}
+      body: '{site} đang yêu cầu mã dùng một lần (tin nhắn SMS hoặc email). Hãy nhấn nút và nhập mã vào biểu mẫu hiện ra: mã sẽ được đưa thẳng vào trang và không bao giờ được đăng ở đây.'
+      button: Nhập mã
+      modal_title: Mã cho {site}
+      input_label: Mã dùng một lần
+      submitted: Đã gửi mã; đang nhập vào trang.
+      ended: Yêu cầu mã này đã kết thúc; chưa có gì được nhập.
+      not_author: Chỉ người tạo yêu cầu này mới có thể nhập mã.
+      submitted_footer: ✓ Đã gửi mã
+    response_as_file: '📎 Phản hồi dài: toàn bộ nội dung được đính kèm.'
+    truncated_suffix: '
+
+      ...(đã cắt bớt)'
+    unknown: không xác định
+    approval_expired: ⌛ Yêu cầu duyệt đã hết hạn — lệnh chưa được chạy (đã hết thời gian chờ hoặc đã được xử lý ở nơi khác).
+    model_picker_expired: ⏳ Bộ chọn model này đã hết hạn — vui lòng chạy lại /model.
+    not_authorized: ⛔ Không có quyền.
+    handoff:
+      default_name: phiên
+    media:
+      image_failed: ⚠️ Không thể gửi ảnh đính kèm.
+      video_failed: ⚠️ Không thể gửi video đính kèm.
+      file_failed: ⚠️ Không thể gửi tệp đính kèm ({name}).
+      attachment_failed: ⚠️ Không thể gửi tệp đính kèm.

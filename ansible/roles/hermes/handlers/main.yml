@@ -7,10 +7,3 @@
 - name: Reload Hermes egress guard
   ansible.builtin.command: systemctl try-restart hermes-egress-guard.service  # noqa: command-instead-of-module
   changed_when: true
-
-# Hermes reads its managed scope at start; a running chat is cut off.
-- name: Restart Hermes
-  ansible.builtin.command: docker restart hermes
-  register: hermes_restart
-  changed_when: true
-  failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr

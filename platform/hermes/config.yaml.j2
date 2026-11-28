@@ -1,11 +1,12 @@
-# Hermes managed scope (copied to /etc/platform/hermes/config.yaml, mounted read-only at
-# /etc/hermes-policy): every key here wins over the agent's own /opt/data/config.yaml, and the
-# agent (uid 10000) cannot edit this file. Change it here, then run the hermes tag.
+# Hermes managed scope for agent {{ agent.name }} (rendered to /etc/platform/{{ agent.name }}/config.yaml,
+# mounted read-only at /etc/hermes-policy): every key here wins over the agent's own
+# /opt/data/config.yaml, and the agent (uid 10000) cannot edit this file. Change it in
+# platform/hermes/config.yaml.j2 or host_vars `hermes_agents`, then run the hermes tag.
 # Keys: https://hermes-agent.nousresearch.com/docs/user-guide/configuration
 
 timezone: Asia/Ho_Chi_Minh
 
-# Models: all through OmniRoute, one key in /etc/platform/hermes/.env. Its HERMES_PROVIDER_*_API_KEY
+# Models: all through OmniRoute, one key in /etc/platform/{{ agent.name }}/.env. Its HERMES_PROVIDER_*_API_KEY
 # name is what Hermes strips from every shell and script it spawns; a key_env named only here (the
 # managed scope) would not be. /model switches a chat; the default and the fallbacks stay here.
 providers:
@@ -25,13 +26,18 @@ providers:
     key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
     transport: chat_completions
 model:
-  provider: custom:omniroute-claude
-  default: cc/claude-opus-5-5
+  provider: custom:{{ agent.provider }}
+  default: {{ agent.model }}
+{% if agent.fallback | default(true) %}
 fallback_providers:
   - provider: custom:omniroute-codex
     model: cx/gpt-6.2-sol
   - provider: custom:omniroute
     model: agy/gemini-3.8-flash-high
+{% else %}
+# No automatic fallback: other models only through /model.
+fallback_providers: []
+{% endif %}
 # Side tasks (summaries, titles, approval checks, images) on a fast model.
 auxiliary:
   compression:
@@ -92,5 +98,25 @@ security:
 auth:
   adopt_external_logins: false
 hooks_auto_accept: false
-# Strangers who find the bot get no reply (TELEGRAM_ALLOWED_USERS is the only user).
+# Strangers who find the bot get no reply (TELEGRAM_ALLOWED_USERS lists who may chat).
 unauthorized_dm_behavior: ignore
+
+# Vietnamese: the app's own messages (locales/vi.yaml) and the agent's replies.
+display:
+  language: vi
+agent:
+  system_prompt: |
+    Luôn trả lời bằng tiếng Việt có dấu, kể cả khi người dùng viết không dấu hoặc bằng tiếng Anh.
+    Giữ nguyên tiếng Anh cho mã nguồn, lệnh, đường dẫn, tên file, tên model và thông báo lỗi trích dẫn.
+{% if agent.bot_api | default(false) %}
+    Bot này chạy qua telegram-bot-api local: nhận và gửi file tới 2 GB, không bị giới hạn 20/50 MB, nên đừng nén hay cắt video chỉ để vừa giới hạn đó.
+{% endif %}
+{% if agent.bot_api | default(false) %}
+
+# Telegram through the local telegram-bot-api sidecar (compose.yml.j2): files up to 2 GB.
+platforms:
+  telegram:
+    extra:
+      base_url: http://{{ agent.name }}-bot-api:8081
+      local_bot_api_root: /var/lib/telegram-bot-api
+{% endif %}

@@ -1,7 +1,7 @@
-# The Hermes container (platform/hermes, bridge br-hermes) reaches the public internet only:
-# never this host (sshd, Cockpit, the CrowdSec LAPI tunnel), another container, a private or
-# link-local network (cloud metadata) or another fleet node. Docker's own firewall zone accepts
-# all of these, and a drop here is final whatever later chains accept.
+# The Hermes containers (platform/hermes, bridges br-hermes*) reach the public internet only:
+# never this host (sshd, Cockpit, the CrowdSec LAPI tunnel), another agent, another container, a
+# private or link-local network (cloud metadata) or another fleet node. Docker's own firewall
+# zone accepts all of these, and a drop here is final whatever later chains accept.
 # Re-runnable: the first two lines empty the table before it is filled again.
 table inet hermes_egress_guard
 delete table inet hermes_egress_guard
@@ -12,13 +12,15 @@ table inet hermes_egress_guard {
     }
     chain input {
         type filter hook input priority -50; policy accept;
-        iifname "br-hermes" drop
+        iifname "br-hermes*" drop
     }
     chain forward {
         type filter hook forward priority -50; policy accept;
-        iifname "br-hermes" meta nfproto ipv6 drop
-        iifname "br-hermes" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
-        iifname "br-hermes" ip daddr @fleet drop
-        iifname "br-hermes" tcp dport 25 drop
+        # An agent and its own bot-api sidecar, if br_netfilter ever sends bridged frames here.
+        iifname . oifname { {{ hermes_agents | map(attribute='bridge') | map('regex_replace', '^(.*)$', '"\\1" . "\\1"') | join(', ') }} } accept
+        iifname "br-hermes*" meta nfproto ipv6 drop
+        iifname "br-hermes*" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+        iifname "br-hermes*" ip daddr @fleet drop
+        iifname "br-hermes*" tcp dport 25 drop
     }
 }

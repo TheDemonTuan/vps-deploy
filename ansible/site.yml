@@ -18,4 +18,4 @@
     - {role: litestream, tags: litestream}
     - {role: peer, tags: peer}
     - {role: apps, tags: apps}
-    - {role: hermes, tags: hermes, when: hermes_agent}
+    - {role: hermes, tags: hermes, when: hermes_agents | length > 0}

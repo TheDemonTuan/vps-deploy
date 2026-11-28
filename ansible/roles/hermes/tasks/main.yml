@@ -1,32 +1,76 @@
-# platform/hermes: the Hermes agent where host_vars set hermes_agent (platform/README.md "Hermes agent").
-# The guard is loaded before the container starts, so the agent never runs unguarded.
-- name: Hermes policy directory (the agent, uid 10000, reads it; only root writes)
+# platform/hermes: the Hermes agents in host_vars `hermes_agents` (platform/README.md "Hermes agents").
+# The guard is loaded before the containers start, so no agent ever runs unguarded.
+- name: Agent policy directories (the agent, uid 10000, reads its own; only root writes)
   ansible.builtin.file:
-    path: /etc/platform/hermes
+    path: /etc/platform/{{ item.name }}
     state: directory
     owner: root
     group: "10000"
     mode: "0750"
+  loop: "{{ hermes_agents }}"
+  loop_control:
+    label: "{{ item.name }}"
 
-# The bot token and OmniRoute key exist only on this node: platform/README.md "Hermes agent".
-- name: Look for the agent's secrets
+# Bot tokens, OmniRoute keys and who may chat exist only on this node: platform/README.md "Hermes agents".
+- name: Look for each agent's secrets
   ansible.builtin.stat:
-    path: /etc/platform/hermes/.env
+    path: /etc/platform/{{ item.name }}/.env
+  loop: "{{ hermes_agents }}"
+  loop_control:
+    label: "{{ item.name }}"
   register: hermes_env
 
-- name: The agent needs /etc/platform/hermes/.env first
+- name: Each agent needs /etc/platform/<agent>/.env first
   ansible.builtin.assert:
-    that: hermes_env.stat.exists
-    fail_msg: "write /etc/platform/hermes/.env on {{ inventory_hostname }} (platform/README.md, Hermes agent), then run again"
+    that: item.stat.exists
+    fail_msg: "write /etc/platform/{{ item.item.name }}/.env on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+  loop: "{{ hermes_env.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Look for the bot-api sidecars' Telegram app
+  ansible.builtin.stat:
+    path: /etc/platform/telegram-bot-api.env
+  register: hermes_bot_api_env
+  when: hermes_agents | selectattr('bot_api', 'defined') | selectattr('bot_api') | list | length > 0
+
+- name: The bot-api sidecars need /etc/platform/telegram-bot-api.env first
+  ansible.builtin.assert:
+    that: hermes_bot_api_env.stat.exists
+    fail_msg: "write /etc/platform/telegram-bot-api.env on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+  when: hermes_bot_api_env is not skipped
+
+- name: Bot-api sidecar data root
+  ansible.builtin.file:
+    path: /var/lib/hermes
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Bot-api sidecar data (written by the sidecar, read by its agent; both uid 10000)
+  ansible.builtin.file:
+    path: /var/lib/hermes/{{ item.name }}-bot-api
+    state: directory
+    owner: "10000"
+    group: "10000"
+    mode: "0750"
+  loop: "{{ hermes_agents | selectattr('bot_api', 'defined') | selectattr('bot_api') }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 - name: Managed Hermes settings
-  ansible.builtin.copy:
-    src: "{{ platform_src }}/hermes/config.yaml"
-    dest: /etc/platform/hermes/config.yaml
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/config.yaml.j2"
+    dest: /etc/platform/{{ agent.name }}/config.yaml
     owner: root
     group: "10000"
     mode: "0640"
-  notify: Restart Hermes
+  loop: "{{ hermes_agents }}"
+  loop_control:
+    loop_var: agent
+    label: "{{ agent.name }}"
+  register: hermes_settings
 
 - name: Egress guard rules
   ansible.builtin.template:
@@ -63,15 +107,35 @@
     group: root
     mode: "0755"
 
-- name: Hermes Compose file
+- name: Vietnamese UI strings
   ansible.builtin.copy:
-    src: "{{ platform_src }}/hermes/compose.yml"
+    src: "{{ platform_src }}/hermes/locales/vi.yaml"
+    dest: /opt/platform/hermes/vi.yaml
+    owner: root
+    group: root
+    mode: "0644"
+  register: hermes_locale
+
+# Hermes reads its managed scope and locales at start; a running chat of that agent is cut off.
+- name: Restart agents whose managed settings or UI strings changed
+  ansible.builtin.command: docker restart {{ item.agent.name }}
+  loop: "{{ hermes_settings.results }}"
+  loop_control:
+    label: "{{ item.agent.name }}"
+  when: item.changed or hermes_locale.changed
+  register: hermes_restart
+  changed_when: true
+  failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr
+
+- name: Hermes Compose file
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/compose.yml.j2"
     dest: /opt/platform/hermes/compose.yml
     owner: root
     group: root
     mode: "0644"
 
-- name: Hermes container
+- name: Hermes containers
   ansible.builtin.command: docker compose up -d
   args:
     chdir: /opt/platform/hermes

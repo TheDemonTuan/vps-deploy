@@ -65,5 +65,5 @@ cloudflare_workers_ip: "2a06:98c0:3600::103"
 # Apps every edge node runs (registry balance): the `apps` role prepares their runtime env.
 balanced_apps: [mc-hub, mc-hub-api]
 
-# The Hermes agent (platform/hermes) runs on one node, set in its host_vars.
-hermes_agent: false
+# Hermes agents (platform/hermes) run on one node, listed in its host_vars.
+hermes_agents: []
