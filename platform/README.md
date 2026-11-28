@@ -334,13 +334,13 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   of them, reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
   key `hermes-n3-quota`: read-only, Models endpoint only, n3's IP only) and queries the fleet's
   metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
-  `github: true` it works on every repo of the owner's: fine-grained token "hermes-n3 (coding
-  bot)" (all repositories: contents, issues and pull requests read/write; no administration,
-  Actions, workflows or secrets; expires 2027-11-28). Hermes strips `GH_TOKEN`/`GITHUB_TOKEN`
-  from every shell, so the token is `GITHUB_PAT`, and compose gives git a credential helper for
-  `https://github.com` that reads it (never in a URL or `.git/config`); commits are "Hermes (n3)"
-  with the owner's noreply address. `vps-deploy`'s `main` takes only pull requests that pass
-  `verify`, with no review: the agent could merge its own; its prompt says to ask first.
+  `github: true` it reads every repo of the owner's, private ones too, and nothing more:
+  fine-grained token "hermes-n3 (coding bot)" (all repositories: contents, issues, pull requests
+  and metadata read-only; expires 2027-11-28), so it cannot push, open or merge pull requests,
+  or write issues. Hermes strips `GH_TOKEN`/`GITHUB_TOKEN` from every shell, so the token is
+  `GITHUB_PAT`, and compose gives git a credential helper for `https://github.com` that reads it
+  (never in a URL or `.git/config`). Everything it reaches outside its container (GitHub, the
+  fleet, OmniRoute quotas) is read-only.
 - Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
   (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
   Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
