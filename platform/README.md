@@ -403,7 +403,13 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   the fleet's metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH);
   `hermes-daily` reads the OmniRoute accounts' quotas (`/v1/me/status` with
   `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`: scopes `self:usage`, `self:account-quota`, Models
-  endpoint only, IP allow list n2's address). With
+  endpoint only; its IP allow list, n2's address, is stored but OmniRoute 3.8.55 does not enforce
+  per-key IP lists). With `claude_code: true`, `hermes` runs the Claude Code CLI it installed
+  with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json`,
+  mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): OmniRoute, `cc/*`
+  models, the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
+  runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`.
+  Every agent's bun and npm caches go to `~/.cache`, which backups leave out. With
   `github: true`, `hermes` works on GitHub as the App `tdt-hermes` (App ID 5966075, the owner's, private,
   no webhook), installed (186822653) on every repo of the owner's except OmniRoute (public, so
   readable; its own automation merges): contents, issues and pull requests read/write; Actions,
@@ -473,7 +479,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`)
+  `OMNIROUTE_CLAUDE_CODE_KEY` (key `hermes-claude-code`: models `cc/*` only, no combos), `hermes`
+  the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal

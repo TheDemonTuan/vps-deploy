@@ -3,7 +3,7 @@
 # n1, n2 and CI.
 hermes_agents:
   # The owner's coding agent, @tdt_hermes_n3_bot (it started on n3; the bot keeps its name).
-  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, fleet_read: true, github: true,
+  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, fleet_read: true, github: true, claude_code: true,
      web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}, boss: true,
      prompt: "Bot này chuyên lập trình: code, repo, pull request, review, CI, deploy, gỡ lỗi hệ thống. Việc hằng ngày (nhắc việc, cron theo dõi, săn deal, theo dõi giá, báo cáo node, hạn mức OmniRoute, tra cứu thường ngày) thuộc bot TDT Hermes Daily (@tdt_hermes_daily_bot): đừng tạo cron hay thông báo định kỳ cho những việc đó ở đây; gợi ý người dùng nhắn bot đó, hoặc giao cho nó bằng `boss hermes-daily exec 'hermes -z \"<việc>\"'` khi người dùng bảo."}
   # The owner's daily assistant, @tdt_hermes_daily_bot: reminders, watches, deals, fleet reports,
