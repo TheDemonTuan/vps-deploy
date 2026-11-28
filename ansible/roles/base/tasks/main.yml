@@ -3,6 +3,20 @@
     name: [jq, curl, openssh-clients, acl, git-core, nftables, policycoreutils-python-utils, dnf-automatic, logrotate, tar]
     state: present
 
+# OCI's DHCP hook (oci-linux-config) renames the host to its console hostname label on a lease
+# renewal (n2 became "tdt"); 1 keeps ours and still lets it write /etc/hosts and resolv.conf.
+- name: Look for OCI's hostname setting
+  ansible.builtin.stat:
+    path: /etc/oci-hostname.conf
+  register: base_oci_hostname
+
+- name: OCI keeps the hostname
+  when: base_oci_hostname.stat.exists
+  ansible.builtin.lineinfile:
+    path: /etc/oci-hostname.conf
+    regexp: ^PRESERVE_HOSTINFO=
+    line: PRESERVE_HOSTINFO=1
+
 - name: Hostname is the host id (hosts/<id>.yml)
   ansible.builtin.hostname:
     name: "{{ inventory_hostname }}"
