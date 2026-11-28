@@ -207,6 +207,9 @@ the nodes' `opc` keys); CI only lints it.
    enforcing) takes all of that as its user data: `users` (`opc`, `uid: 1000`, `groups`, `sudo`,
    `lock_passwd`, `ssh_authorized_keys`), `disable_root`, `ssh_pwauth: false`, `swap`,
    `timezone: UTC`, `packages: [firewalld]` and a `runcmd` that leaves firewalld only `ssh`.
+   Then `dnf -y upgrade` and a reboot before ansible: the image's kernel lacks
+   `kernel-modules-extra` (`xt_addrtype`, without which Docker cannot add its NAT rules), which
+   dnf installs only for the newest kernel.
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
