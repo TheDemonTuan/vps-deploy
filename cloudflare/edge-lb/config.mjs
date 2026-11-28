@@ -26,6 +26,15 @@ export default {
       ],
       "name": "n3-vhs-buf-x86-4c16g",
       "weight": 30
+    },
+    "n4": {
+      "ip": "193.25.214.107",
+      "location": [
+        40.74,
+        -74.17
+      ],
+      "name": "n4-rdd-nj-x86-8c16g",
+      "weight": 0
     }
   },
   "rules": {
@@ -104,7 +113,8 @@ export default {
       "nodes": [
         "n1",
         "n2",
-        "n3"
+        "n3",
+        "n4"
       ],
       "primary": "n1",
       "rules": "mc-hub-api",
@@ -115,7 +125,8 @@ export default {
       "nodes": [
         "n1",
         "n2",
-        "n3"
+        "n3",
+        "n4"
       ],
       "primary": "n1",
       "rules": "mc-hub",
