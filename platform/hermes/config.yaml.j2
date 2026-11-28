@@ -157,6 +157,21 @@ auth:
 hooks_auto_accept: false
 # Strangers who find the bot get no reply (TELEGRAM_ALLOWED_USERS lists who may chat).
 unauthorized_dm_behavior: ignore
+# Files go to a chat only from the workspace, Hermes' cache or what was written in the last 10
+# minutes, never the rest of /opt/data (state, memory, auth): a prompt injection cannot send them.
+gateway:
+  strict: true
+  media_delivery_allow_dirs: [/opt/data/workspace]
+# The image is pinned (compose.yml.j2): no update checks.
+updates:
+  check: false
+
+# Telegram: the reply is written into the chat as it comes (a live draft in a private chat), the
+# user's message gets 👀 while it runs, then ✅ or ❌.
+streaming:
+  enabled: true
+telegram:
+  reactions: true
 
 # Vietnamese: the app's own messages (locales/vi.yaml) and the agent's replies.
 display:
@@ -168,6 +183,13 @@ display:
       tool_progress: all
       busy_ack_detail: true
 agent:
+  # Off on every surface (Telegram, Webapp, cron, `hermes -z`, subagents), not only in one
+  # platform's list.
+{% if agent.bare | default(false) %}
+  disabled_toolsets: [browser, code_execution, image_gen, video_gen, x_search, tts, stt, kanban, context_engine, connections, delegation, cronjob, computer_use, a2a]
+{% else %}
+  disabled_toolsets: [computer_use, connections, image_gen, tts]
+{% endif %}
   reasoning_overrides:
 {% for base, levels in efforts.items() %}
 {% for level in levels %}

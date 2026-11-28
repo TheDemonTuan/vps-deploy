@@ -337,19 +337,32 @@
     group: root
     mode: "0755"
 
-# Hermes reads its managed scope and locales at start, a bind-mounted file is replaced by a new one;
-# a running chat of that agent is cut off.
-- name: Restart agents whose managed settings, UI strings, render, notify or gh-token command changed
-  ansible.builtin.command: docker restart {{ item.agent.name }}
+# Hermes reads its managed scope at start. The gateway's own restart (SIGUSR1, then its supervisor)
+# waits until no turn, cron job or delegation of it runs, and the policy directory already shows
+# the new config.yaml. A changed single-file mount (UI strings, render, notify, gh-token, boss)
+# needs a new container: that waits for the same idle restart first, 30 minutes at most.
+- name: Restart agents, once idle, whose managed settings, UI strings or commands changed
+  vars:
+    hermes_recreate: >-
+      {{ hermes_locale.changed
+      or (hermes_render.changed and item.agent.render_offload | default(false))
+      or (hermes_notify.changed and item.agent.web is defined)
+      or (hermes_gh_token.changed and item.agent.github | default(false))
+      or (hermes_boss_cmd.changed and item.agent.boss | default(false)) }}
+  ansible.builtin.shell: |
+    n={{ item.agent.name }}
+    gw() { docker exec -u hermes "$n" sed -n 's/.*"pid": \([0-9]*\).*/\1/p' /opt/data/gateway.pid 2>/dev/null; }
+    old=$(gw)
+    if [ -z "$old" ] || ! docker exec -u hermes "$n" sh -c 'kill -USR1 "$1"' _ "$old"; then exec docker restart "$n"; fi
+    {% if hermes_recreate | bool %}
+    i=0
+    while [ "$(gw)" = "$old" ] && [ "$i" -lt 360 ]; do sleep 5; i=$((i + 1)); done
+    exec docker restart "$n"
+    {% endif %}
   loop: "{{ hermes_settings.results }}"
   loop_control:
     label: "{{ item.agent.name }}"
-  when: >-
-    item.changed or hermes_locale.changed
-    or (hermes_render.changed and item.agent.render_offload | default(false))
-    or (hermes_notify.changed and item.agent.web is defined)
-    or (hermes_gh_token.changed and item.agent.github | default(false))
-    or (hermes_boss_cmd.changed and item.agent.boss | default(false))
+  when: item.changed or hermes_recreate | bool
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr

@@ -343,10 +343,13 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   both places, with buttons in Telegram, answerable from either (`/handoff telegram` moves a
   Webapp session there). On that shared bridge the agent can also reach Traefik's metrics port
   (8899).
-- Telegram progress (every agent, `display.platforms.telegram` in `config.yaml.j2`): each step of
-  a turn (command, file, search; 40-character preview) shows in one message edited as it goes,
-  and the busy and "still working" notices name the current step and the call count. Telegram's
-  own defaults show nothing but "typing".
+- Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
+  (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
+  or ❌ (`telegram.reactions`), and each step of a turn (command, file, search; 40-character
+  preview) shows in one message edited as it goes (`display.platforms.telegram`); the busy and
+  "still working" notices name the current step and the call count. Telegram's own defaults show
+  nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
+  files written in the last 10 minutes (`gateway.strict`).
 - Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages the agents of every
   other node (`hermes_boss_nodes`: n3's `hermes-video`, `hermes-anhthu`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
@@ -374,10 +377,12 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   render; per core n2 is about 1.7 times slower than n3.
 - Tools: the video agents (`bare: true`) do internal video work and basic web search only: shell,
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
-  on Telegram (no browser, code sandbox, cron jobs, subagents, connections, image or speech
+  on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
+  `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
   generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
-  editing files in the workspace and searching the web. `hermes` has all of them, reads the
+  editing files in the workspace and searching the web. `hermes` has all but computer use,
+  connections, image generation and speech; it reads the
   OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`:
   scopes `self:usage`, `self:account-quota`, Models endpoint only, IP allow list n2's address) and
   queries the fleet's
@@ -436,8 +441,10 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   the agent's own config. It pins models, approvals (`hermes`: smart, with the owner for what the
   guardian escalates; video agents: manual; flagged commands are denied in cron and unattended
   runs) and force-push denies, and requires approval before skill or memory writes (`/skills
-  pending`, `/memory pending`). Change it in git and run `--tags hermes`; that
-  restarts only the agents whose settings changed and cuts off their running chats.
+  pending`, `/memory pending`). Change it in git and run `--tags hermes`: each agent whose
+  settings changed restarts by itself once no chat, cron job or subagent of it is running (its
+  gateway's own restart on SIGUSR1); a changed script or UI strings file also needs a new
+  container, which waits for that first (30 minutes at most).
 - Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
