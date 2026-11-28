@@ -59,6 +59,10 @@ services:
       # Set here, not in a .env the agent can write: it selects the pinned policy.
       HERMES_MANAGED_DIR: /etc/hermes-policy
       TZ: Asia/Ho_Chi_Minh
+      # Package caches under ~/.cache, which `hermes backup` leaves out (bun's and npm's defaults,
+      # ~/.bun/install/cache and ~/.npm, would go into every nightly backup).
+      BUN_INSTALL_CACHE_DIR: /opt/data/home/.cache/bun
+      npm_config_cache: /opt/data/home/.cache/npm
 {% if agent.github | default(false) %}
       # git over HTTPS to GitHub as the App tdt-hermes (installation on the owner's repos except
       # OmniRoute): `gh-token` (gh-token.py) mints its hour-long token from github-app.pem in the
@@ -96,6 +100,10 @@ services:
 {% endif %}
 {% if agent.drive is defined %}
       - ./drive.py:/usr/local/bin/drive:ro,z
+{% endif %}
+{% if agent.claude_code | default(false) %}
+      # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
+      - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z
 {% endif %}
 {% if agent.web is defined %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).

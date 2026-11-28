@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "apiKeyHelper": "printenv OMNIROUTE_CLAUDE_CODE_KEY",
+  "model": "cc/claude-opus-5-5",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://omniroute-api.tuannguyenviet.site",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "cc/claude-opus-5-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "cc/claude-sonnet-5-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "cc/claude-haiku-5-5",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "cc/claude-sonnet-5-5",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTOUPDATER": "1"
+  },
+  "permissions": {
+    "deny": ["Read(//etc/hermes-policy/**)", "Edit(//etc/hermes-policy/**)", "Bash(*hermes-policy*)"]
+  }
+}
