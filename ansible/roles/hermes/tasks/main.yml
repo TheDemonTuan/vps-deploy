@@ -1,0 +1,79 @@
+# platform/hermes: the Hermes agent where host_vars set hermes_agent (platform/README.md "Hermes agent").
+# The guard is loaded before the container starts, so the agent never runs unguarded.
+- name: Hermes policy directory (the agent, uid 10000, reads it; only root writes)
+  ansible.builtin.file:
+    path: /etc/platform/hermes
+    state: directory
+    owner: root
+    group: "10000"
+    mode: "0750"
+
+# The bot token and OmniRoute key exist only on this node: platform/README.md "Hermes agent".
+- name: Look for the agent's secrets
+  ansible.builtin.stat:
+    path: /etc/platform/hermes/.env
+  register: hermes_env
+
+- name: The agent needs /etc/platform/hermes/.env first
+  ansible.builtin.assert:
+    that: hermes_env.stat.exists
+    fail_msg: "write /etc/platform/hermes/.env on {{ inventory_hostname }} (platform/README.md, Hermes agent), then run again"
+
+- name: Managed Hermes settings
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/config.yaml"
+    dest: /etc/platform/hermes/config.yaml
+    owner: root
+    group: "10000"
+    mode: "0640"
+  notify: Restart Hermes
+
+- name: Egress guard rules
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/hermes-egress-guard.nft.j2"
+    dest: /etc/nftables/hermes-egress-guard.nft
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload Hermes egress guard
+
+- name: Egress guard unit
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/hermes-egress-guard.service"
+    dest: /etc/systemd/system/hermes-egress-guard.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for Hermes
+
+- name: Flush Hermes guard handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Egress guard service
+  ansible.builtin.systemd_service:
+    name: hermes-egress-guard.service
+    enabled: true
+    state: started
+
+- name: Hermes Compose project directory
+  ansible.builtin.file:
+    path: /opt/platform/hermes
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Hermes Compose file
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/compose.yml"
+    dest: /opt/platform/hermes/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Hermes container
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: /opt/platform/hermes
+  register: hermes_up
+  changed_when: hermes_up.stderr is search('Creat|Recreat|Start')

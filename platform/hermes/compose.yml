@@ -1,0 +1,50 @@
+# Hermes Agent (Nous Research): the owner's coding and operations agent, reached only through its
+# Telegram bot (@tdt_hermes_n3_bot), models through OmniRoute. Runs where host_vars set
+# hermes_agent (n3). From /opt/platform/hermes:   docker compose up -d
+# The whole agent is in this container (SECURITY.md: the OS is the only boundary): its shell,
+# code execution, skills and plugins see /opt/data and nothing of the host. No published port.
+# /etc/platform/hermes (mounted at /etc/hermes-policy, read-only, root-owned): Hermes' managed
+# scope. config.yaml (from this directory) pins models, approvals and write gates; .env (node
+# only, never in git) holds TELEGRAM_BOT_TOKEN, HERMES_PROVIDER_OMNIROUTE_API_KEY, TELEGRAM_ALLOWED_USERS and
+# TELEGRAM_HOME_CHANNEL. The agent runs as uid 10000 and cannot change either file.
+# Network: bridge br-hermes, which hermes-egress-guard.nft limits to the public internet.
+name: hermes
+services:
+  hermes:
+    image: nousresearch/hermes-agent:v0.23.4@sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f
+    container_name: hermes
+    command: [gateway, run]
+    restart: unless-stopped
+    environment:
+      # Set here, not in a .env the agent can write: it selects the pinned policy.
+      HERMES_MANAGED_DIR: /etc/hermes-policy
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - data:/opt/data
+      - /etc/platform/hermes:/etc/hermes-policy:ro,z
+    networks: [hermes]
+    # s6-overlay starts as root (volume ownership), then runs everything as hermes (uid 10000).
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 2048
+    # Half the node: the edge (Traefik, apps) keeps the rest while the agent builds or renders.
+    cpus: 2
+    mem_limit: 6g
+    # Chromium (browser tool) needs more than Docker's 64 MB.
+    shm_size: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  data:
+networks:
+  hermes:
+    name: hermes
+    driver_opts:
+      com.docker.network.bridge.name: br-hermes
+    ipam:
+      config:
+        - subnet: 172.31.248.0/28

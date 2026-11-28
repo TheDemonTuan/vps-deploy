@@ -288,6 +288,41 @@ How it fits together (`platform/monitor/compose.yml`):
 Not covered: logs (still `docker logs` on each node) and alert rules (alerts stay with the edge
 cron, `peer.sh` and CrowdSec on Telegram; UptimeFlare checks Grafana's `/api/health`).
 
+## Hermes agent (n3)
+
+[Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, the owner's coding agent, on the
+node with `hermes_agent: true` in `host_vars` (n3). It is reached only through Telegram bot
+`@tdt_hermes_n3_bot`, which answers one user (`TELEGRAM_ALLOWED_USERS`, the owner's id) and
+ignores everyone else. Its models are OmniRoute key `hermes-n3` (dashboard API Manager):
+`cc/claude-opus-5-5` by default, falling back to `cx/gpt-6.2-sol`, then
+`agy/gemini-3.8-flash-high`; side tasks use Gemini Flash. `/model` switches a chat.
+
+- Everything (gateway, shell, code, skills, browser) runs in container `hermes`
+  (`platform/hermes/compose.yml`) as uid 10000, with its state on volume `hermes_data`
+  (`/opt/data`). It has no Docker socket, no host directory and no published port. Code goes in
+  `/opt/data/workspace`.
+- `hermes-egress-guard.service` loads `/etc/nftables/hermes-egress-guard.nft` before Docker
+  starts. On bridge `br-hermes` it drops traffic to the host (sshd, Cockpit, the LAPI tunnel),
+  other containers, private and link-local ranges, every fleet node's `edge_ip`, SMTP and IPv6.
+  The public internet stays open (npm, PyPI, GitHub, docs).
+- `platform/hermes/config.yaml` goes to `/etc/platform/hermes/config.yaml`. It is mounted
+  read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over the agent's
+  own config. It pins models, smart approvals (flagged commands are denied in cron and
+  unattended runs) and force-push denies, and requires approval before skill or memory writes
+  (`/skills pending`, `/memory pending`). Change it in git and run `--tags hermes`; that
+  restarts the container and cuts off a running chat.
+- Secrets: `/etc/platform/hermes/.env`, written by hand before `ansible/` runs (it stops
+  otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
+  Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
+  every shell it spawns), `TELEGRAM_ALLOWED_USERS`, `TELEGRAM_HOME_CHANNEL` (the owner's id) and
+  `GATEWAY_ALLOW_ALL_USERS=false`. The agent can still read it: rotate both keys if the agent is
+  ever suspected.
+- Admin: `docker exec -u hermes hermes hermes doctor`; logs are in `/opt/data/logs/` and
+  `docker logs hermes`.
+
+Not covered: backups of `hermes_data` (sessions, memory, skills), access to the other nodes, and
+a GitHub token.
+
 ## Publish content (mc-hub `import`)
 
 From the operator's machine, with ssh aliases named like the host ids (`n1-oci-sin1-arm-4c24g`):

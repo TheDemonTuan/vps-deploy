@@ -1,0 +1,2 @@
+# The Hermes agent (platform/hermes): x86-64 with 16 GB, the node with the most room beside its edge share.
+hermes_agent: true

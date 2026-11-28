@@ -1,0 +1,96 @@
+# Hermes managed scope (copied to /etc/platform/hermes/config.yaml, mounted read-only at
+# /etc/hermes-policy): every key here wins over the agent's own /opt/data/config.yaml, and the
+# agent (uid 10000) cannot edit this file. Change it here, then run the hermes tag.
+# Keys: https://hermes-agent.nousresearch.com/docs/user-guide/configuration
+
+timezone: Asia/Ho_Chi_Minh
+
+# Models: all through OmniRoute, one key in /etc/platform/hermes/.env. Its HERMES_PROVIDER_*_API_KEY
+# name is what Hermes strips from every shell and script it spawns; a key_env named only here (the
+# managed scope) would not be. /model switches a chat; the default and the fallbacks stay here.
+providers:
+  omniroute-claude:
+    api: https://omniroute-api.tuannguyenviet.site
+    key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
+    transport: anthropic_messages
+    models:
+      cc/claude-opus-5-5: {context_length: 500000}
+      cc/claude-sonnet-5-5: {context_length: 500000}
+  omniroute-codex:
+    api: https://omniroute-api.tuannguyenviet.site/v1
+    key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
+    transport: codex_responses
+  omniroute:
+    api: https://omniroute-api.tuannguyenviet.site/v1
+    key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
+    transport: chat_completions
+model:
+  provider: custom:omniroute-claude
+  default: cc/claude-opus-5-5
+fallback_providers:
+  - provider: custom:omniroute-codex
+    model: cx/gpt-6.2-sol
+  - provider: custom:omniroute
+    model: agy/gemini-3.8-flash-high
+# Side tasks (summaries, titles, approval checks, images) on a fast model.
+auxiliary:
+  compression:
+    provider: omniroute
+    model: agy/gemini-3.8-flash-medium
+  approval:
+    provider: omniroute
+    model: agy/gemini-3.8-flash-medium
+  title_generation:
+    provider: omniroute
+    model: agy/gemini-3.8-flash-low
+  vision:
+    provider: omniroute
+    model: agy/gemini-3.8-flash-medium
+# Compact long chats at 200K tokens rather than half the 500K window: faster, steadier turns.
+compression:
+  threshold_tokens: 200000
+
+# Commands run in this container (the container is the boundary); the approval checks stay on.
+terminal:
+  backend: local
+approvals:
+  mode: smart
+  timeout: 300
+  cron_mode: deny
+  single_query_mode: deny
+  unattended_mode: deny
+  mcp_reload_confirm: true
+  destructive_slash_confirm: true
+  smart_policy: |
+    The agent runs alone in a container; /opt/data is its own state (config, memory, skills,
+    sessions, cron) and /opt/data/workspace its working tree. ESCALATE anything that deletes or
+    rewrites files in /opt/data outside /opt/data/workspace, and any git push to a main,
+    master or production branch.
+  # Blocked even under /yolo.
+  deny:
+    - 'git push --force*'
+    - 'git push -f*'
+    - 'git push *--force*'
+    - 'git push * -f*'
+    - 'gh repo delete*'
+# "Always approve" never persists: every flagged command is judged again.
+command_allowlist: []
+checkpoints:
+  enabled: true
+
+# Nothing the agent learns persists without the owner's yes (/skills pending, /memory pending).
+skills:
+  write_approval: true
+  guard_agent_created: true
+memory:
+  write_approval: true
+
+security:
+  redact_secrets: true
+  allow_private_urls: false
+  allow_lazy_installs: false
+auth:
+  adopt_external_logins: false
+hooks_auto_accept: false
+# Strangers who find the bot get no reply (TELEGRAM_ALLOWED_USERS is the only user).
+unauthorized_dm_behavior: ignore
