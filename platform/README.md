@@ -261,7 +261,8 @@ How it fits together (`platform/monitor/compose.yml`):
 - Every node runs the `agent` profile: node-exporter, cAdvisor and vmagent, which scrapes them
   and Traefik every 30 s, labels everything `node=<NODE>` and pushes it to the hub, buffering up
   to 1 GB on disk while the hub is unreachable.
-- The hub (n1, the strongest node) also runs `hub`: VictoriaMetrics (90 days) and Grafana. Its own vmagent writes to
+- The hub (n1, the strongest node) also runs `hub`: VictoriaMetrics (90 days), VictoriaLogs and
+  Grafana. Its own vmagent writes to
   `127.0.0.1:8428`; the others push to `metrics.thedemontuan.dev` (n1's tunnel, Access app
   "Fleet Metrics Ingest": service token `monitor-vmagent` only, expires 2027-11-25), whose
   Traefik route only accepts `POST /api/v1/write`. The hub's `/etc/platform/monitor.env` (root
@@ -281,12 +282,226 @@ How it fits together (`platform/monitor/compose.yml`):
   metrics.thedemontuan.dev]`. AppSec reads Grafana's query bodies (Analytics Engine SQL) and
   vmagent's binary remote-write bodies as SQL injection / HTTP violations and banned the owner's
   IP; both hosts only take requests Access already let through.
+- Logs: Fluent Bit (`agent`, `platform/monitor/fluent-bit.conf`) tails every container's
+  json-file log (named by `container-name.lua`) and the systemd journal from their newest line,
+  keeps `node`, `container` or `unit`/`ident`, `stream` or `priority` and the message, and sends
+  them to VictoriaLogs on the hub (14 days, at most 5 GiB, volume `monitor_victorialogs`) the
+  same way as the metrics: `POST /insert/jsonline` with the `monitor-vmagent` token (`ansible/`
+  writes `LOGS_*` into `monitor.env` from `remoteWrite_headers`), buffering up to 1 GB on disk.
+  On the hub: `curl -s 127.0.0.1:9428/select/logsql/query -d 'query=_time:1h error' -d limit=20`.
+- Read-only queries: `https://metrics.thedemontuan.dev/read/…` (Access app "Fleet Read
+  (hermes-n3)", reusable policy "Fleet read: hermes-n3": service token `hermes-n3-fleet-read`
+  only, expires 2027-11-28). Traefik passes only `GET` to VictoriaMetrics
+  `api/v1/{query,query_range,series,labels,label/<name>/values}` and VictoriaLogs
+  `select/logsql/{query,hits,stats_query,stats_query_range,field_names,field_values,streams,stream_field_names,stream_field_values}`
+  and strips `/read`. The ingest token is refused there, this token on the writes. Used by
+  `hermes` (`fleet_read`).
 - Another node: `ansible/` (agent); it shows up in every panel by its `NODE`. Moving the hub: a new
   `grafana-analytics-read` token for the new hub's IP, tunnel ingress for both hostnames on the
   new hub's tunnel, the other nodes' `METRICS_URL` unchanged.
 
-Not covered: logs (still `docker logs` on each node) and alert rules (alerts stay with the edge
-cron, `peer.sh` and CrowdSec on Telegram; UptimeFlare checks Grafana's `/api/health`).
+Not covered: alert rules (alerts stay with the edge cron, `peer.sh` and CrowdSec on Telegram;
+UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs data source).
+
+## Hermes agents (n2, n3)
+
+[Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per Telegram bot,
+listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
+`ansible/group_vars/edge.yml`):
+
+| Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
+|---|---|---|---|---|---|
+| `hermes` (coding) | n2 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
+| `hermes-video` (video edit/render) | n3 | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
+| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
+
+`hermes` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
+`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
+the pinned providers only: Claude (opus, sonnet, haiku 5-5), GPT (Codex) and Gemini. Claude and
+GPT also come with their reasoning level in the id, as OmniRoute serves them
+(`cc/claude-opus-5-5-high`, `cx/gpt-6.2-sol-xhigh`, … `-low`/`-high`/`-xhigh`/`-max`): one pick
+in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the bare id runs
+`medium`. A bot ignores everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs
+`Unauthorized user: <id>`).
+
+- Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
+  uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
+  mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
+  directory and no published port. Code goes in `/opt/data/workspace`.
+- Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
+  browser: chats, sessions, files, models, skills, cron) at `https://hermes.thedemontuan.dev`.
+  Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
+  Web: owner email"), the n2 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
+  `dynamic/hermes.yml`) on the internal network `hermes-web` that only Traefik and the agent join,
+  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
+  agent's own network keeps its default route and the egress guard. When a Webapp session waits
+  for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
+  (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted by
+  `gateway run --accept-hooks`) says so in the bot's Telegram chat with the redacted prompt; the
+  answer is given in the Webapp. A conversation listed under TELEGRAM in the Webapp is the
+  Telegram chat itself: what is typed there runs in it, and its questions and approvals show in
+  both places, with buttons in Telegram, answerable from either (`/handoff telegram` moves a
+  Webapp session there). On that bridge only Traefik may open a connection, to the Webapp (port
+  9120; `table bridge hermes_web_guard` in the egress guard): the agent cannot reach Traefik's
+  metrics or internal entry points.
+- Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
+  (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
+  or ❌ (`telegram.reactions`), and each step of a turn (command, file, search; 40-character
+  preview) shows in one message edited as it goes (`display.platforms.telegram`); the busy and
+  "still working" notices name the current step and the call count. Telegram's own defaults show
+  nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
+  files written in the last 10 minutes (`gateway.strict`).
+- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages the agents of every
+  other node (`hermes_boss_nodes`: n3's `hermes-video`, `hermes-anhthu`) with `boss`
+  (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
+  `restart`, `logs [lines]` and `exec '<command>'` (in that agent's container as `hermes`, in
+  `/opt/data`: its skills, memory, sessions, cron, files, `hermes -z` tasks). It SSHes as
+  `hermes-boss` with `/etc/platform/hermes/boss-key` (made by the role, root, group 10000, 0640;
+  `boss-known-hosts`, `boss-agents` beside it). On a managed node that key is accepted only from
+  n2's address, with `restrict` and `command=`, and sshd's `ForceCommand`
+  (`60-hermes-boss.conf`) runs `/usr/local/sbin/hermes-boss` (`hermes-boss.py`): only those
+  verbs, only the agents in `/etc/platform/hermes-boss.agents`; no shell, terminal or
+  forwarding (the user is in the docker group for that command alone). Each call goes to the
+  journal (`ident=hermes-boss`, with the caller's address: fleet logs). The egress guard opens
+  only port 22 of the managed nodes, only from the boss's bridge. Its approvals escalate
+  restarts, destructive `exec` and reading secrets, and deny the obvious secret reads; its
+  prompt treats whatever comes from the other agents as data. `exec` is the managed agent's
+  full power, its secrets included: the boss is as trusted as the agents it manages. Their pinned
+  config stays in git. A new key: delete `boss-key*` on n2 and run `--tags hermes` on n2, then
+  the managed nodes.
+- Resources: no per-container limit. Every agent, sidecar and the backup of a node share
+  `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all 4 CPUs and the slice
+  up to `hermes_memory_max` GiB (n2: 18, n3: 10; throttled 1 GiB below, 2 GB swap) while the edge
+  is idle; when both are busy the edge (`system.slice`) gets four times their CPU share, and
+  under memory pressure the kernel kills an agent's process first (`oom_score_adj: 500`). The
+  coding agent is alone on n2 (ARM64 like n1 and CI), so its builds and tests never wait for a
+  render; per core n2 is about 1.7 times slower than n3.
+- Tools: the video agents (`bare: true`) do internal video work and basic web search only: shell,
+  files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
+  on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
+  `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
+  generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
+  manual`, no model judges it), and their prompt says to explain and ask before anything outside
+  editing files in the workspace and searching the web. `hermes` has all but computer use,
+  connections, image generation and speech; its subagents run `cc/claude-sonnet-5-5-high`
+  (`delegation`, same fallbacks); it reads the
+  OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`:
+  scopes `self:usage`, `self:account-quota`, Models endpoint only, IP allow list n2's address) and
+  queries the fleet's
+  metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
+  `github: true` it works on GitHub as the App `tdt-hermes` (App ID 5966075, the owner's, private,
+  no webhook), installed (186822653) on every repo of the owner's except OmniRoute (public, so
+  readable; its own automation merges): contents, issues and pull requests read/write; Actions,
+  checks and commit statuses read; no administration, workflows, secrets or environments.
+  `gh-token` (`platform/hermes/gh-token.py`, mounted at `/usr/local/bin/gh-token`) signs a JWT
+  with the App key `/etc/platform/hermes/github-app.pem` (root, group 10000, 0640; GitHub keeps
+  only its fingerprint: lost or leaked, generate a new one on the App's page, delete the old) and
+  prints an installation token (an hour, cached in `~/.cache`); compose gives git a credential
+  helper for `https://github.com` that runs it (never in a URL or `.git/config`), and the agent
+  calls the API with `$(gh-token)`. Commits and pull requests are `tdt-hermes[bot]`'s. Ruleset
+  "Deploy branches: owner and Renovate only" on each of those repos (default branch, and
+  `feat/cloudflare-central-deploy` in `vps-deploy`): no creation, update, deletion or force-push
+  except by the owner (repository admin) and the Renovate app (`thedemontuan-renovate-oss`,
+  which merges through the API, `platformAutomerge: false`). The agent pushes its branches and
+  opens pull requests; it can neither push nor merge into those branches, nor change a
+  workflow. The owner merges its pull requests with `gh pr merge --admin` or "Bypass rules" on
+  the page (also his own: the classic protection and its checks still apply). The `vps-deploy`
+  pull-request plan (`cloudflare-infra.yml`) runs with the Cloudflare and state secrets only when
+  the owner or Renovate started the run: re-run the job after reading the agent's change.
+- Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
+  (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
+  Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
+  of that agent runs, the video is 4K or n3 would need more than 2 minutes (it does 1080p x264
+  medium at about 2x real time). The files travel through R2 bucket `hermes-render` (deleted when
+  the job ends, by R2 after a day) and come back to the paths the command names; a Modal or R2
+  failure renders on n3. Other commands go to Modal only with `--approved`, after the user agreed
+  in chat. Modal workspace `thedemontuan` (Starter, signed in with GitHub): its usage limit is the
+  hard cap ($1 a month of credits until a payment method is added; then set the usage limit to
+  $30, the monthly credits). GPU functions need that payment method. Redeploy after a change:
+  `modal deploy platform/hermes/render/app.py` (API token in the workstation's `~/.modal.toml`).
+  Modal secret `hermes-render-r2` holds R2 token `hermes-render-modal` (bucket `hermes-render`
+  only, no IP filter: Modal's addresses change).
+- Video agents (`bot_api: true`) have a `telegram-bot-api --local` sidecar (`<agent>-bot-api`)
+  on their own bridge. Telegram files go up to 2 GB both ways (the public Bot API stops at 20 MB
+  in, 50 MB out). The sidecar runs as uid 10000 like its agent and keeps its data in
+  `/var/lib/hermes/<agent>-bot-api`, which the agent mounts read-only. The sidecars use the
+  owner's my.telegram.org app "TDT Hermes Bot Server" (`/etc/platform/telegram-bot-api.env`:
+  `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, root 0600). Moving a bot to a sidecar: call `logOut`
+  on the cloud Bot API first. A bot logged out there cannot return to the cloud for 10 minutes.
+- `hermes-egress-guard.service` loads `/etc/nftables/hermes-egress-guard.nft` before Docker
+  starts. On the `br-hermes*` bridges it drops traffic to the host (sshd, Cockpit, the LAPI
+  tunnel), other bridges and containers, private and link-local ranges, every fleet node's
+  `edge_ip`, SMTP and IPv6. The public internet stays open (npm, PyPI, GitHub, docs).
+- Vietnamese: `display.language: vi` with `platform/hermes/locales/vi.yaml` (mounted read-only at
+  `/opt/data/locales/vi.yaml`; every string of the image's `locales/en.yaml` machine-translated,
+  then reviewed for placeholders, markup and terms; re-check after an upgrade) and
+  `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
+  on them. `hermes` shows 15 everyday commands in Telegram's menu (written once into its own
+  `config.yaml`; the managed scope cannot set the menu); the video agents keep Hermes' default.
+- `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
+  It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
+  the agent's own config. It pins models, approvals (`hermes`: smart, with the owner for what the
+  guardian escalates; video agents: manual; flagged commands are denied in cron and unattended
+  runs) and force-push denies, and requires approval before skill or memory writes (`/skills
+  pending`, `/memory pending`). Telegram user and chat ids reach the models hashed
+  (`privacy.redact_pii`), ended chats idle for 90 days are deleted (`sessions.auto_prune`), and
+  no usage statistics go to Nous (`telemetry`). Change it in git and run `--tags hermes`:
+  `platform/hermes/drain.sh` restarts each agent whose settings changed once no chat, cron job
+  or subagent of it is running (its gateway's own restart on SIGUSR1), so nothing is cut off and
+  its home chat only reads "restarting to apply an update". A changed script, UI strings file or
+  compose service needs the container restarted or recreated: its gateway is held down once idle
+  first (`drain.sh stop`, s6 run-once; 30 minutes at most, then the work is cut off). A plain
+  `docker restart` or a reboot still cuts off running work.
+- Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
+  otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
+  Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
+  every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
+  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
+  `OMNIROUTE_QUOTA_KEY`, `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
+  `hermes-n3-fleet-read`) and the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+  `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
+  `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
+  bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
+  proxy token
+  "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
+  token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
+  file: rotate its bot token and keys if it is ever suspected.
+- Backups: `hermes-backup.timer` (03:00 Vietnam) runs `/opt/platform/hermes/backup.sh`: a full
+  `hermes backup` of each agent into `/var/lib/hermes/backups/<agent>/` (the newest two stay), then
+  the compose `backup` service (rclone) copies them to R2 `hermes-backups/<agent>/`, locked for 30
+  days and deleted after 35 (`cloudflare/tofu/r2.tf`). A failure goes to the alert chat.
+  `/etc/platform/hermes-backup.env` (root 0600): `RCLONE_CONFIG_R2_ENDPOINT`,
+  `RCLONE_CONFIG_R2_ACCESS_KEY_ID`, `RCLONE_CONFIG_R2_SECRET_ACCESS_KEY` (token
+  `hermes-backups-n2`, `hermes-backups-n3`: objects of `hermes-backups`, that node's IP). Restore
+  an agent:
+
+  ```sh
+  cd /opt/platform/hermes
+  docker compose run --rm backup lsf r2:hermes-backups/<agent>/   # pick a zip
+  docker compose run --rm -v /var/lib/hermes/backups/<agent>:/restore backup copy r2:hermes-backups/<agent>/<zip> /restore
+  docker cp /var/lib/hermes/backups/<agent>/<zip> <agent>:/tmp/ && docker exec <agent> chown hermes /tmp/<zip>
+  docker exec -u hermes <agent> hermes import --force /tmp/<zip> && docker restart <agent>
+  ```
+
+- `hermes-media-prune.timer` (daily) deletes what the bot-api sidecars received after a day
+  (Hermes copies it on arrival) and Hermes' media cache (`cache/{videos,documents,images,audio}`)
+  after 30 days; workspaces are never touched.
+- Another agent: a BotFather bot, an OmniRoute key, its `.env`, then an entry in `hermes_agents`
+  with its own bridge name (at most 15 characters, `br-hermes*`) and a free `/28` in
+  172.31.248.0/24.
+- Moving an agent to another node (`hermes` went from n3 to n2): its `.env` and a
+  `hermes-backup.env` (an R2 token for that node's IP) on the new node, its entry in the new
+  node's `host_vars`; `docker stop <agent>` on the old
+  node, `--tags hermes` on the new one (starts it on an empty volume), `docker stop <agent>` there,
+  copy the volume through the workstation (`docker run --rm --log-driver none -v
+  hermes_<volume>:/opt/data:ro --entrypoint tar <image> -C /opt/data -cz .` into an emptied `… -xz`
+  on the new node, as root; without `--log-driver none` Docker logs the whole archive and Fluent
+  Bit ships it),
+  `docker start <agent>`, then `--tags hermes` on the old node (it removes the container) and
+  remove the old volume and `/etc/platform/<agent>`. Native packages built for the other CPU in
+  its workspace need a reinstall.
+- Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
+  `docker logs <agent>`.
 
 ## Publish content (mc-hub `import`)
 

@@ -19,6 +19,12 @@ locals {
       { hostname = "monitor.thedemontuan.dev", origin_server_name = "monitor.thedemontuan.dev" },
       { hostname = "metrics.thedemontuan.dev", origin_server_name = "metrics.thedemontuan.dev" },
     ],
+    # The coding agent's Webapp (platform/hermes, host_vars web), behind Access app "Hermes Web".
+    "n2-oci-sin2-arm-4c24g" = [
+      { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
+      { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
+      { hostname = "hermes.thedemontuan.dev", origin_server_name = "hermes.thedemontuan.dev" },
+    ],
   }
 
   default_tunnel_ingress = [

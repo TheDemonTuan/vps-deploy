@@ -1,0 +1,38 @@
+#!/bin/bash
+# Nightly (hermes-backup.timer): a full `hermes backup` of each agent (config, sessions, memory,
+# skills; Hermes snapshots its SQLite itself and leaves caches out), then the compose `backup`
+# service (rclone) copies /var/lib/hermes/backups to R2 hermes-backups/<agent>/. R2 keeps each one
+# locked for 30 days and deletes it after 35 (cloudflare/tofu/r2.tf); the newest two stay here.
+# A failure goes to the fleet's alert chat. Restore: platform/README.md "Hermes agents".
+set -uo pipefail
+cd /opt/platform/hermes
+out=/var/lib/hermes/backups
+failed=()
+for agent in {{ hermes_agents | map(attribute='name') | join(' ') }}; do
+  f=hermes-backup-$(date -u +%Y%m%dT%H%M%SZ).zip
+  # rclone runs as the agents' uid 10000 without capabilities: its directories, root's files 0644.
+  install -d -o 10000 -g 10000 -m 0700 "$out/$agent"
+  if docker exec -u hermes "$agent" hermes backup -o "/tmp/$f" -k 0 >/dev/null &&
+    docker exec -u hermes "$agent" cat "/tmp/$f" >"$out/$agent/.$f" &&
+    mv "$out/$agent/.$f" "$out/$agent/$f"; then
+    echo "$agent: $f $(du -h "$out/$agent/$f" | cut -f1)"
+  else
+    failed+=("$agent")
+    rm -f "$out/$agent/.$f"
+  fi
+  docker exec -u hermes "$agent" rm -f "/tmp/$f"
+done
+# Local copies beyond the newest two go only once R2 holds them.
+if docker compose run --rm -T backup; then
+  for d in "$out"/*/; do ls -1t "$d"hermes-backup-*.zip 2>/dev/null | tail -n +3 | xargs -r rm -f; done
+else
+  failed+=("the upload to R2")
+fi
+[ -z "${failed[*]}" ] && exit 0
+. /etc/platform/peer.env
+# The token goes through curl's config on stdin, never on a command line.
+printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$(cat /etc/platform/telegram-token)" |
+  curl -fsS -m 15 -K - -o /dev/null --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+    --data-urlencode "text=$NAME: Hermes backup failed for ${failed[*]}. Look: sudo journalctl -u hermes-backup -n 50" ||
+  echo "telegram failed" >&2
+exit 1

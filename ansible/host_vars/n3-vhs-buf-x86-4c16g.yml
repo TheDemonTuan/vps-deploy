@@ -1,0 +1,8 @@
+# Hermes agents (fields: group_vars/edge.yml): the video agents, x86 with 16 GB; heavy renders go
+# to Modal (`render`).
+hermes_agents:
+  # The owner's video edit/render agent, @tdt_hermes_video_bot.
+  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: omniroute-claude, model: cc/claude-opus-5-5, bot_api: true, bare: true, render_offload: true}
+  # Anh Thu's video agent (her skills, her OmniRoute key), @tdt_hermes_anhthu_bot. Gemini Flash
+  # only; she switches to another model by hand (/model).
+  - {name: hermes-anhthu, volume: anhthu, bridge: br-hermes-at, subnet: 172.31.248.32/28, provider: omniroute, model: agy/gemini-3.8-flash-high, fallback: false, bot_api: true, bare: true, render_offload: true}

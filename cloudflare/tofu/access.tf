@@ -67,6 +67,75 @@ import {
   id = "accounts/${var.account_id}/9bb7d00c-287d-4067-a8f8-0e7a4cce5caa"
 }
 
+# Read-only metric and log queries (Traefik routes only GET queries under /read) for the
+# hermes-n3-fleet-read service token; the more specific path wins over fleet_metrics.
+resource "cloudflare_zero_trust_access_application" "fleet_read" {
+  account_id                 = var.account_id
+  name                       = "Fleet Read (hermes-n3)"
+  domain                     = "metrics.thedemontuan.dev/read"
+  type                       = "self_hosted"
+  app_launcher_visible       = false
+  session_duration           = "24h"
+  enable_binding_cookie      = false
+  http_only_cookie_attribute = true
+  options_preflight_bypass   = false
+  auto_redirect_to_identity  = false
+
+  destinations = [
+    {
+      type = "public"
+      uri  = "metrics.thedemontuan.dev/read"
+    }
+  ]
+
+  policies = [
+    {
+      id         = "9b7279fc-b39c-4e75-bd84-9ec635f950c5"
+      precedence = 1
+    }
+  ]
+}
+
+import {
+  to = cloudflare_zero_trust_access_application.fleet_read
+  id = "accounts/${var.account_id}/b931cb4f-ac80-429a-ba9c-a0d2c29829d4"
+}
+
+# The coding agent's Webapp (platform/hermes): the owner's email one-time PIN, then Hermes' own
+# sign-in. Reusable policy "Hermes Web: owner email".
+resource "cloudflare_zero_trust_access_application" "hermes_web" {
+  account_id                 = var.account_id
+  name                       = "Hermes Web"
+  domain                     = "hermes.thedemontuan.dev"
+  type                       = "self_hosted"
+  app_launcher_visible       = true
+  allowed_idps               = ["dc16ea82-1aa4-438a-8778-964be748df75"]
+  session_duration           = "24h"
+  enable_binding_cookie      = false
+  http_only_cookie_attribute = true
+  options_preflight_bypass   = false
+  auto_redirect_to_identity  = false
+
+  destinations = [
+    {
+      type = "public"
+      uri  = "hermes.thedemontuan.dev"
+    }
+  ]
+
+  policies = [
+    {
+      id         = "edab5aff-3811-454f-a171-6d1f7c35ce88"
+      precedence = 1
+    }
+  ]
+}
+
+import {
+  to = cloudflare_zero_trust_access_application.hermes_web
+  id = "accounts/${var.account_id}/854666eb-77a8-470b-a261-336917e8ff28"
+}
+
 resource "cloudflare_zero_trust_access_application" "mc_hub_admin" {
   account_id                 = var.account_id
   name                       = "MC Hub Admin"

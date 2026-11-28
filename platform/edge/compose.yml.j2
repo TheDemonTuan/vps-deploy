@@ -124,7 +124,7 @@ services:
         ipv4_address: 172.31.250.4
       edge-management: null
 {% for net in edge_app_networks %}
-      {{ net.key }}: null
+      {{ net.key | default(net.name) }}: null
 {% endfor %}
       edge-crowdsec:
         ipv4_address: 172.31.254.2
@@ -209,7 +209,7 @@ networks:
     external: true
     name: edge-egress
 {% for net in edge_app_networks %}
-  {{ net.key }}:
+  {{ net.key | default(net.name) }}:
     external: true
     name: {{ net.name }}
 {% endfor %}

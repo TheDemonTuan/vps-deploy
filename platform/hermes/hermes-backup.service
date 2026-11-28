@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up the Hermes agents to R2 (platform/hermes/hermes-backup.sh.j2)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/platform/hermes/backup.sh

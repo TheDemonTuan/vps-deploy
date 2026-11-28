@@ -29,7 +29,8 @@ edge_extra_networks: []
 edge_app_networks: >-
   {{ edge_extra_networks
      + [{'key': 'edge-mc-hub', 'name': 'edge-mc-hub'}, {'key': 'edge-mc-hub-api', 'name': 'edge-mc-hub-api'}]
-     + ([{'key': 'edge-monitor', 'name': 'edge-monitor'}] if monitor_hub else []) }}
+     + ([{'key': 'edge-monitor', 'name': 'edge-monitor'}] if monitor_hub else [])
+     + hermes_web_networks }}
 # The Cloudflare origin certificates platform/edge/dynamic/00-tls-origin.yml names (copied).
 edge_origin_certs: [cf-origin-20261005T063315Z, cf-origin-dev-20261119T092957Z]
 
@@ -64,3 +65,29 @@ cloudflare_workers_ip: "2a06:98c0:3600::103"
 
 # Apps every edge node runs (registry balance): the `apps` role prepares their runtime env.
 balanced_apps: [mc-hub, mc-hub-api]
+
+# Hermes agents (platform/hermes), in the host_vars of the node that runs them (n2: the coding
+# agent, n3: the video agents). One Telegram bot each. name: container and /etc/platform/<name>/
+# (policy, secrets); volume: Docker volume hermes_<volume>; bridge (at most 15 characters,
+# br-hermes*) and subnet: its own network; provider/model: default model (providers in
+# platform/hermes/config.yaml.j2); fallback: false = no automatic fallback; bot_api: a
+# telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
+# set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser, and
+# every flagged command, skill and memory write waits for its user's yes; omniroute_quota: reads OmniRoute
+# account quotas (OMNIROUTE_QUOTA_KEY in its .env); render_offload: `render` sends heavy ffmpeg
+# renders to Modal (RENDER_* in its .env); fleet_read: read-only fleet metrics and logs
+# (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
+# App tdt-hermes (`gh-token`, key github-app.pem next to its .env); web: {name, bridge (br-hermes*), subnet}: the
+# Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
+# (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
+# hermes_boss_host) manages every other node's agents over SSH (`boss`, platform/README.md).
+hermes_agents: []
+# The boss agent's node; the nodes with agents it manages; its name ("" without one).
+hermes_boss_host: n2-oci-sin2-arm-4c24g
+hermes_boss_nodes: "{{ groups['edge'] | map('extract', hostvars) | selectattr('hermes_agents') | map(attribute='inventory_hostname') | reject('equalto', hermes_boss_host) | list }}"
+hermes_boss_agent: "{{ (hostvars[hermes_boss_host].hermes_agents | default([]) | selectattr('boss', 'defined') | selectattr('boss') | map(attribute='name') | list + [''])[0] }}"
+# Created by the docker role like edge_platform_networks; Traefik and that one agent join each.
+hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attribute='web') | map('combine', {'internal': true}) | list }}"
+# GiB that hermes.slice (every agent of the node) may hold, throttled 1 GiB below; the edge's
+# containers are capped at about 4 GB in total.
+hermes_memory_max: 10

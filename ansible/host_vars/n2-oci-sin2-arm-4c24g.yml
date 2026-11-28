@@ -1,0 +1,8 @@
+# Hermes agents (fields: group_vars/edge.yml): the owner's coding agent, alone on this node, so its
+# builds and tests never compete with the video agents' renders on n3. ARM64 like n1, n2 and CI.
+hermes_agents:
+  # The owner's coding agent, @tdt_hermes_n3_bot (it started on n3; the bot keeps its name).
+  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, omniroute_quota: true, fleet_read: true, github: true,
+     web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}, boss: true}
+# 24 GB and an edge that uses about 2: the agent may hold 18 GB.
+hermes_memory_max: 18

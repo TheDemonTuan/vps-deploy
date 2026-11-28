@@ -1,0 +1,15 @@
+[Unit]
+Description=Hermes agents (platform/hermes): what the edge leaves of this node
+Before=slices.target
+
+# Containers join it through compose cgroup_parent. Each agent may take the whole slice when the
+# others are idle. CPU: all cores when the node is idle; when the edge (system.slice, weight 100)
+# is busy too, a fifth. Memory: hermes_memory_max (ansible group_vars/edge.yml, host_vars); the
+# edge's containers are capped at about 4 GB in total, so the node keeps room; 1 GiB below it the
+# slice is throttled and reclaimed before anything is killed.
+[Slice]
+CPUWeight=25
+MemoryHigh={{ hermes_memory_max - 1 }}G
+MemoryMax={{ hermes_memory_max }}G
+MemorySwapMax=2G
+TasksMax=8192
