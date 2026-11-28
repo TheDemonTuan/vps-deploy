@@ -227,6 +227,11 @@ the nodes' `opc` keys); CI only lints it.
    ansible-playbook site.yml
    ```
 
+   Run it on every node at once (not `--limit` the new one first): the new node's SSH tunnels
+   to the LAPI node fail until that node lists its keys, and CrowdSec bans it there for
+   `ssh-slow-bf` (n4: every node's port 22 timed out). Lift that with `cscli decisions delete -i
+   <its address>` on the LAPI node; its fleet whitelist then keeps it from coming back.
+
    Shared secrets (alert bot, the Worker's `NODE_KEY`, R2 keys, origin certificates, the
    monitoring service token, GHCR login, app runtime env) are copied from `secrets_source`
    (`group_vars/edge.yml`) to a node that lacks them, never overwritten and never on the
@@ -310,7 +315,7 @@ How it fits together (`platform/monitor/compose.yml`):
 Not covered: alert rules (alerts stay with the edge cron, `peer.sh` and CrowdSec on Telegram;
 UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs data source).
 
-## Hermes agents (n2, n3)
+## Hermes agents (n2, n3, n4)
 
 [Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per Telegram bot,
 listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
@@ -318,9 +323,9 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 
 | Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
 |---|---|---|---|---|---|
-| `hermes` (coding) | n2 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
+| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
 | `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `cc/claude-sonnet-5-5` | `hermes-daily` |
-| `hermes-video` (video edit/render) | n3 | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
+| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
 
 `hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
@@ -339,7 +344,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
 - Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
   browser: chats, sessions, files, models, skills, cron) at `https://hermes.thedemontuan.dev`.
   Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
-  Web: owner email"), the n2 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
+  Web: owner email"), the n4 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
   `dynamic/hermes.yml`) on the internal network `hermes-web` that only Traefik and the agent join,
   then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
   agent's own network keeps its default route and the egress guard. When a Webapp session waits
@@ -369,15 +374,15 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   days). Their prompt: up or down when the user asks, never delete or overwrite. Files from
   elsewhere in the Drive: move them, or add a shortcut, into the folder. Anh Thu sees her
   agent's folder once the owner shares it with her.
-- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages every other agent
-  (`hermes_boss_nodes`: n2's `hermes-daily`, n3's `hermes-video`, `hermes-anhthu`) with `boss`
+- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n4): it manages every other agent
+  (`hermes_boss_nodes`: n2's `hermes-daily`, n3's `hermes-anhthu`, n4's `hermes-video`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
   `restart`, `logs [lines]` and `exec '<command>'` (in that agent's container as `hermes`, in
   `/opt/data`: its skills, memory, sessions, cron, files, `hermes -z` tasks). It SSHes as
   `hermes-boss` with `/etc/platform/hermes/boss-key` (made by the role, root, group 10000, 0640;
   `boss-known-hosts`, `boss-agents` beside it). On a managed node that key is accepted only from
-  n2's address (on n2 itself: from the boss's subnet, to its bridge's gateway
-  `hermes_boss_gateway`, since OCI keeps the public address off the host), with `restrict` and
+  n4's address (on n4 itself: from the boss's subnet, to its bridge's gateway
+  `hermes_boss_gateway`, as on an OCI node, which keeps the public address off the host), with `restrict` and
   `command=`, and sshd's `ForceCommand`
   (`60-hermes-boss.conf`) runs `/usr/local/sbin/hermes-boss` (`hermes-boss.py`): only those
   verbs, only the agents in `/etc/platform/hermes-boss.agents`; no shell, terminal or
@@ -390,12 +395,12 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   config stays in git. A new key: delete `boss-key*` on n2 and run `--tags hermes` on n2, then
   the managed nodes.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
-  `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all 4 CPUs and the slice
-  up to `hermes_memory_max` GiB (n2: 18, n3: 10; throttled 1 GiB below, 2 GB swap) while the edge
+  `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all the node's CPUs and the slice
+  up to `hermes_memory_max` GiB (n2: 18, n3 and n4: 10; throttled 1 GiB below, 2 GB swap) while the edge
   is idle; when both are busy the edge (`system.slice`) gets four times their CPU share, and
   under memory pressure the kernel kills an agent's process first (`oom_score_adj: 500`). The
-  coding agent and the daily assistant are on n2 (ARM64 like n1 and CI), so builds and tests
-  never wait for a render; per core n2 is about 1.7 times slower than n3.
+  coding agent and the owner's video agent are on n4 (8 cores, about twice n3's), the daily
+  assistant on n2 and Anh Thu's video agent on n3.
 - Tools: the video agents (`bare: true`) do internal video work and basic web search only: shell,
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
@@ -500,7 +505,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
   proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
-  token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
+  token `hermes-render-n3`: bucket `hermes-render`, n3's and n4's IPs). An agent can still read its own
   file: rotate its bot token and keys if it is ever suspected. A Drive agent's token:
   `/etc/platform/<agent>-drive/rclone.conf` (10001:10001 0600, never in the agent): a `[drive]`
   remote, `type = drive`, `scope = drive` and the `token` that `rclone authorize drive` prints
@@ -513,7 +518,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   days and deleted after 35 (`cloudflare/tofu/r2.tf`). A failure goes to the alert chat.
   `/etc/platform/hermes-backup.env` (root 0600): `RCLONE_CONFIG_R2_ENDPOINT`,
   `RCLONE_CONFIG_R2_ACCESS_KEY_ID`, `RCLONE_CONFIG_R2_SECRET_ACCESS_KEY` (token
-  `hermes-backups-n2`, `hermes-backups-n3`: objects of `hermes-backups`, that node's IP). Restore
+  `hermes-backups-n2` (n2 and n4), `hermes-backups-n3`: objects of `hermes-backups`, those nodes' IPs). Restore
   an agent:
 
   ```sh
@@ -530,7 +535,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
 - Another agent: a BotFather bot, an OmniRoute key, its `.env`, then an entry in `hermes_agents`
   with its own bridge name (at most 15 characters, `br-hermes*`) and a free `/28` in
   172.31.248.0/24.
-- Moving an agent to another node (`hermes` went from n3 to n2): its `.env` and a
+- Moving an agent to another node (`hermes` went from n3 to n2, then to n4 with `hermes-video`): its `.env` and a
   `hermes-backup.env` (an R2 token for that node's IP) on the new node, its entry in the new
   node's `host_vars`; `docker stop <agent>` on the old
   node, `--tags hermes` on the new one (starts it on an empty volume), `docker stop <agent>` there,

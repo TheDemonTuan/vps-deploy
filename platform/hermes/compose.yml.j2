@@ -1,5 +1,5 @@
 # Hermes Agent (Nous Research): one container per Telegram bot, each with its own state, policy,
-# secrets and network, listed in host_vars `hermes_agents` (n2: coding, n3: video). Rendered by
+# secrets and network, listed in host_vars `hermes_agents` (n2: daily, n3: video, n4: coding and video). Rendered by
 # the hermes role to /opt/platform/hermes/compose.yml; from there:   docker compose up -d
 # Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
 # code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
@@ -88,7 +88,7 @@ services:
       # built-in list or $HERMES_HOME/locales, not from the image's locales directory.
       - ./vi.yaml:/opt/data/locales/vi.yaml:ro,z
 {% if agent.render_offload | default(false) %}
-      # `render -- ffmpeg …`: n3 or Modal, whichever fits (render/render.py, RENDER_* in its .env).
+      # `render -- ffmpeg …`: this node or Modal, whichever fits (render/render.py, RENDER_* in its .env).
       - ./render.py:/usr/local/bin/render:ro,z
 {% endif %}
 {% if agent.github | default(false) %}
@@ -162,7 +162,7 @@ services:
 {% endfor %}
   # Run by backup.sh (hermes-backup.timer), never by `up`: copies the agents' nightly backups to R2.
   # /etc/platform/hermes-backup.env (root 0600): RCLONE_CONFIG_R2_ENDPOINT, RCLONE_CONFIG_R2_ACCESS_KEY_ID,
-  # RCLONE_CONFIG_R2_SECRET_ACCESS_KEY (account token hermes-backups-n3: objects of hermes-backups, n3's IP).
+  # RCLONE_CONFIG_R2_SECRET_ACCESS_KEY (account token hermes-backups-<node>: objects of hermes-backups, that node's IP).
   backup:
     image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
     profiles: [backup]

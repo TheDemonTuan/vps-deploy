@@ -39,7 +39,7 @@ locals {
       id       = "b889bccc01f63b64b6b2149d84a38ab5"
       name     = "hermes.thedemontuan.dev"
       type     = "CNAME"
-      content  = "2c0939e7-b73e-4d29-9c7f-ac30f59a3ebf.cfargotunnel.com"
+      content  = "4cf5a269-246c-4012-8317-fa364ebd20a9.cfargotunnel.com"
       proxied  = true
       ttl      = 1
       comment  = null

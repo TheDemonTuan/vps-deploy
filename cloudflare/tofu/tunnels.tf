@@ -20,7 +20,7 @@ locals {
       { hostname = "metrics.thedemontuan.dev", origin_server_name = "metrics.thedemontuan.dev" },
     ],
     # The coding agent's Webapp (platform/hermes, host_vars web), behind Access app "Hermes Web".
-    "n2-oci-sin2-arm-4c24g" = [
+    "n4-rdd-nj-x86-8c16g" = [
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
       { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
       { hostname = "hermes.thedemontuan.dev", origin_server_name = "hermes.thedemontuan.dev" },

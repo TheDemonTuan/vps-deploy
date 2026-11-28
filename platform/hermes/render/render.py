@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""render: run a heavy command on n3 or on Modal (hermes-render, render/app.py), whichever fits now.
+"""render: run a heavy command on this node or on Modal (hermes-render, render/app.py), whichever fits now.
 
     render [--local | --remote] [--approved] [--timeout SEC] -- COMMAND [ARGS...]
 
-ffmpeg goes to Modal (16 vCPU) when n3 is busy, another render of this agent is running, the video
-is 4K or would take n3 more than 2 minutes; otherwise it runs here as if called directly. A Modal
+ffmpeg goes to Modal (16 vCPU) when the node is busy, another render of this agent is running, the
+video is 4K or would take n3 more than 2 minutes; otherwise it runs here as if called directly. A Modal
 or R2 failure renders here instead. Any other command runs only on Modal and only with --approved,
 which the agent passes once the user agreed in chat. Every existing file an argument names (also
 inside filter strings and ffmpeg concat lists) goes up; every file the command creates or changes
 comes back to the same path. Mounted at /usr/local/bin/render in the agents with render_offload.
 Environment (the agent's managed .env): RENDER_URL, RENDER_TOKEN (Modal proxy token "id.secret"),
-RENDER_R2_ENDPOINT, RENDER_R2_ACCESS_KEY_ID, RENDER_R2_SECRET_ACCESS_KEY (R2 token hermes-render-n3).
+RENDER_R2_ENDPOINT, RENDER_R2_ACCESS_KEY_ID, RENDER_R2_SECRET_ACCESS_KEY (R2 token hermes-render-n3, the video nodes' IPs).
 """
 import argparse
 import fcntl
@@ -160,9 +160,9 @@ def why_remote(argv, job, lock_free):
         return None  # no re-encode: disk work, fast here
     load = os.getloadavg()[0] / (os.cpu_count() or 1)
     if load >= 0.7:
-        return f"n3 đang bận (tải {load:.0%})"
+        return f"node đang bận (tải {load:.0%})"
     if not lock_free:
-        return "bot đang có một render khác chạy tại n3"
+        return "bot đang có một render khác chạy tại node"
     seconds, pixels = 0.0, 0
     media = [f for f in set(job.uploads.values())
              if not re.search(r"\.(png|jpe?g|webp|bmp|gif|srt|ass|vtt|txt|ttf|otf)$", f, re.I)]
@@ -178,7 +178,7 @@ def why_remote(argv, job, lock_free):
         return "video 4K"
     estimate = seconds * max(pixels, 1280 * 720) / (1920 * 1080) * N3_SECONDS_PER_1080P_SECOND
     if estimate > 120:
-        return f"render tại n3 ước tính ~{estimate / 60:.0f} phút"
+        return f"render tại node ước tính ~{estimate / 60:.0f} phút"
     return None
 
 
@@ -244,7 +244,7 @@ def run_remote(job, approved, timeout):
 def main():
     p = argparse.ArgumentParser(prog="render", description=__doc__.split("\n\n")[0])
     where = p.add_mutually_exclusive_group()
-    where.add_argument("--local", action="store_true", help="always here (n3)")
+    where.add_argument("--local", action="store_true", help="always here (this node)")
     where.add_argument("--remote", action="store_true", help="always on Modal")
     p.add_argument("--approved", action="store_true", help="the user agreed to run this non-ffmpeg command on Modal")
     p.add_argument("--timeout", type=int, default=3300, help="seconds on Modal (max 3300)")
@@ -266,7 +266,7 @@ def main():
     elif not ffmpeg:
         if not a.approved:
             say("lệnh này không phải ffmpeg: nó chạy trên Modal và tốn credit. Hỏi người dùng trước; "
-                "khi họ đồng ý, chạy lại với --approved (hoặc --local để chạy tại n3).")
+                "khi họ đồng ý, chạy lại với --approved (hoặc --local để chạy tại node).")
             return 2
         reason = "lệnh được người dùng cho chạy trên Modal"
     elif "-" not in argv[1:] and not any(x.startswith("pipe:") for x in argv[1:]):  # stdin and pipes stay here
@@ -281,7 +281,7 @@ def main():
             if not ffmpeg or a.remote:
                 say(f"Modal không chạy được: {e}")
                 return 1
-            say(f"Modal không chạy được ({e}); render tại n3")
+            say(f"Modal không chạy được ({e}); render tại node")
         finally:
             for f in job.extra:
                 os.unlink(f)
