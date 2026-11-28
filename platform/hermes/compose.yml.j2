@@ -59,6 +59,17 @@ services:
       # Set here, not in a .env the agent can write: it selects the pinned policy.
       HERMES_MANAGED_DIR: /etc/hermes-policy
       TZ: Asia/Ho_Chi_Minh
+{% if agent.github | default(false) %}
+      # git over HTTPS to GitHub with GITHUB_PAT from its .env (Hermes strips GH_TOKEN and
+      # GITHUB_TOKEN from every shell), never in a URL or .git/config; commits as the owner.
+      GIT_CONFIG_COUNT: "3"
+      GIT_CONFIG_KEY_0: credential.https://github.com.helper
+      GIT_CONFIG_VALUE_0: '!f() { test "$$1" = get && echo username=x-access-token && echo "password=$$GITHUB_PAT"; }; f'
+      GIT_CONFIG_KEY_1: user.name
+      GIT_CONFIG_VALUE_1: Hermes (n3)
+      GIT_CONFIG_KEY_2: user.email
+      GIT_CONFIG_VALUE_2: 24404630+TheDemonTuan@users.noreply.github.com
+{% endif %}
     volumes:
       - {{ agent.volume }}:/opt/data
       - /etc/platform/{{ agent.name }}:/etc/hermes-policy:ro,z

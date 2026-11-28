@@ -333,7 +333,14 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   cron jobs, subagents, connections, image or speech generation, computer use). `hermes` has all
   of them, reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
   key `hermes-n3-quota`: read-only, Models endpoint only, n3's IP only) and queries the fleet's
-  metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH).
+  metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
+  `github: true` it works on every repo of the owner's: fine-grained token "hermes-n3 (coding
+  bot)" (all repositories: contents, issues and pull requests read/write; no administration,
+  Actions, workflows or secrets; expires 2027-11-28). Hermes strips `GH_TOKEN`/`GITHUB_TOKEN`
+  from every shell, so the token is `GITHUB_PAT`, and compose gives git a credential helper for
+  `https://github.com` that reads it (never in a URL or `.git/config`); commits are "Hermes (n3)"
+  with the owner's noreply address. `vps-deploy`'s `main` takes only pull requests that pass
+  `verify`, with no review: the agent could merge its own; its prompt says to ask first.
 - Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
   (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
   Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
@@ -376,7 +383,8 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
   `OMNIROUTE_QUOTA_KEY`, `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal proxy token
+  `hermes-n3-fleet-read`) and `GITHUB_PAT`, the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
+  proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
   token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
   file: rotate its bot token and keys if it is ever suspected.
@@ -404,8 +412,6 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   172.31.248.0/24.
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.
-
-Not covered: access to the other nodes and a GitHub token for `hermes`.
 
 ## Publish content (mc-hub `import`)
 
