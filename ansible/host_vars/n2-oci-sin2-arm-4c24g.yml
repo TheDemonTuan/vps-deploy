@@ -1,8 +1,14 @@
-# Hermes agents (fields: group_vars/edge.yml): the owner's coding agent, alone on this node, so its
-# builds and tests never compete with the video agents' renders on n3. ARM64 like n1, n2 and CI.
+# Hermes agents (fields: group_vars/edge.yml): the owner's coding agent and his daily assistant; the
+# coding agent's builds and tests never compete with the video agents' renders on n3. ARM64 like
+# n1, n2 and CI.
 hermes_agents:
   # The owner's coding agent, @tdt_hermes_n3_bot (it started on n3; the bot keeps its name).
-  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, omniroute_quota: true, fleet_read: true, github: true,
-     web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}, boss: true}
-# 24 GB and an edge that uses about 2: the agent may hold 18 GB.
+  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: omniroute-claude, model: cc/claude-opus-5-5, fleet_read: true, github: true,
+     web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}, boss: true,
+     prompt: "Bot này chuyên lập trình: code, repo, pull request, review, CI, deploy, gỡ lỗi hệ thống. Việc hằng ngày (nhắc việc, cron theo dõi, săn deal, theo dõi giá, báo cáo node, hạn mức OmniRoute, tra cứu thường ngày) thuộc bot TDT Hermes Daily (@tdt_hermes_daily_bot): đừng tạo cron hay thông báo định kỳ cho những việc đó ở đây; gợi ý người dùng nhắn bot đó, hoặc giao cho nó bằng `boss hermes-daily exec 'hermes -z \"<việc>\"'` khi người dùng bảo."}
+  # The owner's daily assistant, @tdt_hermes_daily_bot: reminders, watches, deals, fleet reports,
+  # OmniRoute quotas. No GitHub, no Webapp; the boss manages it.
+  - {name: hermes-daily, volume: daily, bridge: br-hermes-day, subnet: 172.31.248.64/28, provider: omniroute-claude, model: cc/claude-sonnet-5-5, omniroute_quota: true, fleet_read: true,
+     prompt: "Bot này là trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node, hạn mức OmniRoute. Việc lập trình (sửa code, repo, pull request, deploy) thì gợi ý người dùng nhắn bot coding TDT Hermes (@tdt_hermes_n3_bot)."}
+# 24 GB and an edge that uses about 2: the agents may hold 18 GB.
 hermes_memory_max: 18

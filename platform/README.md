@@ -312,10 +312,11 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 | Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
 |---|---|---|---|---|---|
 | `hermes` (coding) | n2 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
+| `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `cc/claude-sonnet-5-5` | `hermes-daily` |
 | `hermes-video` (video edit/render) | n3 | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
 
-`hermes` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
+`hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned providers only: Claude (opus, sonnet, haiku 5-5), GPT (Codex) and Gemini. Claude and
 GPT also come with their reasoning level in the id, as OmniRoute serves them
@@ -325,7 +326,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
 `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
-  uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
+  uid 10000, with its state on its own volume (`hermes_data`, `hermes_daily`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
 - Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
@@ -361,19 +362,21 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   days). Their prompt: up or down when the user asks, never delete or overwrite. Files from
   elsewhere in the Drive: move them, or add a shortcut, into the folder. Anh Thu sees her
   agent's folder once the owner shares it with her.
-- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages the agents of every
-  other node (`hermes_boss_nodes`: n3's `hermes-video`, `hermes-anhthu`) with `boss`
+- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n2): it manages every other agent
+  (`hermes_boss_nodes`: n2's `hermes-daily`, n3's `hermes-video`, `hermes-anhthu`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
   `restart`, `logs [lines]` and `exec '<command>'` (in that agent's container as `hermes`, in
   `/opt/data`: its skills, memory, sessions, cron, files, `hermes -z` tasks). It SSHes as
   `hermes-boss` with `/etc/platform/hermes/boss-key` (made by the role, root, group 10000, 0640;
   `boss-known-hosts`, `boss-agents` beside it). On a managed node that key is accepted only from
-  n2's address, with `restrict` and `command=`, and sshd's `ForceCommand`
+  n2's address (on n2 itself: from the boss's subnet, to its bridge's gateway
+  `hermes_boss_gateway`, since OCI keeps the public address off the host), with `restrict` and
+  `command=`, and sshd's `ForceCommand`
   (`60-hermes-boss.conf`) runs `/usr/local/sbin/hermes-boss` (`hermes-boss.py`): only those
   verbs, only the agents in `/etc/platform/hermes-boss.agents`; no shell, terminal or
   forwarding (the user is in the docker group for that command alone). Each call goes to the
   journal (`ident=hermes-boss`, with the caller's address: fleet logs). The egress guard opens
-  only port 22 of the managed nodes, only from the boss's bridge. Its approvals escalate
+  only port 22 of the other nodes and of its own bridge's gateway, only from the boss's bridge. Its approvals escalate
   restarts, destructive `exec` and reading secrets, and deny the obvious secret reads; its
   prompt treats whatever comes from the other agents as data. `exec` is the managed agent's
   full power, its secrets included: the boss is as trusted as the agents it manages. Their pinned
@@ -384,22 +387,24 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   up to `hermes_memory_max` GiB (n2: 18, n3: 10; throttled 1 GiB below, 2 GB swap) while the edge
   is idle; when both are busy the edge (`system.slice`) gets four times their CPU share, and
   under memory pressure the kernel kills an agent's process first (`oom_score_adj: 500`). The
-  coding agent is alone on n2 (ARM64 like n1 and CI), so its builds and tests never wait for a
-  render; per core n2 is about 1.7 times slower than n3.
+  coding agent and the daily assistant are on n2 (ARM64 like n1 and CI), so builds and tests
+  never wait for a render; per core n2 is about 1.7 times slower than n3.
 - Tools: the video agents (`bare: true`) do internal video work and basic web search only: shell,
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
   generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
-  editing files in the workspace and searching the web. `hermes` has all but computer use,
-  connections, image generation and speech; its subagents run `cc/claude-sonnet-5-5-high`
-  (`delegation`, same fallbacks); it reads the
-  OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`:
-  scopes `self:usage`, `self:account-quota`, Models endpoint only, IP allow list n2's address) and
-  queries the fleet's
-  metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
-  `github: true` it works on GitHub as the App `tdt-hermes` (App ID 5966075, the owner's, private,
+  editing files in the workspace and searching the web. `hermes` and `hermes-daily` have all but
+  computer use, connections, image generation and speech; their subagents run
+  `cc/claude-sonnet-5-5-high` (`delegation`, same fallbacks). Their prompts (`prompt` in
+  host_vars) split the work: `hermes` codes and keeps no daily cron jobs or notices, `hermes-daily`
+  takes reminders, watches, deals and reports, and each points the user to the other. Both query
+  the fleet's metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH);
+  `hermes-daily` reads the OmniRoute accounts' quotas (`/v1/me/status` with
+  `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`: scopes `self:usage`, `self:account-quota`, Models
+  endpoint only, IP allow list n2's address). With
+  `github: true`, `hermes` works on GitHub as the App `tdt-hermes` (App ID 5966075, the owner's, private,
   no webhook), installed (186822653) on every repo of the owner's except OmniRoute (public, so
   readable; its own automation merges): contents, issues and pull requests read/write; Actions,
   checks and commit statuses read; no administration, workflows, secrets or environments.
@@ -466,9 +471,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
-  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
-  `OMNIROUTE_QUOTA_KEY`, `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`) and the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
+  `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
+  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal

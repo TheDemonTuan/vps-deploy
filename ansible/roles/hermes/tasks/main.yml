@@ -127,13 +127,13 @@
         - file: boss-known-hosts
           content: |
             {% for r in hermes_boss_host_keys.results if r.content is defined %}
-            {{ hostvars[r.item].edge_ip }} {{ r.content | b64decode | trim }}
+            {{ hermes_boss_gateway if r.item == hermes_boss_host else hostvars[r.item].edge_ip }} {{ r.content | b64decode | trim }}
             {% endfor %}
         - file: boss-agents
           content: |
             {% for node in hermes_boss_nodes %}
-            {% for a in hostvars[node].hermes_agents %}
-            {{ a.name }} {{ hostvars[node].edge_ip }}
+            {% for a in hostvars[node].hermes_agents if a.name != hermes_boss_agent %}
+            {{ a.name }} {{ hermes_boss_gateway if node == hermes_boss_host else hostvars[node].edge_ip }}
             {% endfor %}
             {% endfor %}
       loop_control:
@@ -162,7 +162,7 @@
         mode: "{{ item.mode }}"
       loop:
         - {dest: /usr/local/sbin/hermes-boss, src: "{{ platform_src }}/hermes/hermes-boss.py", mode: "0755"}
-        - {dest: /etc/platform/hermes-boss.agents, content: "{{ hermes_agents | map(attribute='name') | join('\n') }}\n", mode: "0644"}
+        - {dest: /etc/platform/hermes-boss.agents, content: "{{ hermes_agents | map(attribute='name') | reject('equalto', hermes_boss_agent) | join('\n') }}\n", mode: "0644"}
       loop_control:
         label: "{{ item.dest }}"
 
@@ -173,12 +173,12 @@
       register: hermes_boss_pubkey
       failed_when: not ansible_check_mode and hermes_boss_pubkey.content is not defined
 
-    - name: It may log in only from its node's address, without a terminal or forwarding
+    - name: It may log in only from the boss's address, without a terminal or forwarding
       ansible.builtin.copy:
         dest: /etc/ssh/hermes-boss.keys
         content: |
           # ansible/roles/hermes: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
-          restrict,command="/usr/local/sbin/hermes-boss",from="{{ hostvars[hermes_boss_host].edge_ip }}" {{ hermes_boss_pubkey.content | default('') | b64decode | trim }}
+          restrict,command="/usr/local/sbin/hermes-boss",from="{{ hermes_boss_subnet if inventory_hostname == hermes_boss_host else hostvars[hermes_boss_host].edge_ip }}" {{ hermes_boss_pubkey.content | default('') | b64decode | trim }}
         owner: root
         group: root
         mode: "0644"
