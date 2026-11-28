@@ -1,0 +1,4 @@
+- name: Restart firewalld
+  ansible.builtin.systemd_service:
+    name: firewalld
+    state: restarted

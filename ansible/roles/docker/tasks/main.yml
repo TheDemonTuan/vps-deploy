@@ -17,13 +17,10 @@
   ansible.builtin.dnf:
     name: iptables-nft
     state: present
-  register: docker_iptables
+  notify: Restart firewalld
 
-- name: Firewalld picks up iptables
-  when: docker_iptables.changed
-  ansible.builtin.systemd_service:
-    name: firewalld
-    state: restarted
+- name: Firewalld has iptables before Docker starts
+  ansible.builtin.meta: flush_handlers
 
 - name: Docker daemon settings (read at the next Docker start; never restarted from here)
   ansible.builtin.copy:
