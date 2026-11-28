@@ -409,7 +409,13 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): OmniRoute, `cc/*`
   models, the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
   runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`.
-  Every agent's bun and npm caches go to `~/.cache`, which backups leave out. With
+  Every agent's bun and npm caches go to `~/.cache`, which backups leave out. Every agent's
+  `web_search` and `web_extract` use free tiers, Parallel first (top of the Artificial Analysis
+  Search Index), then Keenable and Exa when it throttles (`web` in `config.yaml.j2`; Firecrawl's
+  free tier left out); the non-bare ones are told to check what goes stale against sources.
+  `mcp: [context7, deepwiki]` (`hermes`) adds those remote MCP servers, no key: current library
+  docs and questions about public GitHub repos, connected on first use (`lazy`) and kept out of
+  the prompt by `tool_search` until looked up; no sampling or elicitation. With
   `github: true`, `hermes` works on GitHub as the App `tdt-hermes` (App ID 5966075, the owner's, private,
   no webhook), installed (186822653) on every repo of the owner's except OmniRoute (public, so
   readable; its own automation merges): contents, issues and pull requests read/write; Actions,
