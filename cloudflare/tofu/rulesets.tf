@@ -217,7 +217,7 @@ resource "cloudflare_ruleset" "thedemontuan_dev_managed_waf" {
       }
       description = "edge-free-managed"
       enabled     = true
-      expression  = "not http.host in {\"monitor.thedemontuan.dev\" \"metrics.thedemontuan.dev\"}"
+      expression  = "not http.host in {\"monitor.thedemontuan.dev\" \"metrics.thedemontuan.dev\" \"hermes.thedemontuan.dev\"}"
       ref         = "30562db188ce44ebb5bd3d94eba6acaa"
     }
   ]

@@ -1,6 +1,6 @@
 locals {
   static_dns_records = {
-    # thedemontuan.dev (11 records)
+    # thedemontuan.dev (12 records)
     "tdt_cname_api" = {
       zone_id  = var.zones["thedemontuan.dev"]
       id       = "e175381251d70c2945b3c563894f622a"
@@ -29,6 +29,17 @@ locals {
       name     = "metrics.thedemontuan.dev"
       type     = "CNAME"
       content  = "09575df7-5465-4201-94c0-130e16472dce.cfargotunnel.com"
+      proxied  = true
+      ttl      = 1
+      comment  = null
+      priority = null
+    }
+    "tdt_cname_hermes" = {
+      zone_id  = var.zones["thedemontuan.dev"]
+      id       = "b889bccc01f63b64b6b2149d84a38ab5"
+      name     = "hermes.thedemontuan.dev"
+      type     = "CNAME"
+      content  = "2c0939e7-b73e-4d29-9c7f-ac30f59a3ebf.cfargotunnel.com"
       proxied  = true
       ttl      = 1
       comment  = null

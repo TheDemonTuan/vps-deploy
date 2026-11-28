@@ -10,6 +10,18 @@ timezone: Asia/Ho_Chi_Minh
 # name is what Hermes strips from every shell and script it spawns; a key_env named only here (the
 # managed scope) would not be. /model switches a chat; the default and the fallbacks stay here.
 # /model lists exactly these models (discover_models: false): OmniRoute's /v1/models has 800+.
+# Reasoning level in the model id, as OmniRoute serves it (cc/claude-opus-5-5-high): /model picks
+# both at once. The bare id runs agent.reasoning_effort (medium); agent.reasoning_overrides below
+# sends each suffixed id its own level too, so the request never disagrees with the id.
+{% set efforts = {
+  'cc/claude-opus-5-5': ['low', 'high', 'xhigh', 'max'],
+  'cc/claude-sonnet-5-5': ['low', 'high', 'xhigh'],
+  'cc/claude-haiku-5-5': ['low', 'high', 'xhigh', 'max'],
+  'cx/gpt-6.2-sol': ['low', 'high', 'xhigh', 'max'],
+  'cx/gpt-6.2-astra': ['low', 'high', 'xhigh', 'max'],
+  'cx/gpt-6.1-terra': ['low', 'high', 'xhigh', 'max'],
+  'cx/gpt-6-luna': ['low', 'high', 'xhigh', 'max'],
+} %}
 providers:
   omniroute-claude:
     name: Claude
@@ -18,9 +30,12 @@ providers:
     transport: anthropic_messages
     discover_models: false
     models:
-      cc/claude-opus-5-5: {context_length: 500000}
-      cc/claude-sonnet-5-5: {context_length: 500000}
-      cc/claude-haiku-5-5: {context_length: 500000}
+{% for base, levels in efforts.items() if base.startswith('cc/') %}
+      {{ base }}: {context_length: 500000}
+{% for level in levels %}
+      {{ base }}-{{ level }}: {context_length: 500000}
+{% endfor %}
+{% endfor %}
   omniroute-codex:
     name: GPT (Codex)
     api: https://omniroute-api.tuannguyenviet.site/v1
@@ -28,10 +43,12 @@ providers:
     transport: codex_responses
     discover_models: false
     models:
-      cx/gpt-6.2-sol: {context_length: 500000}
-      cx/gpt-6.2-astra: {context_length: 500000}
-      cx/gpt-6.1-terra: {context_length: 500000}
-      cx/gpt-6-luna: {context_length: 500000}
+{% for base, levels in efforts.items() if base.startswith('cx/') %}
+      {{ base }}: {context_length: 500000}
+{% for level in levels %}
+      {{ base }}-{{ level }}: {context_length: 500000}
+{% endfor %}
+{% endfor %}
   omniroute:
     name: Gemini
     api: https://omniroute-api.tuannguyenviet.site/v1
@@ -79,21 +96,23 @@ compression:
 # Commands run in this container (the container is the boundary).
 terminal:
   backend: local
-{% if not agent.bare | default(false) %}
-# The approval checks stay on.
+# The approval checks stay on. Bare (video) agents: every flagged command waits for the user,
+# no model judges it for them; the others: the smart guardian, with the owner for what it escalates.
 approvals:
-  mode: smart
+  mode: {{ 'manual' if agent.bare | default(false) else 'smart' }}
   timeout: 300
   cron_mode: deny
   single_query_mode: deny
   unattended_mode: deny
   mcp_reload_confirm: true
   destructive_slash_confirm: true
+{% if not agent.bare | default(false) %}
   smart_policy: |
     The agent runs alone in a container; /opt/data is its own state (config, memory, skills,
     sessions, cron) and /opt/data/workspace its working tree. ESCALATE anything that deletes or
     rewrites files in /opt/data outside /opt/data/workspace, and any git push to a main,
     master or production branch.
+{% endif %}
   # Blocked even under /yolo.
   deny:
     - 'git push --force*'
@@ -106,13 +125,12 @@ command_allowlist: []
 checkpoints:
   enabled: true
 
-# Nothing the agent learns persists without the owner's yes (/skills pending, /memory pending).
+# Nothing the agent learns persists without its user's yes (/skills pending, /memory pending).
 skills:
   write_approval: true
   guard_agent_created: true
 memory:
   write_approval: true
-{% endif %}
 
 security:
   redact_secrets: true
@@ -128,6 +146,12 @@ unauthorized_dm_behavior: ignore
 display:
   language: vi
 agent:
+  reasoning_overrides:
+{% for base, levels in efforts.items() %}
+{% for level in levels %}
+    {{ base }}-{{ level }}: {{ level }}
+{% endfor %}
+{% endfor %}
   system_prompt: |
     Luôn trả lời bằng tiếng Việt có dấu, kể cả khi người dùng viết không dấu hoặc bằng tiếng Anh.
     Giữ nguyên tiếng Anh cho mã nguồn, lệnh, đường dẫn, tên file, tên model và thông báo lỗi trích dẫn.
@@ -147,12 +171,15 @@ agent:
     Render hoặc encode bằng ffmpeg: chạy `render -- ffmpeg …` thay cho `ffmpeg …`. Lệnh này tự render tại máy hoặc gửi lên Modal (16 vCPU) khi máy bận hay video nặng, rồi trả file kết quả về đúng đường dẫn; nói cho người dùng biết nó render ở đâu. Lệnh nặng khác (Python, whisper, upscale…) muốn chạy trên Modal thì phải hỏi người dùng trước vì tốn credit; khi họ đồng ý mới chạy `render --approved -- <lệnh>`. `render --help` để xem thêm.
 {% endif %}
 {% if agent.bare | default(false) %}
+    Bot này chỉ làm việc nội bộ: chỉnh sửa, cắt ghép, render video, âm thanh, ảnh trên file trong /opt/data/workspace và tìm kiếm web cơ bản (web_search, web_extract). Mọi việc khác (cài phần mềm, tải hay gửi dữ liệu lên dịch vụ ngoài, đăng nhập tài khoản, gọi API, xóa hay sửa file ngoài workspace, đổi cấu hình, skill hay memory, chạy lệnh tốn credit) thì trước khi làm phải nói rõ sẽ làm gì, vì sao, ảnh hưởng gì, rồi hỏi và chờ người dùng đồng ý; chưa rõ yêu cầu thì hỏi lại.
+{% endif %}
+{% if agent.bare | default(false) %}
 
-# Video edit/render and web data only: shell (ffmpeg and the user's own tools), files, scripts,
-# web search/extract and a browser, looking at images and video, the user's skills and memory.
-# No cron jobs, subagents, connections, image/speech generation or computer use.
+# Internal video edit/render and basic web search only: shell (ffmpeg and the user's own tools),
+# files, web search/extract, looking at images and video, the user's skills and memory. No browser,
+# code sandbox, cron jobs, subagents, connections, image/speech generation or computer use.
 platform_toolsets:
-  telegram: [terminal, file, code_execution, web, browser, vision, video, skills, memory, session_search, todo, clarify]
+  telegram: [terminal, file, web, vision, video, skills, memory, session_search, todo, clarify]
 {% endif %}
 {% if agent.bot_api | default(false) %}
 
@@ -162,4 +189,20 @@ platforms:
     extra:
       base_url: http://{{ agent.name }}-bot-api:8081
       local_bot_api_root: /var/lib/telegram-bot-api
+{% endif %}
+{% if agent.web is defined %}
+
+# The Webapp (the Desktop workspace in a browser) at its public_url: Cloudflare Access (the owner),
+# Traefik on {{ agent.web.name }}, then Hermes' own sign-in, which a non-loopback bind always
+# requires (HERMES_DASHBOARD_BASIC_AUTH_* in .env).
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+  public_url: https://{{ agent.name }}.thedemontuan.dev
+# A Webapp session waiting for its user (approval, question, sudo, form) also says so in Telegram.
+hooks:
+  on_human_input_request:
+    - command: /usr/local/bin/notify-telegram https://{{ agent.name }}.thedemontuan.dev
+      timeout: 15
 {% endif %}

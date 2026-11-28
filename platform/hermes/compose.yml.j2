@@ -3,7 +3,7 @@
 # the hermes role to /opt/platform/hermes/compose.yml; from there:   docker compose up -d
 # Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
 # code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
-# No published port.
+# No published port; a web agent's Webapp is reached by Traefik only, on <agent>-web.
 # /etc/platform/<agent>/ (mounted at /etc/hermes-policy, read-only, root-owned): Hermes' managed
 # scope. config.yaml (config.yaml.j2) pins models, approvals and write gates; .env (node only,
 # never in git) holds the bot token, the OmniRoute key and who may chat (platform/README.md).
@@ -80,11 +80,24 @@ services:
       # `render -- ffmpeg …`: n3 or Modal, whichever fits (render/render.py, RENDER_* in its .env).
       - ./render.py:/usr/local/bin/render:ro,z
 {% endif %}
+{% if agent.web is defined %}
+      # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).
+      - ./notify-telegram.py:/usr/local/bin/notify-telegram:ro,z
+{% endif %}
 {% if agent.bot_api | default(false) %}
       - /var/lib/hermes/{{ agent.name }}-bot-api:/var/lib/telegram-bot-api:ro,z
     depends_on: [{{ agent.name }}-bot-api]
 {% endif %}
+{% if agent.web is defined %}
+    # --accept-hooks: the managed notify-telegram hook runs without a TTY consent prompt.
+    command: [gateway, run, --accept-hooks]
+    # Its own network keeps the default route; the internal <agent>-web is Traefik's way in.
+    networks:
+      {{ agent.name }}: {gw_priority: 1}
+      {{ agent.web.name }}: {}
+{% else %}
     networks: [{{ agent.name }}]
+{% endif %}
 {% if agent.bot_api | default(false) %}
   {{ agent.name }}-bot-api:
     <<: *bot-api
@@ -133,4 +146,10 @@ networks:
     ipam:
       config:
         - subnet: {{ agent.subnet }}
+{% endfor %}
+{% for agent in hermes_agents if agent.web is defined %}
+  # Created by the docker role (group_vars hermes_web_networks); Traefik joins it too.
+  {{ agent.web.name }}:
+    external: true
+    name: {{ agent.web.name }}
 {% endfor %}

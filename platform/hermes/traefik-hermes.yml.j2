@@ -1,0 +1,18 @@
+# Rendered by the hermes role to /opt/platform/edge/dynamic/hermes.yml: the Webapp of each agent
+# with `web` (host_vars hermes_agents). Cloudflare Access app "Hermes Web" (the owner) guards the
+# hostnames; Traefik reaches the agent on its own internal network, then Hermes asks its password.
+http:
+  routers:
+{% for agent in hermes_agents if agent.web is defined %}
+    {{ agent.name }}-web:
+      rule: "Host(`{{ agent.name }}.thedemontuan.dev`)"
+      entryPoints: [web]
+      middlewares: [tunnel-only]
+      service: {{ agent.name }}-web
+{% endfor %}
+  services:
+{% for agent in hermes_agents if agent.web is defined %}
+    {{ agent.name }}-web:
+      loadBalancer:
+        servers: [{url: "http://{{ agent.name }}:9120"}]
+{% endfor %}

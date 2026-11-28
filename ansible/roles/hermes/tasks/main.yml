@@ -28,6 +28,24 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+- name: Look for each web agent's sign-in
+  ansible.builtin.command: grep -c '^HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH=.' /etc/platform/{{ item.name }}/.env
+  loop: "{{ hermes_agents | selectattr('web', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_web_auth
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Each web agent needs its sign-in in .env first
+  ansible.builtin.assert:
+    that: item.rc == 0
+    fail_msg: "add HERMES_DASHBOARD_BASIC_AUTH_* to /etc/platform/{{ item.item.name }}/.env on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+  loop: "{{ hermes_web_auth.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 - name: Look for the bot-api sidecars' Telegram app
   ansible.builtin.stat:
     path: /etc/platform/telegram-bot-api.env
@@ -161,6 +179,15 @@
     mode: "0755"
   register: hermes_render
 
+- name: Telegram notice for the Webapp's waits (web agents)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/notify-telegram.py"
+    dest: /opt/platform/hermes/notify-telegram.py
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_notify
+
 - name: Nightly backup script (hermes-backup.service)
   ansible.builtin.template:
     src: "{{ platform_src }}/hermes/hermes-backup.sh.j2"
@@ -171,12 +198,15 @@
 
 # Hermes reads its managed scope and locales at start, a bind-mounted file is replaced by a new one;
 # a running chat of that agent is cut off.
-- name: Restart agents whose managed settings, UI strings or render command changed
+- name: Restart agents whose managed settings, UI strings, render or notify command changed
   ansible.builtin.command: docker restart {{ item.agent.name }}
   loop: "{{ hermes_settings.results }}"
   loop_control:
     label: "{{ item.agent.name }}"
-  when: item.changed or hermes_locale.changed or (hermes_render.changed and item.agent.render_offload | default(false))
+  when: >-
+    item.changed or hermes_locale.changed
+    or (hermes_render.changed and item.agent.render_offload | default(false))
+    or (hermes_notify.changed and item.agent.web is defined)
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr
@@ -188,6 +218,22 @@
     owner: root
     group: root
     mode: "0644"
+
+# Traefik (the edge role's, watching dynamic/) to each web agent's Webapp.
+- name: Webapp routes
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/traefik-hermes.yml.j2"
+    dest: /opt/platform/edge/dynamic/hermes.yml
+    owner: root
+    group: root
+    mode: "0644"
+  when: hermes_web_networks | length > 0
+
+- name: No Webapp route without a web agent
+  ansible.builtin.file:
+    path: /opt/platform/edge/dynamic/hermes.yml
+    state: absent
+  when: hermes_web_networks | length == 0
 
 # Before an agent's first start: Hermes seeds its bundled skills on every boot unless this marker
 # (hermes profile create --no-skills) exists; with it only hermes-agent. Creates the volume if new.

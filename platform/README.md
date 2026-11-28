@@ -317,13 +317,29 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 
 `hermes` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
-the pinned providers only: Claude (opus, sonnet, haiku 5-5), GPT (Codex) and Gemini. A bot ignores
-everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
+the pinned providers only: Claude (opus, sonnet, haiku 5-5), GPT (Codex) and Gemini. Claude and
+GPT also come with their reasoning level in the id, as OmniRoute serves them
+(`cc/claude-opus-5-5-high`, `cx/gpt-6.2-sol-xhigh`, … `-low`/`-high`/`-xhigh`/`-max`): one pick
+in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the bare id runs
+`medium`. A bot ignores everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs
+`Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
+- Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
+  browser: chats, sessions, files, models, skills, cron) at `https://hermes.thedemontuan.dev`.
+  Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
+  Web: owner email"), the n2 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
+  `dynamic/hermes.yml`) on the internal network `hermes-web` that only Traefik and the agent join,
+  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
+  agent's own network keeps its default route and the egress guard. When a Webapp session waits
+  for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
+  (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted by
+  `gateway run --accept-hooks`) says so in the bot's Telegram chat with the redacted prompt; the
+  answer is given in the Webapp. On that shared bridge the agent can also reach Traefik's
+  metrics port (8899).
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
   `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all 4 CPUs and the slice
   up to `hermes_memory_max` GiB (n2: 18, n3: 10; throttled 1 GiB below, 2 GB swap) while the edge
@@ -331,12 +347,15 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   under memory pressure the kernel kills an agent's process first (`oom_score_adj: 500`). The
   coding agent is alone on n2 (ARM64 like n1 and CI), so its builds and tests never wait for a
   render; per core n2 is about 1.7 times slower than n3.
-- Tools: the video agents (`bare: true`) have only shell, files, code, web search/extract, the
-  browser, vision, video analysis, their own skills and memory, todo and clarify on Telegram (no
-  cron jobs, subagents, connections, image or speech generation, computer use). `hermes` has all
-  of them, reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
-  key `hermes-n3-quota`: read-only, Models endpoint only; its stored IP allow list (n3's, which
-  the dashboard cannot edit) is not enforced by OmniRoute) and queries the fleet's
+- Tools: the video agents (`bare: true`) do internal video work and basic web search only: shell,
+  files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
+  on Telegram (no browser, code sandbox, cron jobs, subagents, connections, image or speech
+  generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
+  manual`, no model judges it), and their prompt says to explain and ask before anything outside
+  editing files in the workspace and searching the web. `hermes` has all of them, reads the
+  OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`:
+  scopes `self:usage`, `self:account-quota`, Models endpoint only, IP allow list n2's address) and
+  queries the fleet's
   metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH). With
   `github: true` it works on every repo of the owner's: fine-grained token "hermes-n3 (coding
   bot)" (all repositories: contents, issues and pull requests read/write; no administration,
@@ -377,9 +396,10 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   `config.yaml`; the managed scope cannot set the menu); the video agents keep Hermes' default.
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
   It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
-  the agent's own config. It pins models, smart approvals (flagged commands are denied in cron
-  and unattended runs) and force-push denies, and requires approval before skill or memory
-  writes (`/skills pending`, `/memory pending`). Change it in git and run `--tags hermes`; that
+  the agent's own config. It pins models, approvals (`hermes`: smart, with the owner for what the
+  guardian escalates; video agents: manual; flagged commands are denied in cron and unattended
+  runs) and force-push denies, and requires approval before skill or memory writes (`/skills
+  pending`, `/memory pending`). Change it in git and run `--tags hermes`; that
   restarts only the agents whose settings changed and cuts off their running chats.
 - Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
@@ -387,7 +407,10 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
   `OMNIROUTE_QUOTA_KEY`, `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`) and `GITHUB_PAT`, the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
+  `hermes-n3-fleet-read`), `GITHUB_PAT` and the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+  `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
+  `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
+  bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
   proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
   token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
