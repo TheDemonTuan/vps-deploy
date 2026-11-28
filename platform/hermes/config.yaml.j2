@@ -91,6 +91,19 @@ auxiliary:
 # Compact long chats at 200K tokens rather than half the 500K window: faster, steadier turns.
 compression:
   threshold_tokens: 200000
+# Subagents (delegate_task) on Sonnet at high effort, not the parent's Opus. A child pinned to a
+# model gets no fallback unless it is listed here.
+delegation:
+  provider: custom:omniroute-claude
+  model: cc/claude-sonnet-5-5-high
+  reasoning_effort: high
+{% if agent.fallback | default(true) %}
+  fallback_providers:
+    - provider: custom:omniroute-codex
+      model: cx/gpt-6.2-sol
+    - provider: custom:omniroute
+      model: agy/gemini-3.8-flash-high
+{% endif %}
 {% endif %}
 
 # Commands run in this container (the container is the boundary).
@@ -165,6 +178,19 @@ gateway:
 # The image is pinned (compose.yml.j2): no update checks.
 updates:
   check: false
+# Telegram user and chat ids reach the models hashed.
+privacy:
+  redact_pii: true
+# Ended chats inactive for 90 days are deleted (checked once a day; pinned and open ones stay).
+sessions:
+  auto_prune: true
+  retention_days: 90
+# No usage statistics for Nous, answered here so that no surface asks.
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+    offer_version: 2
 
 # Telegram: the reply is written into the chat as it comes (a live draft in a private chat), the
 # user's message gets 👀 while it runs, then ✅ or ❌.

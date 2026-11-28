@@ -238,6 +238,7 @@
     owner: root
     group: root
     mode: "0644"
+    validate: nft -c -f %s
   notify: Reload Hermes egress guard
 
 - name: Egress guard, media prune and backup units
@@ -329,6 +330,14 @@
     mode: "0755"
   register: hermes_boss_cmd
 
+- name: Drain command (restarts and recreations wait for the agent's work)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/drain.sh"
+    dest: /opt/platform/hermes/drain.sh
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Nightly backup script (hermes-backup.service)
   ansible.builtin.template:
     src: "{{ platform_src }}/hermes/hermes-backup.sh.j2"
@@ -337,10 +346,11 @@
     group: root
     mode: "0755"
 
-# Hermes reads its managed scope at start. The gateway's own restart (SIGUSR1, then its supervisor)
-# waits until no turn, cron job or delegation of it runs, and the policy directory already shows
-# the new config.yaml. A changed single-file mount (UI strings, render, notify, gh-token, boss)
-# needs a new container: that waits for the same idle restart first, 30 minutes at most.
+# Hermes reads its managed scope at start. drain.sh restart: the gateway's own restart (SIGUSR1,
+# then its supervisor) waits until no turn, cron job or subagent of it runs, and the policy
+# directory already shows the new config.yaml. A changed single-file mount (UI strings, render,
+# notify, gh-token, boss) needs the container restarted: drain.sh stop holds the gateway down once
+# idle first (30 minutes at most).
 - name: Restart agents, once idle, whose managed settings, UI strings or commands changed
   vars:
     hermes_recreate: >-
@@ -350,15 +360,14 @@
       or (hermes_gh_token.changed and item.agent.github | default(false))
       or (hermes_boss_cmd.changed and item.agent.boss | default(false)) }}
   ansible.builtin.shell: |
-    n={{ item.agent.name }}
-    gw() { docker exec -u hermes "$n" sed -n 's/.*"pid": \([0-9]*\).*/\1/p' /opt/data/gateway.pid 2>/dev/null; }
-    old=$(gw)
-    if [ -z "$old" ] || ! docker exec -u hermes "$n" sh -c 'kill -USR1 "$1"' _ "$old"; then exec docker restart "$n"; fi
     {% if hermes_recreate | bool %}
-    i=0
-    while [ "$(gw)" = "$old" ] && [ "$i" -lt 360 ]; do sleep 5; i=$((i + 1)); done
-    exec docker restart "$n"
+    ./drain.sh stop {{ item.agent.name }}
+    docker restart {{ item.agent.name }}
+    {% else %}
+    ./drain.sh restart {{ item.agent.name }}
     {% endif %}
+  args:
+    chdir: /opt/platform/hermes
   loop: "{{ hermes_settings.results }}"
   loop_control:
     label: "{{ item.agent.name }}"
@@ -404,6 +413,22 @@
     label: "{{ item.name }}"
   register: hermes_bare
   changed_when: "'created' in hermes_bare.stdout"
+
+# compose up recreates an agent whose service changed (compose.yml.j2, its image): it finishes its
+# work first, like a restart above.
+- name: Agents about to be recreated stop once idle
+  ansible.builtin.shell: |
+    want=$(docker compose config --hash {{ item.name }}) && want=${want#* }
+    have=$(docker container inspect -f '{% raw %}{{index .Config.Labels "com.docker.compose.config-hash"}}{% endraw %}' {{ item.name }} 2>/dev/null) || exit 0
+    [ "$want" = "$have" ] && exit 0
+    ./drain.sh stop {{ item.name }} && echo drained
+  args:
+    chdir: /opt/platform/hermes
+  loop: "{{ hermes_agents }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_drain
+  changed_when: "'drained' in hermes_drain.stdout"
 
 # An agent moved to another node is removed here; its volume stays until removed by hand.
 - name: Hermes containers

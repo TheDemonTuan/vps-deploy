@@ -1316,8 +1316,8 @@ gateway:
     action_shutting_down: đang tắt
     action_restarting: đang khởi động lại
     cron_interrupted: ⚠️ Tác vụ định kỳ '{job}' bị ngắt giữa chừng vì Hermes {action}; lượt này không có kết quả. Tác vụ sẽ chạy lại theo lịch, hoặc chạy ngay bằng `hermes cron run {job}` khi Hermes hoạt động trở lại.
-    notice_shutdown: ⚠️ Hermes đang tắt — tác vụ hiện tại của bạn sẽ bị gián đoạn. Khi Hermes trực tuyến trở lại, hãy gửi bất kỳ tin nhắn nào và mình sẽ cố tiếp tục từ chỗ đã dừng.
-    notice_restart: ⚠️ Hermes đang khởi động lại — tác vụ hiện tại của bạn sẽ bị gián đoạn. Hãy gửi bất kỳ tin nhắn nào sau khi khởi động lại và mình sẽ cố tiếp tục từ chỗ bạn đã dừng.
+    notice_shutdown: ⚠️ Hermes đang tắt (bảo trì hoặc máy chủ khởi động lại). Nếu bot đang làm dở việc gì cho bạn thì việc đó bị ngắt; khi bot báo trực tuyến trở lại, gửi một tin bất kỳ để làm tiếp.
+    notice_restart: ♻️ Hermes khởi động lại để áp dụng cập nhật, sau khi các việc đang chạy đã xong. Bot trở lại sau vài giây.
   startup:
     handoff_thread_title: Hermes — {title}
     restarted: ♻ Gateway đã khởi động lại thành công. Phiên của bạn vẫn tiếp tục.

@@ -341,8 +341,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   answer is given in the Webapp. A conversation listed under TELEGRAM in the Webapp is the
   Telegram chat itself: what is typed there runs in it, and its questions and approvals show in
   both places, with buttons in Telegram, answerable from either (`/handoff telegram` moves a
-  Webapp session there). On that shared bridge the agent can also reach Traefik's metrics port
-  (8899).
+  Webapp session there). On that bridge only Traefik may open a connection, to the Webapp (port
+  9120; `table bridge hermes_web_guard` in the egress guard): the agent cannot reach Traefik's
+  metrics or internal entry points.
 - Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
   (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
   or ❌ (`telegram.reactions`), and each step of a turn (command, file, search; 40-character
@@ -382,7 +383,8 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` has all but computer use,
-  connections, image generation and speech; it reads the
+  connections, image generation and speech; its subagents run `cc/claude-sonnet-5-5-high`
+  (`delegation`, same fallbacks); it reads the
   OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`, key `hermes-quota`:
   scopes `self:usage`, `self:account-quota`, Models endpoint only, IP allow list n2's address) and
   queries the fleet's
@@ -441,10 +443,15 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   the agent's own config. It pins models, approvals (`hermes`: smart, with the owner for what the
   guardian escalates; video agents: manual; flagged commands are denied in cron and unattended
   runs) and force-push denies, and requires approval before skill or memory writes (`/skills
-  pending`, `/memory pending`). Change it in git and run `--tags hermes`: each agent whose
-  settings changed restarts by itself once no chat, cron job or subagent of it is running (its
-  gateway's own restart on SIGUSR1); a changed script or UI strings file also needs a new
-  container, which waits for that first (30 minutes at most).
+  pending`, `/memory pending`). Telegram user and chat ids reach the models hashed
+  (`privacy.redact_pii`), ended chats idle for 90 days are deleted (`sessions.auto_prune`), and
+  no usage statistics go to Nous (`telemetry`). Change it in git and run `--tags hermes`:
+  `platform/hermes/drain.sh` restarts each agent whose settings changed once no chat, cron job
+  or subagent of it is running (its gateway's own restart on SIGUSR1), so nothing is cut off and
+  its home chat only reads "restarting to apply an update". A changed script, UI strings file or
+  compose service needs the container restarted or recreated: its gateway is held down once idle
+  first (`drain.sh stop`, s6 run-once; 30 minutes at most, then the work is cut off). A plain
+  `docker restart` or a reboot still cuts off running work.
 - Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
