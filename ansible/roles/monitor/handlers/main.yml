@@ -1,0 +1,4 @@
+# Compose does not see a changed bind-mounted config.
+- name: Restart Fluent Bit
+  ansible.builtin.command: docker restart monitor-fluent-bit
+  changed_when: true

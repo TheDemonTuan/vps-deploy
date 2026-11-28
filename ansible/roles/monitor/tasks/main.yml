@@ -1,4 +1,5 @@
-# platform/monitor: the agent on every node, the hub (VictoriaMetrics, Grafana) where monitor_hub.
+# platform/monitor: the agent on every node, the hub (VictoriaMetrics, VictoriaLogs, Grafana) where
+# monitor_hub.
 - name: Monitor files
   ansible.builtin.copy:
     src: "{{ platform_src }}/monitor/"
@@ -6,6 +7,7 @@
     owner: root
     group: root
     mode: u=rwX,g=rX,o=rX
+  notify: Restart Fluent Bit
 
 # The hub's env (Analytics token, Access AUD) is not copied: platform/README.md "Fleet monitoring".
 - name: Look for the hub's settings
@@ -37,9 +39,35 @@
     regexp: '^NODE='
     line: "NODE={{ inventory_hostname }}"
 
+# Fluent Bit takes the Access headers one by one; the hub ships straight to its VictoriaLogs.
+- name: Read the ingest token
+  when: not monitor_hub
+  ansible.builtin.slurp:
+    src: /etc/platform/monitor.env
+  register: monitor_env
+  no_log: true
+
+- name: Where this node ships its logs
+  vars:
+    headers: >-
+      {{ dict((monitor_env.content | b64decode).splitlines() | select('match', 'remoteWrite_headers=') | first
+      | regex_replace('^remoteWrite_headers=', '') | split('^^') | map('split', ': ', 1)) }}
+    settings:
+      LOGS_HOST: "{{ '127.0.0.1' if monitor_hub else 'metrics.thedemontuan.dev' }}"
+      LOGS_PORT: "{{ 9428 if monitor_hub else 443 }}"
+      LOGS_TLS: "{{ 'off' if monitor_hub else 'on' }}"
+      LOGS_ACCESS_ID: "{{ 'none' if monitor_hub else headers['CF-Access-Client-Id'] }}"
+      LOGS_ACCESS_SECRET: "{{ 'none' if monitor_hub else headers['CF-Access-Client-Secret'] }}"
+  ansible.builtin.lineinfile:
+    path: /etc/platform/monitor.env
+    regexp: "^{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+  loop: "{{ settings | dict2items }}"
+  no_log: true
+
 - name: No hub here (it moved to another node)
   when: not monitor_hub
-  ansible.builtin.command: docker rm -f monitor-grafana monitor-victoriametrics
+  ansible.builtin.command: docker rm -f monitor-grafana monitor-victoriametrics monitor-victorialogs
   register: monitor_old_hub
   changed_when: monitor_old_hub.stdout | length > 0
   failed_when: false
@@ -53,16 +81,16 @@
   register: monitor_up
   changed_when: monitor_up.stderr is search('Creat|Recreat|Start')
 
-# vmagent and VictoriaMetrics run as nobody; Docker creates their volumes root-owned.
+# vmagent, VictoriaMetrics and VictoriaLogs run as nobody; Docker creates their volumes root-owned.
 - name: Volumes that belong to nobody
   ansible.builtin.shell: |
-    dir=$(docker volume inspect -f '{{ "{{" }}.Mountpoint{{ "}}" }}' monitor_{{ item.volume }})
+    dir=$(docker volume inspect -f '{{ "{{" }}.Mountpoint{{ "}}" }}' monitor_{{ item }})
     [ "$(stat -c %u "$dir")" = 65534 ] && exit 0
     {{ 'echo missing; exit 0' if ansible_check_mode else '' }}
-    chown 65534:65534 "$dir" && docker restart monitor-{{ item.container }} >/dev/null && echo fixed
-  loop: "{{ [{'volume': 'vmagent-buffer', 'container': 'vmagent'}] + ([{'volume': 'victoriametrics', 'container': 'victoriametrics'}] if monitor_hub else []) }}"
+    chown 65534:65534 "$dir" && docker restart monitor-{{ item | replace('-buffer', '') }} >/dev/null && echo fixed
+  loop: "{{ ['vmagent-buffer'] + (['victoriametrics', 'victorialogs'] if monitor_hub else []) }}"
   loop_control:
-    label: "{{ item.volume }}"
+    label: "{{ item }}"
   register: monitor_volumes
   check_mode: false
   changed_when: monitor_volumes.stdout in ['fixed', 'missing']

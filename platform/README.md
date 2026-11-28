@@ -261,7 +261,8 @@ How it fits together (`platform/monitor/compose.yml`):
 - Every node runs the `agent` profile: node-exporter, cAdvisor and vmagent, which scrapes them
   and Traefik every 30 s, labels everything `node=<NODE>` and pushes it to the hub, buffering up
   to 1 GB on disk while the hub is unreachable.
-- The hub (n1, the strongest node) also runs `hub`: VictoriaMetrics (90 days) and Grafana. Its own vmagent writes to
+- The hub (n1, the strongest node) also runs `hub`: VictoriaMetrics (90 days), VictoriaLogs and
+  Grafana. Its own vmagent writes to
   `127.0.0.1:8428`; the others push to `metrics.thedemontuan.dev` (n1's tunnel, Access app
   "Fleet Metrics Ingest": service token `monitor-vmagent` only, expires 2027-11-25), whose
   Traefik route only accepts `POST /api/v1/write`. The hub's `/etc/platform/monitor.env` (root
@@ -281,12 +282,26 @@ How it fits together (`platform/monitor/compose.yml`):
   metrics.thedemontuan.dev]`. AppSec reads Grafana's query bodies (Analytics Engine SQL) and
   vmagent's binary remote-write bodies as SQL injection / HTTP violations and banned the owner's
   IP; both hosts only take requests Access already let through.
+- Logs: Fluent Bit (`agent`, `platform/monitor/fluent-bit.conf`) tails every container's
+  json-file log (named by `container-name.lua`) and the systemd journal from their newest line,
+  keeps `node`, `container` or `unit`/`ident`, `stream` or `priority` and the message, and sends
+  them to VictoriaLogs on the hub (14 days, at most 5 GiB, volume `monitor_victorialogs`) the
+  same way as the metrics: `POST /insert/jsonline` with the `monitor-vmagent` token (`ansible/`
+  writes `LOGS_*` into `monitor.env` from `remoteWrite_headers`), buffering up to 1 GB on disk.
+  On the hub: `curl -s 127.0.0.1:9428/select/logsql/query -d 'query=_time:1h error' -d limit=20`.
+- Read-only queries: `https://metrics.thedemontuan.dev/read/…` (Access app "Fleet Read
+  (hermes-n3)", reusable policy "Fleet read: hermes-n3": service token `hermes-n3-fleet-read`
+  only, expires 2027-11-28). Traefik passes only `GET` to VictoriaMetrics
+  `api/v1/{query,query_range,series,labels,label/<name>/values}` and VictoriaLogs
+  `select/logsql/{query,hits,stats_query,stats_query_range,field_names,field_values,streams,stream_field_names,stream_field_values}`
+  and strips `/read`. The ingest token is refused there, this token on the writes. Used by
+  `hermes` (`fleet_read`).
 - Another node: `ansible/` (agent); it shows up in every panel by its `NODE`. Moving the hub: a new
   `grafana-analytics-read` token for the new hub's IP, tunnel ingress for both hostnames on the
   new hub's tunnel, the other nodes' `METRICS_URL` unchanged.
 
-Not covered: logs (still `docker logs` on each node) and alert rules (alerts stay with the edge
-cron, `peer.sh` and CrowdSec on Telegram; UptimeFlare checks Grafana's `/api/health`).
+Not covered: alert rules (alerts stay with the edge cron, `peer.sh` and CrowdSec on Telegram;
+UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs data source).
 
 ## Hermes agents (n3)
 
@@ -316,8 +331,9 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
 - Tools: the video agents (`bare: true`) have only shell, files, code, web search/extract, the
   browser, vision, video analysis, their own skills and memory, todo and clarify on Telegram (no
   cron jobs, subagents, connections, image or speech generation, computer use). `hermes` has all
-  of them and reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
-  key `hermes-n3-quota`: read-only, Models endpoint only, n3's IP only).
+  of them, reads the OmniRoute accounts' quotas (`/v1/me/status` with `OMNIROUTE_QUOTA_KEY`,
+  key `hermes-n3-quota`: read-only, Models endpoint only, n3's IP only) and queries the fleet's
+  metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH).
 - Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
   (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
   Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
@@ -359,7 +375,8 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` also
-  `OMNIROUTE_QUOTA_KEY`, the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal proxy token
+  `OMNIROUTE_QUOTA_KEY`, `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
+  `hermes-n3-fleet-read`), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
   token `hermes-render-n3`: bucket `hermes-render`, n3's IP). An agent can still read its own
   file: rotate its bot token and keys if it is ever suspected.

@@ -1,6 +1,7 @@
 # The hub's Traefik route (copy to /opt/platform/edge/dynamic/monitor.yml on the hub; Traefik joins
 # the edge-monitor network). Both hosts sit behind Cloudflare Access: Grafana for the owner's
-# login, the ingest for the nodes' service token; only the remote-write path is open on it.
+# login, the ingest for the nodes' service token; only the metric and log writes are open on it.
+# /read/… (its own Access app and service token) answers read-only metric and log queries.
 http:
   routers:
     monitor-grafana:
@@ -15,7 +16,25 @@ http:
       entryPoints: [web]
       middlewares: [tunnel-only]
       service: monitor-victoriametrics
+    monitor-logs-ingest:
+      rule: "Host(`metrics.thedemontuan.dev`) && Path(`/insert/jsonline`) && Method(`POST`)"
+      entryPoints: [web]
+      middlewares: [tunnel-only]
+      service: monitor-victorialogs
+    monitor-read-metrics:
+      rule: "Host(`metrics.thedemontuan.dev`) && Method(`GET`) && PathRegexp(`^/read/api/v1/(query|query_range|series|labels|label/[^/]+/values)$`)"
+      entryPoints: [web]
+      middlewares: [tunnel-only, monitor-read]
+      service: monitor-victoriametrics
+    monitor-read-logs:
+      rule: "Host(`metrics.thedemontuan.dev`) && Method(`GET`) && PathRegexp(`^/read/select/logsql/(query|hits|stats_query|stats_query_range|field_names|field_values|streams|stream_field_names|stream_field_values)$`)"
+      entryPoints: [web]
+      middlewares: [tunnel-only, monitor-read]
+      service: monitor-victorialogs
   middlewares:
+    monitor-read:
+      stripPrefix:
+        prefixes: ["/read"]
     monitor-headers:
       headers:
         customResponseHeaders:
@@ -29,3 +48,6 @@ http:
     monitor-victoriametrics:
       loadBalancer:
         servers: [{url: "http://monitor-victoriametrics:8428"}]
+    monitor-victorialogs:
+      loadBalancer:
+        servers: [{url: "http://monitor-victorialogs:9428"}]

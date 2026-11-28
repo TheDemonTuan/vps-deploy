@@ -4,14 +4,19 @@
 # agent: node-exporter (host), cAdvisor (containers) and Traefik's metrics, scraped every 30 s by
 #   vmagent and pushed to the hub with the label node=<host id>: the hub's own agent writes to it
 #   directly, the others through https://metrics.thedemontuan.dev (tunnel B, Access service
-#   token). vmagent buffers on disk (up to 1 GB) while the hub is unreachable.
-# hub: VictoriaMetrics (90 days) and Grafana at https://monitor.thedemontuan.dev (Access login;
-#   Grafana trusts the Access JWT, no second password). Grafana also reads edge-lb's Workers
-#   Analytics Engine dataset (routing per node) from the Cloudflare API.
+#   token). vmagent buffers on disk (up to 1 GB) while the hub is unreachable. Fluent Bit ships
+#   every container's log and the systemd journal (new lines only) the same way, to VictoriaLogs;
+#   it buffers on disk (up to 1 GB).
+# hub: VictoriaMetrics (90 days), VictoriaLogs (14 days, at most 5 GiB) and Grafana at
+#   https://monitor.thedemontuan.dev (Access login; Grafana trusts the Access JWT, no second
+#   password). Grafana also reads edge-lb's Workers Analytics Engine dataset (routing per node)
+#   from the Cloudflare API. https://metrics.thedemontuan.dev/read/… answers read-only queries
+#   (its own Access app and token: platform/README.md "Fleet monitoring").
 # /etc/platform/monitor.env (root 0600): NODE, METRICS_URL (hub: http://127.0.0.1:8428/api/v1/write),
-# remoteWrite_headers (others: "CF-Access-Client-Id: …^^CF-Access-Client-Secret: …"); on the hub
-# also CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN (Account Analytics Read), ACCESS_AUD (the Grafana Access
-# app's AUD tag).
+# remoteWrite_headers (others: "CF-Access-Client-Id: …^^CF-Access-Client-Secret: …"), LOGS_HOST,
+# LOGS_PORT, LOGS_TLS, LOGS_ACCESS_ID, LOGS_ACCESS_SECRET (ansible writes those from the rest); on
+# the hub also CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN (Account Analytics Read), ACCESS_AUD (the Grafana
+# Access app's AUD tag).
 name: monitor
 x-hardening: &hardening
   restart: unless-stopped
@@ -81,6 +86,25 @@ services:
       - ./vmagent.yml:/etc/vmagent.yml:ro,z
       - vmagent-buffer:/buffer
     mem_limit: 128m
+  fluent-bit:
+    <<: *hardening
+    profiles: [agent]
+    image: fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d
+    container_name: monitor-fluent-bit
+    network_mode: host
+    env_file: [/etc/platform/monitor.env]
+    # root without capabilities: reads the root-owned container logs and journal by owner bits
+    # only, read-only; SELinux would deny them to a confined container.
+    security_opt: [no-new-privileges:true, label=disable]
+    command: [-c, /fluent-bit/etc/platform.conf]
+    volumes:
+      - ./fluent-bit.conf:/fluent-bit/etc/platform.conf:ro
+      - ./container-name.lua:/fluent-bit/etc/container-name.lua:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - fluent-bit-state:/state
+    mem_limit: 128m
   victoriametrics:
     <<: *hardening
     profiles: [hub]
@@ -92,6 +116,18 @@ services:
     # monitor-local); Traefik reaches it on edge-monitor (its route opens only /api/v1/write).
     ports: ["127.0.0.1:8428:8428"]
     volumes: [victoriametrics:/storage]
+    networks: [edge-monitor, monitor-local]
+    mem_limit: 512m
+  victorialogs:
+    <<: *hardening
+    profiles: [hub]
+    image: victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+    container_name: monitor-victorialogs
+    user: "65534:65534"
+    command: [-storageDataPath=/storage, -retentionPeriod=14d, -retention.maxDiskSpaceUsageBytes=5GiB, -httpListenAddr=:9428]
+    # Like VictoriaMetrics: loopback for this node's Fluent Bit, edge-monitor for Traefik.
+    ports: ["127.0.0.1:9428:9428"]
+    volumes: [victorialogs:/storage]
     networks: [edge-monitor, monitor-local]
     mem_limit: 512m
   grafana:
@@ -134,7 +170,9 @@ services:
     mem_limit: 1g
 volumes:
   vmagent-buffer:
+  fluent-bit-state:
   victoriametrics:
+  victorialogs:
   grafana:
 networks:
   edge-monitor:
