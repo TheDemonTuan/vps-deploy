@@ -504,10 +504,10 @@
   register: hermes_up
   changed_when: hermes_up.stderr is search('Creat|Recreat|Start')
 
-# Every gateway command in the Telegram menu, the everyday ones first, up to Telegram's 100 (Hermes'
-# default: 60 of 108 with skills). Hermes reads command_menu from the agent's own config.yaml only,
-# not the managed scope, so it is written there, again whenever max_commands is not 100. Bare agents
-# keep the default.
+# Every gateway command (69) in the Telegram menu, the everyday ones first, then skills up to 80:
+# Telegram refuses Hermes' 100 (BOT_COMMANDS_TOO_MUCH; 90 passed on 2026-11-29). Hermes' default:
+# 60 of 108. Hermes reads command_menu from the agent's own config.yaml only, not the managed scope,
+# so it is written there, again whenever max_commands is not 80. Bare agents keep the default.
 - name: Full Telegram menu for agents set up here
   ansible.builtin.command:
     argv:
@@ -519,9 +519,9 @@
       - sh
       - -c
       - >-
-        grep -q '^ *max_commands: 100$' /opt/data/config.yaml && exit 0;
+        grep -q '^ *max_commands: 80$' /opt/data/config.yaml && exit 0;
         hermes config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null &&
-        hermes config set platforms.telegram.extra.command_menu.max_commands 100 >/dev/null &&
+        hermes config set platforms.telegram.extra.command_menu.max_commands 80 >/dev/null &&
         hermes config set platforms.telegram.extra.command_menu.priority
         '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null &&
         echo set
@@ -545,7 +545,7 @@
 - name: Telegram menu button opens the Webapp (web agents)
   ansible.builtin.shell: |
     set -euo pipefail
-    url=https://{{ item.name }}.thedemontuan.dev
+    url=https://{{ item.name }}.thedemontuan.dev/
     api=https://api.telegram.org/bot$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/.env)
     curl -fsS "$api/getChatMenuButton" | grep -qF "\"url\":\"$url\"" && exit 0
     curl -fsS "$api/setChatMenuButton" -H 'content-type: application/json' \
