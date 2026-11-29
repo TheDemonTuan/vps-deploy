@@ -504,10 +504,11 @@
   register: hermes_up
   changed_when: hermes_up.stderr is search('Creat|Recreat|Start')
 
-# The 15 everyday commands in the Telegram menu instead of the first 60 of 108 (the rest still
-# work when typed). Hermes reads command_menu from the agent's own config.yaml only, not the
-# managed scope, so it is written there once and the agent may change it. Bare agents keep the default.
-- name: Short Telegram menu for agents set up here
+# Every gateway command in the Telegram menu, the everyday ones first, up to Telegram's 100 (Hermes'
+# default: 60 of 108 with skills). Hermes reads command_menu from the agent's own config.yaml only,
+# not the managed scope, so it is written there, again whenever max_commands is not 100. Bare agents
+# keep the default.
+- name: Full Telegram menu for agents set up here
   ansible.builtin.command:
     argv:
       - docker
@@ -518,11 +519,11 @@
       - sh
       - -c
       - >-
-        grep -q '^ *command_menu:' /opt/data/config.yaml && exit 0;
-        hermes config set platforms.telegram.extra.command_menu.priority_mode replace >/dev/null &&
-        hermes config set platforms.telegram.extra.command_menu.max_commands 15 >/dev/null &&
+        grep -q '^ *max_commands: 100$' /opt/data/config.yaml && exit 0;
+        hermes config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null &&
+        hermes config set platforms.telegram.extra.command_menu.max_commands 100 >/dev/null &&
         hermes config set platforms.telegram.extra.command_menu.priority
-        '[help, new, stop, status, model, resume, sessions, retry, undo, approve, deny, skills, memory, usage, commands]' >/dev/null &&
+        '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null &&
         echo set
   loop: "{{ hermes_agents | rejectattr('bare', 'defined') | list + hermes_agents | selectattr('bare', 'defined') | rejectattr('bare') | list }}"
   loop_control:
@@ -530,9 +531,31 @@
   register: hermes_menu
   changed_when: "'set' in hermes_menu.stdout"
 
-- name: Restart agents whose menu was just written
-  ansible.builtin.command: docker restart {{ item.item.name }}
+- name: Restart agents, once idle, whose menu was just written
+  ansible.builtin.command: ./drain.sh restart {{ item.item.name }}
+  args:
+    chdir: /opt/platform/hermes
   loop: "{{ hermes_menu.results | selectattr('changed') }}"
   loop_control:
     label: "{{ item.item.name }}"
   changed_when: true
+
+# The chat's menu button opens the Webapp inside Telegram (a Mini App: the same sign-in), for what has
+# no command there (cron, config, files, logs, plugins); commands still list on "/".
+- name: Telegram menu button opens the Webapp (web agents)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    url=https://{{ item.name }}.thedemontuan.dev
+    api=https://api.telegram.org/bot$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/.env)
+    curl -fsS "$api/getChatMenuButton" | grep -qF "\"url\":\"$url\"" && exit 0
+    curl -fsS "$api/setChatMenuButton" -H 'content-type: application/json' \
+      -d "{\"menu_button\": {\"type\": \"web_app\", \"text\": \"Webapp\", \"web_app\": {\"url\": \"$url\"}}}" >/dev/null
+    echo set
+  args:
+    executable: /bin/bash
+  loop: "{{ hermes_agents | selectattr('web', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_menu_button
+  changed_when: "'set' in hermes_menu_button.stdout"
+  no_log: true

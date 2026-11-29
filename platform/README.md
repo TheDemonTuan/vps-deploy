@@ -323,12 +323,12 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 
 | Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
 |---|---|---|---|---|---|
-| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3` |
-| `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `cc/claude-sonnet-5-5` | `hermes-daily` |
-| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `cc/claude-opus-5-5` | `hermes-n3-video` |
+| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5-high` | `hermes-n3` |
+| `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-daily` |
+| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-n3-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
 
-`hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
+`hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then (when it is not the default) `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned providers only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
 Gemini (`hermes_models` in `group_vars/edge.yml`, which OpenCode offers too). Claude and
@@ -364,7 +364,8 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   preview) shows in one message edited as it goes (`display.platforms.telegram`); the busy and
   "still working" notices name the current step and the call count. Telegram's own defaults show
   nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
-  files written in the last 10 minutes (`gateway.strict`).
+  files written in the last 10 minutes (`gateway.strict`). A file, photo, video or link sent without
+  a request is only acknowledged: every agent's prompt waits for what to do with it.
 - Google Drive (`drive: <folder id>`, both video agents): `drive ls|get|put|mkdir`
   (`platform/hermes/drive.py`, mounted at `/usr/local/bin/drive`) lists, downloads into the
   workspace and uploads within that agent's own folder of the owner's Drive ("Hermes/hermes-video",
@@ -428,7 +429,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` and `hermes-daily` have all but
   computer use, connections, image generation and speech; their subagents run
-  `cc/claude-sonnet-5-5-high` (`delegation`, same fallbacks). Their prompts (`prompt` in
+  `agy/gemini-3.8-flash-high` (`delegation`, falling back to `cx/gpt-6.2-sol`), and the prompt keeps
+  them to research, checked rather than trusted: code, edits, reviews and deploys stay with the
+  agent itself. Their prompts (`prompt` in
   host_vars) split the work: `hermes` codes and keeps no daily cron jobs or notices, `hermes-daily`
   takes reminders, watches, deals and reports, and each points the user to the other. Both query
   the fleet's metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH);
@@ -438,7 +441,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   per-key IP lists). With `claude_code: true`, `hermes` runs the Claude Code CLI it installed
   with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json`,
   mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): OmniRoute, `cc/*`
-  models, the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
+  models (default `cc/claude-opus-5-5-high`), every subagent (Explore, Plan, …) on
+  `agy/gemini-3.8-flash-high` (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`: Claude Code warns about the
+  unknown id and sends it), the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
   runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
   (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
   OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
@@ -505,8 +510,10 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   `/opt/data/locales/vi.yaml`; every string of the image's `locales/en.yaml` machine-translated,
   then reviewed for placeholders, markup and terms; re-check after an upgrade) and
   `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
-  on them. `hermes` shows 15 everyday commands in Telegram's menu (written once into its own
-  `config.yaml`; the managed scope cannot set the menu); the video agents keep Hermes' default.
+  on them. `hermes` and `hermes-daily` list every command in Telegram's menu, the everyday ones
+  first (`max_commands: 100`, written into their own `config.yaml`: the managed scope cannot set
+  the menu); the video agents keep Hermes' default. `hermes`' menu button opens the Webapp in
+  Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command.
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
   It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
   the agent's own config. It pins models, approvals (`hermes`, `hermes-daily`: off, flagged
@@ -529,7 +536,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
   `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`)
-  `OMNIROUTE_CLAUDE_CODE_KEY` (key `hermes-claude-code`: models `cc/*` only, no combos), `hermes`
+  `OMNIROUTE_CLAUDE_CODE_KEY` (key `hermes-claude-code`: models `cc/*` and `agy/gemini-3.8-flash-high`, no combos), `hermes`
   (`opencode`) `OMNIROUTE_OPENCODE_KEY` (key `hermes-opencode`: models `cc/*`, `cx/*`, `agy/*`, no
   combos), `hermes`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
