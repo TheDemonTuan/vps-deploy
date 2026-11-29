@@ -241,7 +241,11 @@ the nodes' `opc` keys); CI only lints it.
    bouncer keys on the LAPI node. Within a
    minute `peer.sh` starts `platform-role.service`, which follows the lease writer: the first
    `docker logs litestream` line is `entering follow mode` (after the relay's first copy,
-   `/var/lib/platform-relay/mc-hub-api/at`).
+   `/var/lib/platform-relay/mc-hub-api/at`). When the fleet confirms writes, the peer role then
+   runs `role.sh enable-quorum` on the new replica (it waits for that first switch, then restores
+   once more from the epoch's lineage): `follower-epoch` in the volume then equals the lease epoch
+   and `/api/_replication` pinned to the node answers 204. `peer.sh` alerts (`outside the write
+   quorum`) on a replica that still lacks it.
 5. **Apps**: start `<app>-blue` from the release's Compose profile with the primary's current
    image and `NODE_ROLE=replica`, publish the adapter-rendered route (slot `blue`, a new
    generation). Installer `--check`, then apply, with `--host <host>` and the same deploy public
@@ -726,6 +730,14 @@ promotion `/var/lib/platform-peer/promoting` records the lease epoch: the timer 
 Litestream start or API restart without discarding that database or its new replication files.
 Do not delete the marker to force a different epoch. Run `bash platform/peer/role.test.sh` from
 the repository root to exercise recovery and credential permissions without accessing any node.
+
+Turning write quorum on, in the order `role.sh`'s guards require: `role.sh prepare-quorum` on the
+writer (only while the lease has no floor yet; it moves its lineage under the lease epoch and
+publishes `writer-epoch`), then `role.sh enable-quorum` on every replica (each needs the writer's
+published epoch and answers `/api/_replication` from then on), then `role.sh enable-quorum` on the
+writer last (it restarts mc-hub-api, which then waits for a replica's confirmation on every write;
+enabled earlier, writes would get 503 until a replica holds the key). A node that joins later gets
+it from the peer role (Add a node, step 4).
 
 While the lease itself cannot be reached (the Worker down, every renewal failing), no node may
 write: the writer fences itself after 150 s and nobody can take over until renewals work.

@@ -9,7 +9,9 @@
 #    the file is 150 s old, so a writer cut off from the lease stops before the edge (3 minutes)
 #    may give it to another node. The CrowdSec LAPI follows the writer too: platform-lapi.service
 #    (platform/crowdsec/lapi.sh) when this node neither holds nor follows it. The edge checks every
-#    node's sites itself (cron) and alerts; this node alerts after two failed renewals.
+#    node's sites itself (cron) and alerts; this node alerts after two failed renewals. Once the
+#    lease carries a floor (the fleet confirms writes), it alerts when this node lacks the write
+#    quorum key (write-quorum.json).
 # 2. On the writer: the R2 mirror runs only while the lease confirms this node, and the day's
 #    database backup goes to /data/backups (the mirror copies it to R2) and to OCI Object Storage.
 #    On the LAPI node, the same way, the CrowdSec controller (Telegram bot, Cloudflare edge list).
@@ -65,6 +67,11 @@ explain() {
       what="The fleet's one CrowdSec LAPI (the ban database) follows the writer, $writer. $NODE has been switching for 5 min without finishing."
       impact="Until it settles $NODE may miss new bans and unbans and cannot send its own. platform-lapi retries every minute."
       look="sudo journalctl -u platform-lapi -n 50" ;;
+    "write quorum")
+      title="outside the write quorum"
+      what="The writer, $writer, acknowledges a write only once another node holds it; the edge asks every node's /api/_replication. $NODE has no write quorum key, so it answers 404 and confirms nothing."
+      impact="Writes still confirm through the other replicas, but the edge never promotes $NODE, and with every replica like this all writes fail (503 WRITE_NOT_CONFIRMED)."
+      look="sudo /opt/platform/peer/role.sh enable-quorum   # on a replica (platform/README.md, Failover)" ;;
     "daily backup")
       title="daily database backup failed"
       what="The writer, $NODE, keeps one copy of mc-hub-api's database a day (VACUUM INTO), which then goes to R2 and OCI."
@@ -189,6 +196,16 @@ if [ "$renewed" = 1 ]; then
     # 5: a switch waits out the old writer's last lease (3 min) before it may serve.
     report "crowdsec lapi" fail "the writer is $writer, but $NODE still $([ "$lapi" = here ] && echo "serves the LAPI itself" || echo "follows the LAPI on $lapi")" 5
     systemctl start --no-block platform-lapi.service
+  fi
+  # Once the writer confirmed a write (the lease carries its floor), every node needs the quorum key:
+  # without it a replica confirms nothing and is never promoted (role.sh enable-quorum; ansible's
+  # peer role runs it on a node that joins later). Not while a role switch runs: it holds the lock.
+  if jq -e '.floor != null' <<<"$lease" >/dev/null 2>&1; then
+    if [ -e "$volume/write-quorum.json" ]; then
+      report "write quorum" ok "$NODE holds the write quorum key"
+    elif ! systemctl is-active --quiet platform-role.service; then
+      report "write quorum" fail "the lease confirms writes, but $NODE has no write-quorum.json in mc-hub-api's volume"
+    fi
   fi
 else
   report "edge lease" fail "the edge did not answer or refused the renewal"

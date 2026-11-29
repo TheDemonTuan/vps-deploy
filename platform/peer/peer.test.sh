@@ -23,7 +23,11 @@ echo 5000 >"$t/at"; printf '%016x\n' 5000 | tee "$t/vol/mc-hub.db-txid" >"$t/fol
 cat >"$t/bin/curl" <<EOF
 #!/usr/bin/env bash
 cat >/dev/null
-if [[ "\$*" == *lease.invalid* ]]; then echo '{"writer":"n1","epoch":0,"lapiGrant":false}'; exit; fi
+if [[ "\$*" == *lease.invalid* ]]; then
+  if [ -e "$t/floor" ]; then echo '{"writer":"n1","epoch":7,"lapiGrant":false,"floor":{"epoch":7,"txid":"0000000000001388"}}'
+  else echo '{"writer":"n1","epoch":0,"lapiGrant":false}'; fi
+  exit
+fi
 if [[ "\${@: -1}" == http://172.31.254.1:7422* ]]; then
   printf '%s\n' "\$@" >"$t/appsec-argv"
   cat "$t/appsec-code" 2>/dev/null || echo 200
@@ -33,7 +37,13 @@ n=\$((\$(cat "$t/sent" 2>/dev/null || echo 0) + 1)); echo "\$n" >"$t/sent"
 { echo "--- message \$n"; printf '%s\n' "\$@"; } >>"$t/telegram"
 echo "{\"ok\":true,\"result\":{\"message_id\":\$n}}"
 EOF
-printf '#!/bin/sh\nexit 0\n' | tee "$t/bin/systemctl" >"$t/bin/docker"
+cat >"$t/bin/systemctl" <<EOF
+#!/bin/sh
+# A role switch runs while \$t/role-active exists.
+if [ "\$1" = is-active ]; then [ -e "$t/role-active" ] || exit 3; fi
+exit 0
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$t/bin/docker"
 chmod +x "$t/bin/"*
 fail=0
 run() {
@@ -98,4 +108,24 @@ check "its recovery replies to that alert" '[ -n "$alert" ] && [ "$(block "$waf"
 echo 000 >"$t/appsec-code"; for _ in 1 2 3 4; do run; done
 check "an AppSec that does not answer waits out a LAPI move (5 runs)" '! block "$waf" "does not answer" | grep -q . &&
   { run; block "$waf" "does not answer" | grep -q "AppSec does not answer on 172.31.254.1:7422"; }'
+
+quorum="outside the write quorum"
+# AppSec answers again (its recovery reply is not counted); the relays stay fresh.
+rm -f "$t/appsec-code"; run
+check "no floor, no quorum check" '! block "$quorum" | grep -q . &&
+  [ "$(cat "$t/peer/write_quorum.fails" 2>/dev/null || echo 0)" = 0 ]'
+
+touch "$t/floor"; rm -f "$t/vol/write-quorum.json"; run; run
+check "a replica without the quorum key alerts after two runs" '[ "$(block "$quorum" | grep -c "^--- message")" = 1 ] &&
+  block "$quorum" | grep -q "write-quorum.json" && block "$quorum" | grep -q "role.sh enable-quorum"'
+
+alert=$(block "$quorum" "no write-quorum.json" | sed -n "s/^--- message //p")
+touch "$t/vol/write-quorum.json"; run
+check "its recovery replies to that alert" '[ -n "$alert" ] && [ "$(block "$quorum" ": resolved" | grep -c "^--- message")" = 1 ] &&
+  block "$quorum" ": resolved" | grep -qF "\"message_id\":$alert,"'
+
+rm "$t/vol/write-quorum.json"; touch "$t/role-active"; run; run; run
+check "a running role switch is not counted" '[ "$(block "$quorum" | grep -c "^--- message")" = 2 ] &&
+  [ "$(cat "$t/peer/write_quorum.fails")" = 0 ]'
+rm "$t/role-active"
 exit $fail
