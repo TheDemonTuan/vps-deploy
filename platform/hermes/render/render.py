@@ -10,7 +10,7 @@ which the agent passes once the user agreed in chat. Every existing file an argu
 inside filter strings and ffmpeg concat lists) goes up; every file the command creates or changes
 comes back to the same path. Mounted at /usr/local/bin/render in the agents with render_offload.
 Environment (the agent's managed .env): RENDER_URL, RENDER_TOKEN (Modal proxy token "id.secret"),
-RENDER_R2_ENDPOINT, RENDER_R2_ACCESS_KEY_ID, RENDER_R2_SECRET_ACCESS_KEY (R2 token hermes-render-n3, the video nodes' IPs).
+RENDER_R2_ENDPOINT, RENDER_R2_ACCESS_KEY_ID, RENDER_R2_SECRET_ACCESS_KEY (R2 token hermes-render-n3-n4, the video nodes' IPs).
 """
 import argparse
 import fcntl

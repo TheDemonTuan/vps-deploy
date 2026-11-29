@@ -505,20 +505,25 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
   proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
-  token `hermes-render-n3`: bucket `hermes-render`, n3's and n4's IPs). An agent can still read its own
+  token `hermes-render-n3-n4`: bucket `hermes-render`, n3's and n4's IPs). An agent can still read its own
   file: rotate its bot token and keys if it is ever suspected. A Drive agent's token:
   `/etc/platform/<agent>-drive/rclone.conf` (10001:10001 0600, never in the agent): a `[drive]`
-  remote, `type = drive`, `scope = drive` and the `token` that `rclone authorize drive` prints
-  after the owner's consent on a machine with a browser (rclone's own client id). It reaches the
-  whole Drive if read from n3: revoke "rclone" at myaccount.google.com/permissions if ever
-  suspected, then authorize again.
+  remote, `type = drive`, `scope = drive`, the `client_id` and `client_secret` of the owner's
+  OAuth client "rclone hermes drive (n3, n4)" (Google Cloud project `tdt-hermes-drive`, app "TDT
+  Hermes Drive", Desktop type, published so that its token never expires; rclone's shared client
+  id is being retired) and the `token` that `rclone authorize drive <client_id> <client_secret>
+  --auth-no-open-browser` prints after the owner's consent. Run that on the node, its output into
+  a root-only file, with `ssh -L 53682:127.0.0.1:53682` so the browser's redirect reaches it and
+  the token never leaves the nodes. The console shows a client secret only when it is created
+  (add another on the client's page). The token reaches the whole Drive: revoke "TDT Hermes
+  Drive" at myaccount.google.com/permissions if ever suspected, then authorize again.
 - Backups: `hermes-backup.timer` (03:00 Vietnam) runs `/opt/platform/hermes/backup.sh`: a full
   `hermes backup` of each agent into `/var/lib/hermes/backups/<agent>/` (the newest two stay), then
   the compose `backup` service (rclone) copies them to R2 `hermes-backups/<agent>/`, locked for 30
   days and deleted after 35 (`cloudflare/tofu/r2.tf`). A failure goes to the alert chat.
   `/etc/platform/hermes-backup.env` (root 0600): `RCLONE_CONFIG_R2_ENDPOINT`,
   `RCLONE_CONFIG_R2_ACCESS_KEY_ID`, `RCLONE_CONFIG_R2_SECRET_ACCESS_KEY` (token
-  `hermes-backups-n2` (n2 and n4), `hermes-backups-n3`: objects of `hermes-backups`, those nodes' IPs). Restore
+  `hermes-backups-n2-n4`, `hermes-backups-n3`: objects of `hermes-backups`, those nodes' IPs). Restore
   an agent:
 
   ```sh
