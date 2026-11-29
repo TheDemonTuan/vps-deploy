@@ -1,7 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "apiKeyHelper": "printenv OMNIROUTE_CLAUDE_CODE_KEY",
-  "model": "cc/claude-opus-5-5-high",
+  "model": "cc/claude-opus-5-5",
+  "effortLevel": "high",
   "env": {
     "ANTHROPIC_BASE_URL": "https://omniroute-api.tuannguyenviet.site",
     "ANTHROPIC_DEFAULT_OPUS_MODEL": "cc/claude-opus-5-5",
@@ -13,6 +14,9 @@
     "DISABLE_AUTOUPDATER": "1"
   },
   "permissions": {
-    "deny": ["Read(//etc/hermes-policy/**)", "Edit(//etc/hermes-policy/**)", "Bash(*hermes-policy*)"]
+    "deny": [
+      "Read(//etc/hermes-policy/**)", "Edit(//etc/hermes-policy/**)", "Bash(*hermes-policy*)",
+      "Bash(git push --force*)", "Bash(git push -f*)", "Bash(git push *--force*)", "Bash(git push * -f*)", "Bash(git push *+*)"
+    ]
   }
 }

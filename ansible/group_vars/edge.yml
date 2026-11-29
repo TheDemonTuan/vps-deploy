@@ -70,7 +70,8 @@ balanced_apps: [mc-hub, mc-hub-api]
 # assistant, n3 and n4: the video agents, n4: the coding agent). One Telegram bot each. name:
 # container and /etc/platform/<name>/ (policy, secrets); volume: Docker volume hermes_<volume>; bridge (at most 15 characters,
 # br-hermes*) and subnet: its own network; provider/model: default model (providers in
-# platform/hermes/config.yaml.j2); fallback: false = no automatic fallback; bot_api: a
+# platform/hermes/config.yaml.j2); reasoning: its default level for Claude and GPT, written once into
+# its own config.yaml (`/reasoning <level> --global` changes it; else Hermes' medium); fallback: false = no automatic fallback; bot_api: a
 # telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
 # set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser, and
 # every flagged command, skill and memory write waits for its user's yes; omniroute_quota: reads OmniRoute
@@ -91,8 +92,9 @@ balanced_apps: [mc-hub, mc-hub-api]
 # mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2).
 hermes_agents: []
 # The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers
-# (opencode.json.j2), all through OmniRoute: Claude (cc/) and GPT (cx/) with the reasoning levels
-# OmniRoute serves as an id suffix (cc/claude-opus-5-5-high; the bare id runs medium), Gemini (agy/).
+# (opencode.json.j2), all through OmniRoute: Claude (cc/) and GPT (cx/) by base id in /model
+# (/reasoning picks the level), and in OpenCode also with each level OmniRoute serves as an id suffix
+# (cc/claude-opus-5-5-high; the bare id runs medium); Gemini (agy/) with its level in the id.
 hermes_models:
   cc/claude-opus-5-5: [low, high, xhigh, max]
   cc/claude-fable-5-2: [low, high, xhigh, max]
