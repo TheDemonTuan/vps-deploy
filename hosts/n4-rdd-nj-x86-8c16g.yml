@@ -13,11 +13,11 @@ traefik:
   container: edge-traefik
   dynamic_dir: /opt/platform/edge/dynamic
   mount: /etc/traefik/dynamic
-# New Jersey: shares the readers nearest the US East coast (the Americas, Europe) with n3.
+# New Jersey: shares the readers nearest the US East coast (the Americas, Europe) evenly with n3.
 edge:
   id: n4
   tunnel: 4cf5a269-246c-4012-8317-fa364ebd20a9
-  weight: 60
+  weight: 30
   location: [40.74, -74.17]
 apps:
   mc-hub:
