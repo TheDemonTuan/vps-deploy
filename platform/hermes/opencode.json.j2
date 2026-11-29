@@ -1,0 +1,53 @@
+{#- OpenCode's managed settings for opencode agents (host_vars `opencode`), rendered by the hermes
+role to /opt/platform/hermes/opencode.json and mounted read-only at /etc/opencode/opencode.json:
+the system directory, which wins over every user and project config. Keys: https://opencode.ai/docs/config
+Models: hermes_models through OmniRoute, with the same ids as the agents' /model (cc/claude-opus-5-5-high:
+OmniRoute reads the reasoning level from the suffix, so OpenCode sends none of its own). The key is
+OMNIROUTE_OPENCODE_KEY in the agent's .env (key hermes-opencode). Policies only tighten: no provider
+but these three (no free OpenCode models, which send the code elsewhere), no session sharing, and the
+same floor as Hermes' approvals.deny, since OpenCode's commands skip Hermes' approvals. -#}
+{% set omniroute = 'https://omniroute-api.tuannguyenviet.site/v1' %}
+{% set packages = {'cc': ['Claude', '@opencode/ai/providers/anthropic'], 'cx': ['GPT (Codex)', '@opencode/ai/providers/openai-compatible/responses'], 'agy': ['Gemini', '@opencode/ai/providers/openai-compatible']} %}
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "cc/claude-opus-5-5-high",
+  "small_model": "agy/gemini-3.8-flash-low",
+  "update": "disable",
+  "share": "disabled",
+  "providers": {
+{% for provider, about in packages.items() %}
+{% set ids = [] %}
+{% for base, levels in hermes_models.items() if base.startswith(provider ~ '/') %}
+{% set _ = ids.append(base) %}
+{% for level in levels %}
+{% set _ = ids.append(base ~ '-' ~ level) %}
+{% endfor %}
+{% endfor %}
+    "{{ provider }}": {
+      "name": "{{ about[0] }}",
+      "env": ["OMNIROUTE_OPENCODE_KEY"],
+      "package": "{{ about[1] }}",
+      "settings": {"baseURL": "{{ omniroute }}"},
+      "models": {
+{% for id in ids %}
+        "{{ id.split('/', 1)[1] }}": {"modelID": "{{ id }}"{% if provider != 'agy' %}, "limit": {"context": 500000, "output": 64000}{% endif %}}{{ ',' if not loop.last }}
+{% endfor %}
+      }
+    }{{ ',' if not loop.last }}
+{% endfor %}
+  },
+  "policies": [
+    {"action": "provider.use", "resource": "*", "effect": "deny"},
+{% for provider in packages %}
+    {"action": "provider.use", "resource": "{{ provider }}", "effect": "allow"},
+{% endfor %}
+    {"action": "tool.use", "resource": "read:/etc/hermes-policy/*", "effect": "deny"},
+    {"action": "tool.use", "resource": "edit:/etc/hermes-policy/*", "effect": "deny"},
+    {"action": "tool.use", "resource": "shell:*hermes-policy*", "effect": "deny"},
+    {"action": "tool.use", "resource": "shell:*hermes-ops.totp*", "effect": "deny"},
+    {"action": "tool.use", "resource": "shell:git push --force*", "effect": "deny"},
+    {"action": "tool.use", "resource": "shell:git push -f*", "effect": "deny"},
+    {"action": "tool.use", "resource": "shell:git push *--force*", "effect": "deny"},
+    {"action": "tool.use", "resource": "shell:git push * -f*", "effect": "deny"}
+  ]
+}

@@ -1,0 +1,81 @@
+# `ops` (platform/hermes/ops.sh): the boss agent's hand on every node, its boss key as user hermes-ops,
+# whose ForceCommand runs hermes-ops.py as root through sudo. Read-only checks at any time; root for
+# an hour once the owner's 6-digit code unlocks it (platform/README.md "Hermes agents").
+- name: Look for the owner's TOTP secret on {{ secrets_source }}
+  ansible.builtin.stat:
+    path: /etc/platform/hermes-ops.totp
+  delegate_to: "{{ secrets_source }}"
+  register: ops_totp_source
+
+- name: The TOTP secret needs writing there first
+  ansible.builtin.assert:
+    that: ops_totp_source.stat.exists
+    fail_msg: "write /etc/platform/hermes-ops.totp (root 0600, the base32 secret of the owner's authenticator entry) on {{ secrets_source }} (platform/README.md, Hermes agents), then run again"
+
+# sync: a new secret written on secrets_source reaches every node on the next run.
+- name: The owner's TOTP secret
+  ansible.builtin.include_role:
+    name: shared_secret
+  vars:
+    secret: {dest: /etc/platform/hermes-ops.totp, sync: true}
+
+- name: User hermes-ops (sshd forces hermes-ops.py, through sudo)
+  ansible.builtin.user:
+    name: hermes-ops
+    system: true
+    create_home: false
+    home: /
+    shell: /bin/sh
+
+- name: Command hermes-ops, and sudo for it alone
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    src: "{{ item.src | default(omit) }}"
+    content: "{{ item.content | default(omit) }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+    validate: "{{ item.validate | default(omit) }}"
+  loop:
+    - {dest: /usr/local/sbin/hermes-ops, src: "{{ platform_src }}/hermes/hermes-ops.py", mode: "0755"}
+    - dest: /etc/sudoers.d/hermes-ops
+      mode: "0440"
+      validate: /usr/sbin/visudo -cf %s
+      content: |
+        # ansible/roles/ops: hermes-ops (sshd's ForceCommand) runs hermes-ops.py as root, nothing else.
+        Defaults:hermes-ops env_keep += "SSH_ORIGINAL_COMMAND SSH_CLIENT", !lecture
+        hermes-ops ALL=(root) NOPASSWD: /usr/local/sbin/hermes-ops
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: The boss agent's public key
+  ansible.builtin.slurp:
+    src: /etc/platform/{{ hermes_boss_agent }}/boss-key.pub
+  delegate_to: "{{ hermes_boss_host }}"
+  register: ops_pubkey
+  failed_when: not ansible_check_mode and ops_pubkey.content is not defined
+
+- name: It may log in only from the boss's address, without a terminal or forwarding
+  ansible.builtin.copy:
+    dest: /etc/ssh/hermes-ops.keys
+    content: |
+      # ansible/roles/ops: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
+      restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ hermes_boss_subnet if inventory_hostname == hermes_boss_host else hostvars[hermes_boss_host].edge_ip }}" {{ ops_pubkey.content | default('') | b64decode | trim }}
+    owner: root
+    group: root
+    mode: "0644"
+  register: ops_keys
+
+- name: "Sshd: hermes-ops runs hermes-ops.py and nothing else"
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/61-hermes-ops.conf"
+    dest: /etc/ssh/sshd_config.d/61-hermes-ops.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: ops_sshd
+
+- name: Reload sshd for it
+  when: ops_keys.changed or ops_sshd.changed
+  ansible.builtin.shell: restorecon /etc/ssh/hermes-ops.keys /etc/ssh/sshd_config.d/61-hermes-ops.conf && /usr/sbin/sshd -t && systemctl reload sshd
+  changed_when: true

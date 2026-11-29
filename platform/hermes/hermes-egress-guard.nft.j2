@@ -13,7 +13,7 @@ table inet hermes_egress_guard {
     chain input {
         type filter hook input priority -50; policy accept;
 {% for a in hermes_agents if a.boss | default(false) and inventory_hostname in hermes_boss_nodes %}
-        # The boss agent's SSH to this node's hermes-boss (boss.sh), for the other agents here.
+        # The boss agent's SSH to this node's hermes-boss (boss.sh) and hermes-ops (ops.sh).
         iifname "{{ a.bridge }}" ip daddr {{ hermes_boss_gateway }} tcp dport 22 accept
 {% endfor %}
         iifname "br-hermes*" drop
@@ -23,9 +23,9 @@ table inet hermes_egress_guard {
         # An agent and its own bot-api sidecar, or Traefik on the agent's <agent>-web, if br_netfilter
         # ever sends bridged frames here. Each bridge holds one agent; its name keeps the rest below.
         iifname . oifname { {{ (hermes_agents + hermes_web_networks) | map(attribute='bridge') | map('regex_replace', '^(.*)$', '"\\1" . "\\1"') | join(', ') }} } accept
-{% set boss_remote = hermes_boss_nodes | reject('equalto', inventory_hostname) | map('extract', hostvars, 'edge_ip') | list %}
+{% set boss_remote = groups['edge'] | reject('equalto', inventory_hostname) | map('extract', hostvars, 'edge_ip') | list %}
 {% for a in hermes_agents if a.boss | default(false) and boss_remote %}
-        # The boss agent's SSH to the other nodes' hermes-boss (boss.sh): their Hermes agents only.
+        # The boss agent's SSH to the other nodes' hermes-boss (boss.sh) and hermes-ops (ops.sh) only.
         iifname "{{ a.bridge }}" ip daddr { {{ boss_remote | join(', ') }} } tcp dport 22 accept
 {% endfor %}
         iifname "br-hermes*" meta nfproto ipv6 drop

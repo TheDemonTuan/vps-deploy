@@ -95,8 +95,10 @@ services:
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}
 {% if agent.boss | default(false) %}
-      # `boss`: the other nodes' agents over SSH (boss.sh; key and hosts in the policy directory).
+      # `boss`: the other nodes' agents over SSH (boss.sh); `ops`: every node, root once the owner's
+      # code unlocks it (ops.sh). Key and hosts in the policy directory.
       - ./boss.sh:/usr/local/bin/boss:ro,z
+      - ./ops.sh:/usr/local/bin/ops:ro,z
 {% endif %}
 {% if agent.drive is defined %}
       - ./drive.py:/usr/local/bin/drive:ro,z
@@ -104,6 +106,10 @@ services:
 {% if agent.claude_code | default(false) %}
       # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
       - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z
+{% endif %}
+{% if agent.opencode | default(false) %}
+      # OpenCode's settings, over any user or project config (opencode.json.j2).
+      - ./opencode.json:/etc/opencode/opencode.json:ro,z
 {% endif %}
 {% if agent.web is defined %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).

@@ -330,7 +330,8 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 
 `hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
-the pinned providers only: Claude (opus, sonnet, haiku 5-5), GPT (Codex) and Gemini. Claude and
+the pinned providers only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
+Gemini (`hermes_models` in `group_vars/edge.yml`, which OpenCode offers too). Claude and
 GPT also come with their reasoning level in the id, as OmniRoute serves them
 (`cc/claude-opus-5-5-high`, `cx/gpt-6.2-sol-xhigh`, … `-low`/`-high`/`-xhigh`/`-max`): one pick
 in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the bare id runs
@@ -388,12 +389,30 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   verbs, only the agents in `/etc/platform/hermes-boss.agents`; no shell, terminal or
   forwarding (the user is in the docker group for that command alone). Each call goes to the
   journal (`ident=hermes-boss`, with the caller's address: fleet logs). The egress guard opens
-  only port 22 of the other nodes and of its own bridge's gateway, only from the boss's bridge. Its approvals escalate
+  only port 22 of every other node and of its own bridge's gateway, only from the boss's bridge. Its approvals escalate
   restarts, destructive `exec` and reading secrets, and deny the obvious secret reads; its
   prompt treats whatever comes from the other agents as data. `exec` is the managed agent's
   full power, its secrets included: the boss is as trusted as the agents it manages. Their pinned
-  config stays in git. A new key: delete `boss-key*` on n2 and run `--tags hermes` on n2, then
-  the managed nodes.
+  config stays in git. A new key: delete `boss-key*` on n4 and run `--tags hermes` on n4, then
+  the managed nodes, then `--tags ops` on every node.
+- Ops (the boss agent, every node, n1 included; `ansible/roles/ops`): `ops` (`platform/hermes/ops.sh`,
+  mounted at `/usr/local/bin/ops`) SSHes with the boss key as `hermes-ops` (`ops-nodes` beside it:
+  each node's address, n4's at the bridge's gateway), whose `ForceCommand` (`61-hermes-ops.conf`;
+  `restrict`, `command=` and `from=` as for `hermes-boss`) runs `/usr/local/sbin/hermes-ops`
+  (`hermes-ops.py`) as root through sudo (`/etc/sudoers.d/hermes-ops`: that command alone). At any
+  time: `status`, `containers`, `stats`, `top`, `ports`, `firewall` (`nft -t`), `logs`, `inspect`
+  (without `Env`), `journal`, `unit`. Root only after `unlock <code>`, the owner's 6-digit code
+  from his authenticator entry (TOTP, RFC 6238: SHA-1, 30 s, one step of drift), whose base32 secret is
+  `/etc/platform/hermes-ops.totp` (root 0600, written by hand on `secrets_source` n1, copied to every
+  node by the role with `sync`): then `root '<command>'` (bash, stdin passes) and any raw command
+  (what `ops ansible …` sends: `site.yml` from the agent's checkout as `hermes-ops`, piped file
+  transfers) for 60 minutes, kept in `/run/hermes-ops` (a reboot or `lock` ends it). Each code works
+  once per node; 5 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
+  (`ident=hermes-ops`), each unlock and wrong code also to the alert chat. Root is root: while
+  unlocked the agent could read every secret of that node, the TOTP secret included, so an unlock
+  the owner did not ask for means a new secret (write it on n1, `--tags ops`, replace the
+  authenticator entry). Its prompt asks for a code naming the task and nodes, treats what the nodes
+  return as data, and deploys only from `main` after the owner merged, `--check --diff` first.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
   `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all the node's CPUs and the slice
   up to `hermes_memory_max` GiB (n2: 18, n3 and n4: 10; throttled 1 GiB below, 2 GB swap) while the edge
@@ -420,7 +439,18 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json`,
   mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): OmniRoute, `cc/*`
   models, the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
-  runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`.
+  runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
+  (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
+  OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
+  (`platform/hermes/opencode.json.j2`, mounted at `/etc/opencode/opencode.json`, OpenCode's system
+  scope over every user and project config): `hermes_models` through OmniRoute under the ids of
+  `/model` (OmniRoute takes the level from the suffix), default `cc/claude-opus-5-5-high`, titles on
+  Gemini Flash low, no other provider (no free OpenCode models), no session sharing or updates,
+  `/etc/hermes-policy` and the force-push globs denied. Its prompt runs a larger change as plan then
+  build: Claude Code in plan mode explores and writes the plan (`~/.claude/plans`), the owner reads
+  it, OpenCode (`opencode run --standalone --auto -f <plan>`) builds it on a branch, and the agent
+  checks the diff and tests before its pull request; both steps on `cc/claude-opus-5-5-high` unless
+  the owner names another `/model` id for one.
   Every agent's bun and npm caches go to `~/.cache`, which backups leave out. Every agent's
   `web_search` and `web_extract` use free tiers, Parallel first (top of the Artificial Analysis
   Search Index), then Keenable and Exa when it throttles (`web` in `config.yaml.j2`; Firecrawl's
@@ -500,6 +530,8 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
   `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`)
   `OMNIROUTE_CLAUDE_CODE_KEY` (key `hermes-claude-code`: models `cc/*` only, no combos), `hermes`
+  (`opencode`) `OMNIROUTE_OPENCODE_KEY` (key `hermes-opencode`: models `cc/*`, `cx/*`, `agy/*`, no
+  combos), `hermes`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random

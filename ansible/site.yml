@@ -6,6 +6,7 @@
 # sync before crowdsec: the LAPI tunnel pins the LAPI node's host key from /etc/platform/known_hosts.
 # monitor before edge: the hub's Compose project creates edge-monitor, which Traefik joins.
 # Run without --limit when a node joins or leaves: every node's fleet files list all of them.
+# ops after hermes: the boss agent's key (made by hermes on hermes_boss_host) opens hermes-ops everywhere.
 - name: Edge nodes
   hosts: edge
   roles:
@@ -19,3 +20,4 @@
     - {role: peer, tags: peer}
     - {role: apps, tags: apps}
     - {role: hermes, tags: hermes, when: hermes_agents | length > 0}
+    - {role: ops, tags: ops, when: hermes_boss_agent | length > 0}
