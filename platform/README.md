@@ -479,9 +479,10 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   `config.yaml`; the managed scope cannot set the menu); the video agents keep Hermes' default.
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
   It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
-  the agent's own config. It pins models, approvals (`hermes`: smart, the guardian on Claude
-  Haiku, then GPT luna, with the owner for what it escalates; video agents: manual; flagged commands are denied in cron and unattended
-  runs) and force-push denies, and requires approval before skill or memory writes (`/skills
+  the agent's own config. It pins models, approvals (`hermes`, `hermes-daily`: off, flagged
+  commands run without a reviewer; video agents: manual, denied in cron and unattended runs;
+  every agent: Hermes' hardline patterns and the `deny` globs, force push and repo delete, always
+  blocked), and requires approval before skill or memory writes (`/skills
   pending`, `/memory pending`). Telegram user and chat ids reach the models hashed
   (`privacy.redact_pii`), ended chats idle for 90 days are deleted (`sessions.auto_prune`), and
   no usage statistics go to Nous (`telemetry`). Change it in git and run `--tags hermes`:
