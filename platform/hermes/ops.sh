@@ -28,9 +28,11 @@ nodes)
   ;;
 ansible)
   shift
-  # ops-nodes has the boss's own node at its bridge's gateway; it overrides inventory.py's address.
-  inventory=$(mktemp)
-  trap 'rm -f "$inventory"' EXIT
+  # ops-nodes has the boss's own node at its bridge's gateway; it overrides inventory.py's address
+  # (a .yml name: the yaml inventory plugin skips other extensions).
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  inventory=$tmp/ops.yml
   awk 'BEGIN { print "all:"; print "  hosts:" } { printf "    %s:\n      ansible_host: %s\n", $1, $2 }' "$dir/ops-nodes" >"$inventory"
   cd "${OPS_REPO:-/opt/data/workspace/vps-deploy}/ansible"
   PATH=$HOME/.local/ansible/bin:$PATH ansible-playbook -i inventory.py -i "$inventory" \
