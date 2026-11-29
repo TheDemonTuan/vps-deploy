@@ -3,7 +3,7 @@
 #   ops nodes                                  the nodes and the addresses ops reaches them at
 #   ops <node|all> status|containers|stats|top|ports|firewall
 #   ops <node> logs <container> [lines] | inspect <container> | journal [unit] [lines] | unit <unit>
-#   ops <node|all> unlock <code>               root for 30 minutes with the owner's 6-digit code
+#   ops <node|all> unlock <code>               root for 12 hours with the owner's 6-digit code (10 minutes old at most)
 #   ops <node|all> lock
 #   ops <node> root '<command>'                bash -c as root while unlocked; stdin passes
 #   ops ansible <ansible-playbook arguments>   vps-deploy's site.yml as hermes-ops (unlock first)

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """hermes-ops: ForceCommand of the SSH user hermes-ops (61-hermes-ops.conf, ansible/roles/ops), run as
 root through sudo: the boss agent's `ops` (ops.sh) on this node. Read-only checks at any time; root
-for 30 minutes once the owner's 6-digit code unlocks it (TOTP, RFC 6238: SHA-1, 30 seconds, the base32
+for 12 hours once the owner's 6-digit code unlocks it (TOTP, RFC 6238: SHA-1, 30 seconds, the base32
 secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
 
   status                     uptime, memory, disk, failed units, containers, root lock
@@ -10,8 +10,8 @@ secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
   inspect <container>        docker inspect without its environment
   journal [unit] [lines]     the journal, or one unit's (default 200 lines, at most 5000)
   unit <unit>                systemctl status
-  unlock <code>              root for 30 minutes; each code works once; after 3 wrong codes in 15
-                             minutes no code is checked for 15 minutes
+  unlock <code>              root for 12 hours; a code works for 10 minutes, once; after 3 wrong
+                             codes in 15 minutes no code is checked for 15 minutes
   lock                       root off again
   root <command>             bash -c <command> as root while unlocked; stdin passes through
   <anything else>            the same while unlocked (ansible, scp and rsync send their own commands)
@@ -36,7 +36,7 @@ import urllib.request
 
 SECRET = "/etc/platform/hermes-ops.totp"
 STATE = "/run/hermes-ops"
-UNLOCK_SECONDS = 1800
+UNLOCK_SECONDS = 12 * 3600
 FAILS_ALLOWED, FAILS_WINDOW = 3, 900
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:-]*")
 USAGE = __doc__.split("\n\n")[1]
@@ -101,8 +101,9 @@ def unlock(code: str, now: int) -> int:
         secret = f.read().strip().replace(" ", "")
     last = int(state("step") or 0)
     step = now // 30
-    # One step either side for clock drift; a step at or below the last one used is a replay.
-    for s in (step - 1, step, step + 1):
+    # Codes up to 10 minutes old (the owner's message can wait behind a running turn), one step
+    # ahead for clock drift; a step at or below the last one used is a replay.
+    for s in range(step - 20, step + 2):
         if s > last and hmac.compare_digest(totp(secret, s), code):
             save("step", str(s))
             save("fails", "")
