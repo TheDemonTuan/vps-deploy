@@ -104,7 +104,7 @@ services:
       - ./drive.py:/usr/local/bin/drive:ro,z
 {% endif %}
 {% if agent.claude_code | default(false) %}
-      # Claude Code's settings, over any of the agent's own (claude-code-settings.json.j2).
+      # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
       - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z
 {% endif %}
 {% if agent.opencode | default(false) %}
