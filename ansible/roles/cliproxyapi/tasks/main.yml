@@ -1,0 +1,110 @@
+# platform/cliproxyapi: CLIProxyAPI on the nodes with `cliproxyapi: true` (platform/README.md
+# "CLIProxyAPI"). Its OAuth accounts are this node's own, signed in through its panel: never copied
+# to or from another node, since two holders of one refresh token invalidate each other.
+- name: CLIProxyAPI directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/platform/cliproxyapi, mode: "0755"}
+    - {path: /opt/platform/cliproxyapi/panel, mode: "0755"}
+    - {path: /etc/platform/cliproxyapi, mode: "0700"}
+    - {path: /var/lib/cliproxyapi, owner: "10010", mode: "0700"}
+  register: cliproxyapi_dirs
+
+# Made here once, never in git or on the workstation (sudo cat /etc/platform/cliproxyapi/.env).
+- name: Management key (made once)
+  ansible.builtin.copy:
+    content: "MANAGEMENT_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}\n"
+    dest: /etc/platform/cliproxyapi/.env
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+  no_log: true
+  diff: false
+
+- name: Configuration with a first client key (made once; the panel edits it from then on)
+  ansible.builtin.template:
+    src: "{{ platform_src }}/cliproxyapi/config.yaml.j2"
+    dest: /var/lib/cliproxyapi/config.yaml
+    owner: "10010"
+    group: "10010"
+    mode: "0600"
+    force: false
+  vars:
+    cliproxyapi_seed_key: "sk-{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
+  no_log: true
+  diff: false
+
+- name: Read the configuration
+  when: not ansible_check_mode
+  ansible.builtin.slurp:
+    src: /var/lib/cliproxyapi/config.yaml
+  register: cliproxyapi_config
+  no_log: true
+
+- name: The proxy keeps a client key (an empty access.api-keys serves anyone)
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that: (((cliproxyapi_config.content | b64decode | from_yaml).access | default({}))['api-keys'] | default([]) | select | list | length) > 0
+    fail_msg: "add a client key on {{ inventory_hostname }} (panel: Config, access.api-keys), then run again"
+    quiet: true
+
+# Skipped by --check on a first run: its directory does not exist yet.
+- name: Panel (the pinned management.html release)
+  when: not (ansible_check_mode and cliproxyapi_dirs.changed)
+  ansible.builtin.get_url:
+    url: "https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases/download/{{ cliproxyapi_panel.version }}/management.html"
+    dest: /opt/platform/cliproxyapi/panel/management.html
+    checksum: "sha256:{{ cliproxyapi_panel.sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: CLIProxyAPI Compose file
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/cliproxyapi/compose.yml"
+    dest: /opt/platform/cliproxyapi/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+# Recreated only when its service changed (image, compose.yml): the old container stops before the
+# new one starts. --wait: until /healthz answers. Skipped by --check on a first run, like the panel.
+- name: CLIProxyAPI container
+  when: not (ansible_check_mode and cliproxyapi_dirs.changed)
+  ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
+  args:
+    chdir: /opt/platform/cliproxyapi
+  register: cliproxyapi_up
+  changed_when: cliproxyapi_up.stderr is search('Creat|Recreat|Start')
+
+# Traefik (the edge role's, watching dynamic/): the API and panel hosts.
+- name: CLIProxyAPI routes
+  ansible.builtin.template:
+    src: "{{ platform_src }}/cliproxyapi/traefik-cliproxyapi.yml.j2"
+    dest: /opt/platform/edge/dynamic/cliproxyapi.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+# As the tunnel asks this node's Traefik: the API host answers 401 without a client key and 403 for
+# the management API.
+- name: The API host wants a client key and hides the management API
+  ansible.builtin.command: >-
+    docker run --rm --network container:edge-cloudflared
+    -v /opt/platform/edge/cloudflare-ca:/ca:ro,z curlimages/curl:8.23.0
+    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --write-out '%{http_code} '
+    --resolve cpa-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4 -H 'CF-Connecting-IP: 203.0.113.10'
+    https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v1/models
+    https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v8/management/config
+  register: cliproxyapi_probe
+  until: cliproxyapi_probe.stdout.split() == ['401', '403']
+  retries: 5
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode
