@@ -508,7 +508,9 @@
 # Telegram refuses Hermes' 100 (BOT_COMMANDS_TOO_MUCH; 90 passed on 2026-11-29). Hermes' default:
 # 60 of 108. Hermes reads command_menu from the agent's own config.yaml only, not the managed scope,
 # so it is written there, again whenever max_commands is not 80. Bare agents keep the default.
-- name: Full Telegram menu for agents set up here
+# `reasoning` (host_vars) goes there too, once (a marker in the volume), not into the managed scope:
+# a managed agent.reasoning_effort would win over what `/reasoning <level> --global` saves.
+- name: Full Telegram menu and default reasoning level for agents set up here
   ansible.builtin.command:
     argv:
       - docker
@@ -518,20 +520,28 @@
       - "{{ item.name }}"
       - sh
       - -c
-      - >-
-        grep -q '^ *max_commands: 80$' /opt/data/config.yaml && exit 0;
-        hermes config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null &&
-        hermes config set platforms.telegram.extra.command_menu.max_commands 80 >/dev/null &&
-        hermes config set platforms.telegram.extra.command_menu.priority
-        '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null &&
-        echo set
+      - |
+        set -e
+        changed=
+        if ! grep -q '^ *max_commands: 80$' /opt/data/config.yaml; then
+          hermes config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null
+          hermes config set platforms.telegram.extra.command_menu.max_commands 80 >/dev/null
+          hermes config set platforms.telegram.extra.command_menu.priority '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null
+          changed=1
+        fi
+        if [ -n '{{ item.reasoning | default('') }}' ] && [ ! -e /opt/data/.vps-deploy-reasoning ]; then
+          hermes config set agent.reasoning_effort '{{ item.reasoning | default('') }}' >/dev/null
+          touch /opt/data/.vps-deploy-reasoning
+          changed=1
+        fi
+        [ -z "$changed" ] || echo set
   loop: "{{ hermes_agents | rejectattr('bare', 'defined') | list + hermes_agents | selectattr('bare', 'defined') | rejectattr('bare') | list }}"
   loop_control:
     label: "{{ item.name }}"
   register: hermes_menu
   changed_when: "'set' in hermes_menu.stdout"
 
-- name: Restart agents, once idle, whose menu was just written
+- name: Restart agents, once idle, whose menu or reasoning level was just written
   ansible.builtin.command: ./drain.sh restart {{ item.item.name }}
   args:
     chdir: /opt/platform/hermes

@@ -323,7 +323,7 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 
 | Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
 |---|---|---|---|---|---|
-| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5-high` | `hermes-n3` |
+| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5`, reasoning `high` | `hermes-n3` |
 | `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-daily` |
 | `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-n3-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
@@ -331,11 +331,15 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 `hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then (when it is not the default) `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned providers only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
-Gemini (`hermes_models` in `group_vars/edge.yml`, which OpenCode offers too). Claude and
-GPT also come with their reasoning level in the id, as OmniRoute serves them
-(`cc/claude-opus-5-5-high`, `cx/gpt-6.2-sol-xhigh`, … `-low`/`-high`/`-xhigh`/`-max`): one pick
-in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the bare id runs
-`medium`. A bot ignores everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs
+Gemini (`hermes_models` in `group_vars/edge.yml`). Claude and GPT by their base id: `/reasoning`
+picks the level for the chat, `/reasoning <level> --global` for the agent (OmniRoute applies
+`output_config.effort` and `reasoning.effort`); `reasoning: high` in host_vars writes `hermes`'
+default once into its own `config.yaml` (a managed value would win over `--global`), the others
+keep Hermes' `medium`. Gemini ids carry their level (`-high`, `-medium`, `-low`) and
+`agent.reasoning_overrides` sends it: OmniRoute lets a request's effort win over the id, so before
+that `gemini-3.8-flash-high` ran at `medium`. OpenCode takes Claude and GPT levels as an id suffix
+(`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`; the bare id runs `medium`), Claude
+Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs
 `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
@@ -441,21 +445,26 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   per-key IP lists). With `claude_code: true`, `hermes` runs the Claude Code CLI it installed
   with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json`,
   mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): OmniRoute, `cc/*`
-  models (default `cc/claude-opus-5-5-high`), every subagent (Explore, Plan, …) on
+  models (default `cc/claude-opus-5-5` at `effortLevel: high`, `--effort` per run: OmniRoute drops
+  a level suffix on `/v1/messages`, so `cc/claude-opus-5-5-high` ran at Claude Code's own
+  `medium`), every subagent (Explore, Plan, …) on
   `agy/gemini-3.8-flash-high` (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`: Claude Code warns about the
   unknown id and sends it), the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
   runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
   (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
   OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
   (`platform/hermes/opencode.json.j2`, mounted at `/etc/opencode/opencode.json`, OpenCode's system
-  scope over every user and project config): `hermes_models` through OmniRoute under the ids of
-  `/model` (OmniRoute takes the level from the suffix), default `cc/claude-opus-5-5-high`, titles on
-  Gemini Flash low, no other provider (no free OpenCode models), no session sharing or updates,
-  `/etc/hermes-policy` and the force-push globs denied. Its prompt runs a larger change as plan then
+  scope over every user and project config): `hermes_models` through OmniRoute, Claude and GPT also
+  with each level as an id suffix (OmniRoute takes a GPT level from it), default
+  `cc/claude-opus-5-5-high` (each Claude id sends its level as `output_config.effort`, which
+  OmniRoute does not take from the suffix there), titles on Gemini Flash low, its only subagent `explore` (read-only) on
+  `agy/gemini-3.8-flash-high` (`general`, which edits, off), no other provider (no free OpenCode
+  models), no session sharing or updates, `/etc/hermes-policy` and the force-push globs (`+refspec`
+  too, as in Hermes' `deny` and Claude Code's settings) denied. Its prompt runs a larger change as plan then
   build: Claude Code in plan mode explores and writes the plan (`~/.claude/plans`), the owner reads
   it, OpenCode (`opencode run --standalone --auto -f <plan>`) builds it on a branch, and the agent
-  checks the diff and tests before its pull request; both steps on `cc/claude-opus-5-5-high` unless
-  the owner names another `/model` id for one.
+  checks the diff and tests before its pull request; both steps on Opus 5-5 at `high` unless
+  the owner names another model or level for one.
   Every agent's bun and npm caches go to `~/.cache`, which backups leave out. Every agent's
   `web_search` and `web_extract` use free tiers, Parallel first (top of the Artificial Analysis
   Search Index), then Keenable and Exa when it throttles (`web` in `config.yaml.j2`; Firecrawl's
@@ -513,7 +522,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   on them. `hermes` and `hermes-daily` list every command in Telegram's menu, the everyday ones
   first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into their own `config.yaml`: the managed scope cannot set
   the menu); the video agents keep Hermes' default. `hermes`' menu button opens the Webapp in
-  Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command.
+  Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command: in
+  the Telegram apps, not web.telegram.org, whose iframe Access' sign-in page refuses
+  (`frame-ancestors 'none'`).
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
   It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
   the agent's own config. It pins models, approvals (`hermes`, `hermes-daily`: off, flagged
