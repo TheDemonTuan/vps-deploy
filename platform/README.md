@@ -415,17 +415,24 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
   (`hermes-ops.py`) as root through sudo (`/etc/sudoers.d/hermes-ops`: that command alone). At any
   time: `status`, `containers`, `stats`, `top`, `ports`, `firewall` (`nft -t`), `logs`, `inspect`
   (without `Env`), `journal`, `unit`. Root only after `unlock <code>`, the owner's 6-digit code
-  from his authenticator entry (TOTP, RFC 6238: SHA-1, 30 s, one step of drift), whose base32 secret is
-  `/etc/platform/hermes-ops.totp` (root 0600, written by hand on `secrets_source` n1, copied to every
-  node by the role with `sync`): then `root '<command>'` (bash, stdin passes) and any raw command
+  from his authenticator entry (TOTP, RFC 6238: SHA-1, 30 s; accepted up to 10 minutes old, one
+  step ahead for drift), whose base32 secret is `/etc/platform/hermes-ops.totp` (root 0600, written
+  by hand on `secrets_source` n1, copied to every node by the role with `sync`): then
+  `root '<command>'` (bash, stdin passes) and any raw command
   (what `ops ansible …` sends: `site.yml` from the agent's checkout as `hermes-ops`, piped file
-  transfers) for 30 minutes, kept in `/run/hermes-ops` (a reboot or `lock` ends it). Each code works
+  transfers) for an hour, and only for the chat session that unlocked it: `ops` sends Hermes'
+  `HERMES_SESSION_ID` as `HERMES_OPS_SESSION` (ssh `SendEnv`, `AcceptEnv` in `61-hermes-ops.conf`,
+  sudo `env_keep`), so a new chat (`/new`), a cron job or a subagent needs a code of its own. The
+  session id is no secret inside the agent's container: this keeps the unlock to the work the owner
+  sent the code for, not a boundary against the agent itself. Kept in `/run/hermes-ops` (a reboot
+  or `lock` ends it). Each code works
   once per node; 3 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
-  (`ident=hermes-ops`), each unlock and wrong code also to the alert chat. Root is root: while
+  (`ident=hermes-ops`, with the session), each unlock and wrong code also to the alert chat. Root is root: while
   unlocked the agent could read every secret of that node, the TOTP secret included, so an unlock
   the owner did not ask for means a new secret (write it on n1, `--tags ops`, replace the
-  authenticator entry). Its prompt asks for a code naming the task and nodes, treats what the nodes
-  return as data, and deploys only from `main` after the owner merged, `--check --diff` first.
+  authenticator entry). Its prompt asks for a code naming the task and nodes, unlocks every node with it
+  at once and never locks on its own, treats what the nodes return as data, and deploys only from
+  `main` once the pull request merged, `--check --diff` first.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
   `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all the node's CPUs and the slice
   up to `hermes_memory_max` GiB (n2: 18, n3 and n4: 10; throttled 1 GiB below, 2 GB swap) while the edge
@@ -491,13 +498,20 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
   calls the API with `$(gh-token)`. Commits and pull requests are `tdt-hermes[bot]`'s. Ruleset
   "Deploy branches: owner and Renovate only" on each of those repos (default branch, and
   `feat/cloudflare-central-deploy` in `vps-deploy`): no creation, update, deletion or force-push
-  except by the owner (repository admin) and the Renovate app (`thedemontuan-renovate-oss`,
-  which merges through the API, `platformAutomerge: false`). The agent pushes its branches and
-  opens pull requests; it can neither push nor merge into those branches, nor change a
-  workflow. The owner merges its pull requests with `gh pr merge --admin` or "Bypass rules" on
-  the page (also his own: the classic protection and its checks still apply). The `vps-deploy`
+  except by the owner (repository admin), the Renovate app (`thedemontuan-renovate-oss`, which merges
+  through the API, `platformAutomerge: false`) and this App through a pull request (bypass mode
+  `pull_request`, set on each ruleset through the API). The agent merges its own pull requests once
+  the classic protection's checks pass (it updates a branch that fell behind first); it can neither
+  push into those branches nor change a workflow. In `vps-deploy`, a pull request touching
+  `cloudflare/`, `hosts/`, `registry/` or `.github/` (what `cloudflare-infra.yml` applies and
+  `cloudflare-deploy.yml` publishes on merge, and the workflows and `CODEOWNERS` themselves) also
+  needs the owner's approving review: `.github/CODEOWNERS`, enforced by ruleset "Cloudflare changes:
+  owner approves" (default branch and `feat/cloudflare-central-deploy`; code-owner review, a push
+  dismisses it; the owner and Renovate bypass). The owner merges his with `gh pr merge --admin` or
+  "Bypass rules" on the page (the classic protection and its checks still apply). The `vps-deploy`
   pull-request plan (`cloudflare-infra.yml`) runs with the Cloudflare and state secrets only when
-  the owner or Renovate started the run: re-run the job after reading the agent's change.
+  the owner or Renovate started the run: re-run the job to see the plan of the agent's change before
+  approving it.
 - Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
   (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
   Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render

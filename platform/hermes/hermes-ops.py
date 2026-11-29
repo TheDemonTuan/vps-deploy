@@ -1,8 +1,10 @@
 #!/usr/bin/python3
 """hermes-ops: ForceCommand of the SSH user hermes-ops (61-hermes-ops.conf, ansible/roles/ops), run as
 root through sudo: the boss agent's `ops` (ops.sh) on this node. Read-only checks at any time; root
-for 30 minutes once the owner's 6-digit code unlocks it (TOTP, RFC 6238: SHA-1, 30 seconds, the base32
-secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
+for an hour, to the chat session that sent the owner's 6-digit code only (TOTP, RFC 6238: SHA-1,
+30 seconds, the base32 secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
+The session is ops.sh's HERMES_OPS_SESSION (Hermes' HERMES_SESSION_ID; ssh SendEnv, sshd AcceptEnv,
+sudo env_keep): another chat, a cron job or a subagent gets no root from someone else's code.
 
   status                     uptime, memory, disk, failed units, containers, root lock
   containers | stats | top | ports | firewall
@@ -10,11 +12,12 @@ secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
   inspect <container>        docker inspect without its environment
   journal [unit] [lines]     the journal, or one unit's (default 200 lines, at most 5000)
   unit <unit>                systemctl status
-  unlock <code>              root for 30 minutes; each code works once; after 3 wrong codes in 15
-                             minutes no code is checked for 15 minutes
+  unlock <code>              root for an hour, for the calling session only; a code works for 10
+                             minutes, once; after 3 wrong codes in 15 minutes no code is checked
+                             for 15 minutes
   lock                       root off again
-  root <command>             bash -c <command> as root while unlocked; stdin passes through
-  <anything else>            the same while unlocked (ansible, scp and rsync send their own commands)
+  root <command>             bash -c <command> as root while unlocked for this session; stdin passes
+  <anything else>            the same (ansible, scp and rsync send their own commands)
 
 Every call goes to the journal (identifier hermes-ops, with the caller's address); an unlock and a
 wrong code also go to the fleet's alert chat. The unlock lives in /run: a reboot locks.
@@ -36,7 +39,7 @@ import urllib.request
 
 SECRET = "/etc/platform/hermes-ops.totp"
 STATE = "/run/hermes-ops"
-UNLOCK_SECONDS = 1800
+UNLOCK_SECONDS = 3600
 FAILS_ALLOWED, FAILS_WINDOW = 3, 900
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:-]*")
 USAGE = __doc__.split("\n\n")[1]
@@ -95,16 +98,18 @@ def lockout(now: int) -> int:
     return min(fails) + FAILS_WINDOW if len(fails) >= FAILS_ALLOWED else 0
 
 
-def unlock(code: str, now: int) -> int:
-    """Unlocks root and returns until when; 0 for a wrong or already used code (counted)."""
+def unlock(code: str, now: int, session: str) -> int:
+    """Unlocks root for *session* and returns until when; 0 for a wrong or already used code (counted)."""
     with open(SECRET, encoding="utf-8") as f:
         secret = f.read().strip().replace(" ", "")
     last = int(state("step") or 0)
     step = now // 30
-    # One step either side for clock drift; a step at or below the last one used is a replay.
-    for s in (step - 1, step, step + 1):
+    # Codes up to 10 minutes old (the owner's message can wait behind a running turn), one step
+    # ahead for clock drift; a step at or below the last one used is a replay.
+    for s in range(step - 20, step + 2):
         if s > last and hmac.compare_digest(totp(secret, s), code):
             save("step", str(s))
+            save("session", session)
             save("fails", "")
             save("until", str(now + UNLOCK_SECONDS))
             return now + UNLOCK_SECONDS
@@ -142,7 +147,7 @@ def read(verb: str, args: list, now: int) -> None:
         os.execvp(READ[verb][0], READ[verb])
     if verb == "status" and not args:
         until = unlocked_until(now)
-        print(f"root: {'unlocked until ' + clock(until) if until else 'locked'}", flush=True)
+        print(f"root: {'unlocked until ' + clock(until) + ' for session ' + state('session') if until else 'locked'}", flush=True)
         for argv in (["uptime"], ["free", "-h"], ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay"],
                      ["systemctl", "--failed", "--no-pager"], READ["containers"]):
             subprocess.run(argv, check=False)
@@ -175,28 +180,32 @@ def read(verb: str, args: list, now: int) -> None:
 def main() -> None:
     command = os.environ.get("SSH_ORIGINAL_COMMAND", "").strip()
     caller = os.environ.get("SSH_CLIENT", "?").split(" ")[0]
+    session = os.environ.get("HERMES_OPS_SESSION", "").strip()
+    session = session if NAME.fullmatch(session) else ""
     head, _, rest = command.partition(" ")
     rest = rest.strip()
     syslog.openlog("hermes-ops")
-    syslog.syslog(f"from={caller} {'unlock <code>' if head == 'unlock' else command[:4000]}")
+    syslog.syslog(f"from={caller} session={session or '-'} {'unlock <code>' if head == 'unlock' else command[:4000]}")
     now = int(time.time())
     if head == "unlock":
         if not (rest.isdigit() and len(rest) == 6):
             fail("unlock takes the owner's 6-digit code")
+        if not session:
+            fail("unlock needs the chat session doing the work: run `ops` from it (HERMES_SESSION_ID)")
         os.makedirs(STATE, mode=0o700, exist_ok=True)
         with open(os.path.join(STATE, "lock"), "w", encoding="utf-8") as guard:
             fcntl.flock(guard, fcntl.LOCK_EX)  # parallel sessions must not each get FAILS_ALLOWED tries
             held = lockout(now)
             if held:
                 fail(f"refused: {FAILS_ALLOWED} wrong codes in {FAILS_WINDOW // 60} minutes; no code is checked until {clock(held)}")
-            until = unlock(rest, now)
+            until = unlock(rest, now, session)
         if not until:
             syslog.syslog(f"from={caller} wrong or used code")
             notify("the coding bot sent a wrong or already used root code (ops unlock).")
             fail("refused: wrong or already used code")
-        syslog.syslog(f"from={caller} root unlocked until {until}")
-        notify(f"root unlocked for the coding bot until {clock(until)} (ops).")
-        print(f"root unlocked until {clock(until)}")
+        syslog.syslog(f"from={caller} root unlocked until {until} for session {session}")
+        notify(f"root unlocked for the coding bot until {clock(until)}, session {session} only (ops).")
+        print(f"root unlocked until {clock(until)} for this session ({session})")
         return
     if head == "lock" and not rest:
         save("until", "0")
@@ -208,6 +217,8 @@ def main() -> None:
         read(head, rest.split(), now)
     if not unlocked_until(now):
         fail("root is locked: ask the owner for a 6-digit code, then `ops <node> unlock <code>`")
+    if not session or state("session") != session:
+        fail("root is unlocked for another chat session: ask the owner for a code in this one")
     os.environ.pop("SSH_ORIGINAL_COMMAND", None)
     os.environ["HOME"] = "/root"
     os.chdir("/root")

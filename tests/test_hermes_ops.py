@@ -28,22 +28,28 @@ class HermesOpsUnlock(unittest.TestCase):
         for t, code in ((59, '287082'), (1111111109, '081804'), (1234567890, '005924'), (2000000000, '279037')):
             self.assertEqual(ops.totp(RFC_SECRET, t // 30), code)
 
-    def test_a_code_unlocks_once(self):
+    def test_a_code_unlocks_once_for_its_session(self):
         now = 1234567890
         code = ops.totp(RFC_SECRET, now // 30)
-        self.assertEqual(ops.unlock(code, now), now + ops.UNLOCK_SECONDS)
+        self.assertEqual(ops.unlock(code, now, 'chat-a'), now + ops.UNLOCK_SECONDS)
+        self.assertEqual(ops.state('session'), 'chat-a')
         self.assertEqual(ops.unlocked_until(now + 60), now + ops.UNLOCK_SECONDS)
         self.assertEqual(ops.unlocked_until(now + ops.UNLOCK_SECONDS), 0)
         # The same code again, or the code just before it, is a replay.
-        self.assertEqual(ops.unlock(code, now + 5), 0)
-        self.assertEqual(ops.unlock(ops.totp(RFC_SECRET, now // 30 - 1), now + 5), 0)
+        self.assertEqual(ops.unlock(code, now + 5, 'chat-a'), 0)
+        self.assertEqual(ops.unlock(ops.totp(RFC_SECRET, now // 30 - 1), now + 5, 'chat-a'), 0)
+
+    def test_a_code_stays_good_for_ten_minutes(self):
+        now = 1234567890
+        self.assertEqual(ops.unlock(ops.totp(RFC_SECRET, now // 30 - 21), now, 'chat-a'), 0)
+        self.assertEqual(ops.unlock(ops.totp(RFC_SECRET, now // 30 - 20), now, 'chat-a'), now + ops.UNLOCK_SECONDS)
 
     def test_wrong_codes_lock_the_checks_out(self):
         now = 1234567890
         for i in range(ops.FAILS_ALLOWED - 1):
-            self.assertEqual(ops.unlock('000000', now + i), 0)
+            self.assertEqual(ops.unlock('000000', now + i, 'chat-a'), 0)
         self.assertEqual(ops.lockout(now + 10), 0)
-        self.assertEqual(ops.unlock('000000', now + 10), 0)
+        self.assertEqual(ops.unlock('000000', now + 10, 'chat-a'), 0)
         self.assertEqual(ops.lockout(now + 11), now + ops.FAILS_WINDOW)
         self.assertEqual(ops.lockout(now + ops.FAILS_WINDOW + 10), 0)
 

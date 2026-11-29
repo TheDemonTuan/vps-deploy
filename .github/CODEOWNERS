@@ -1,0 +1,8 @@
+# Cloudflare changes need the owner's approving review (ruleset "Cloudflare changes: owner approves",
+# platform/README.md "Hermes agents"): on merge cloudflare-infra.yml applies tofu (cloudflare/tofu,
+# hosts, registry) and cloudflare-deploy.yml publishes cloudflare/. The owner and Renovate bypass it;
+# .github/ keeps this file and the workflows under the same review.
+/cloudflare/ @TheDemonTuan
+/hosts/ @TheDemonTuan
+/registry/ @TheDemonTuan
+/.github/ @TheDemonTuan
