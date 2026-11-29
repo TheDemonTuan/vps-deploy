@@ -329,6 +329,32 @@
     mode: "0644"
   register: hermes_locale
 
+# patches/: whole upstream files with a fix Hermes lacks, mounted over the image's (compose.yml.j2).
+# They replace the image's version, so an image bump stops here until they are re-ported onto it.
+- name: Hermes patches still match the pinned image's files
+  ansible.builtin.command:
+    argv: [docker, run, --rm, --network, none, --entrypoint, sha256sum, "{{ hermes_image }}",
+           /opt/hermes/agent/side_question.py, /opt/hermes/gateway/session_tui_side.py]
+  vars:
+    hermes_image: "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/compose.yml.j2') | regex_search('nousresearch/hermes-agent:\\S+') }}"
+  register: hermes_upstream
+  changed_when: false
+  check_mode: false
+  failed_when: >-
+    hermes_upstream.rc != 0 or hermes_upstream.stdout_lines | map('split') | map('first') | list
+    != ['e66889426d150161190dc83a2f25ee556f8ff5bbe22386cd5a487f6789405bd7',
+        '3d55318097212038fcf18306edcbef0263f9b9bfb7c54c940b2cfbdcf530ba50']
+
+- name: Hermes patches
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/patches/"
+    dest: /opt/platform/hermes/patches/
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  register: hermes_patches
+
 - name: Render command for render_offload agents (n3 or Modal)
   ansible.builtin.copy:
     src: "{{ platform_src }}/hermes/render/render.py"
@@ -411,13 +437,13 @@
 
 # Hermes reads its managed scope at start. drain.sh restart: the gateway's own restart (SIGUSR1,
 # then its supervisor) waits until no turn, cron job or subagent of it runs, and the policy
-# directory already shows the new config.yaml. A changed single-file mount (UI strings, render,
+# directory already shows the new config.yaml. A changed single-file mount (UI strings, patches, render,
 # notify, gh-token, boss, ops, Claude Code and OpenCode settings) needs the container restarted: drain.sh stop holds the gateway down once
 # idle first (30 minutes at most).
 - name: Restart agents, once idle, whose managed settings, UI strings or commands changed
   vars:
     hermes_recreate: >-
-      {{ hermes_locale.changed
+      {{ hermes_locale.changed or hermes_patches.changed
       or (hermes_render.changed and item.agent.render_offload | default(false))
       or (hermes_notify.changed and item.agent.web is defined)
       or (hermes_gh_token.changed and item.agent.github | default(false))
