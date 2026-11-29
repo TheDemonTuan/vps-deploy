@@ -1,0 +1,214 @@
+#!/usr/bin/python3
+"""hermes-ops: ForceCommand of the SSH user hermes-ops (61-hermes-ops.conf, ansible/roles/ops), run as
+root through sudo: the boss agent's `ops` (ops.sh) on this node. Read-only checks at any time; root
+for an hour once the owner's 6-digit code unlocks it (TOTP, RFC 6238: SHA-1, 30 seconds, the base32
+secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
+
+  status                     uptime, memory, disk, failed units, containers, root lock
+  containers | stats | top | ports | firewall
+  logs <container> [lines]   the container's last lines (default 200, at most 5000)
+  inspect <container>        docker inspect without its environment
+  journal [unit] [lines]     the journal, or one unit's (default 200 lines, at most 5000)
+  unit <unit>                systemctl status
+  unlock <code>              root for 60 minutes; each code works once; after 5 wrong codes in 15
+                             minutes no code is checked for 15 minutes
+  lock                       root off again
+  root <command>             bash -c <command> as root while unlocked; stdin passes through
+  <anything else>            the same while unlocked (ansible, scp and rsync send their own commands)
+
+Every call goes to the journal (identifier hermes-ops, with the caller's address); an unlock and a
+wrong code also go to the fleet's alert chat. The unlock lives in /run: a reboot locks.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import syslog
+import time
+import urllib.parse
+import urllib.request
+
+SECRET = "/etc/platform/hermes-ops.totp"
+STATE = "/run/hermes-ops"
+UNLOCK_SECONDS = 3600
+FAILS_ALLOWED, FAILS_WINDOW = 5, 900
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:-]*")
+USAGE = __doc__.split("\n\n")[1]
+READ = {
+    "containers": ["docker", "ps", "-a", "--format", "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"],
+    "stats": ["docker", "stats", "--no-stream", "--format", "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}"],
+    "ports": ["ss", "-tulpn"],
+    "firewall": ["nft", "-t", "list", "ruleset"],
+}
+
+
+def fail(message: str) -> None:
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
+def clock(t: int) -> str:
+    return time.strftime("%H:%M", time.gmtime(t + 7 * 3600)) + " Vietnam time"
+
+
+def totp(secret: str, step: int) -> str:
+    key = base64.b32decode(secret.upper() + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    return "%06d" % ((struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def state(name: str) -> str:
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def save(name: str, value: str) -> None:
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    path = os.path.join(STATE, name)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(value)
+    os.replace(path + ".new", path)
+
+
+def unlocked_until(now: int) -> int:
+    until = int(state("until") or 0)
+    return until if until > now else 0
+
+
+def recent_fails(now: int) -> list:
+    return [int(t) for t in state("fails").split() if now - int(t) < FAILS_WINDOW]
+
+
+def lockout(now: int) -> int:
+    """Until when no code is checked, after FAILS_ALLOWED wrong ones; else 0."""
+    fails = recent_fails(now)
+    return min(fails) + FAILS_WINDOW if len(fails) >= FAILS_ALLOWED else 0
+
+
+def unlock(code: str, now: int) -> int:
+    """Unlocks root and returns until when; 0 for a wrong or already used code (counted)."""
+    with open(SECRET, encoding="utf-8") as f:
+        secret = f.read().strip().replace(" ", "")
+    last = int(state("step") or 0)
+    step = now // 30
+    # One step either side for clock drift; a step at or below the last one used is a replay.
+    for s in (step - 1, step, step + 1):
+        if s > last and hmac.compare_digest(totp(secret, s), code):
+            save("step", str(s))
+            save("fails", "")
+            save("until", str(now + UNLOCK_SECONDS))
+            return now + UNLOCK_SECONDS
+    save("fails", " ".join(str(t) for t in recent_fails(now) + [now]))
+    return 0
+
+
+def notify(text: str) -> None:
+    """The fleet's alert chat (peer.env TELEGRAM_CHAT_ID, /etc/platform/telegram-token), as backup.sh."""
+    try:
+        with open("/etc/platform/peer.env", encoding="utf-8") as f:
+            env = dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
+        with open("/etc/platform/telegram-token", encoding="utf-8") as f:
+            token = f.read().strip()
+        data = urllib.parse.urlencode({"chat_id": env["TELEGRAM_CHAT_ID"], "text": f"{env.get('NAME', '?')}: {text}"})
+        urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data.encode(), timeout=10).read()
+    except Exception as e:  # the unlock must not hang on Telegram; the journal has it
+        syslog.syslog(f"telegram failed: {type(e).__name__}")
+
+
+def count(arg: str, default: int = 200) -> str:
+    if arg and not arg.isdigit():
+        fail("the line count must be a number")
+    return str(min(max(int(arg or default), 1), 5000))
+
+
+def name(arg: str) -> str:
+    if not NAME.fullmatch(arg):
+        fail(f"not a container or unit name: {arg!r}")
+    return arg
+
+
+def read(verb: str, args: list, now: int) -> None:
+    if verb in READ and not args:
+        os.execvp(READ[verb][0], READ[verb])
+    if verb == "status" and not args:
+        until = unlocked_until(now)
+        print(f"root: {'unlocked until ' + clock(until) if until else 'locked'}", flush=True)
+        for argv in (["uptime"], ["free", "-h"], ["df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "overlay"],
+                     ["systemctl", "--failed", "--no-pager"], READ["containers"]):
+            subprocess.run(argv, check=False)
+        sys.exit(0)
+    if verb == "top" and not args:
+        out = subprocess.run(["ps", "-eo", "pid,user,%cpu,%mem,rss,etime,comm", "--sort=-%cpu"],
+                             capture_output=True, text=True, check=False).stdout
+        print("\n".join(out.splitlines()[:41]))
+        sys.exit(0)
+    if verb == "logs" and 1 <= len(args) <= 2:
+        os.execvp("docker", ["docker", "logs", "--timestamps", "--tail", count(args[1] if len(args) > 1 else ""), name(args[0])])
+    if verb == "inspect" and len(args) == 1:
+        out = subprocess.run(["docker", "inspect", name(args[0])], capture_output=True, text=True, check=False)
+        if out.returncode:
+            fail(out.stderr.strip())
+        found = json.loads(out.stdout)
+        for c in found:
+            c.get("Config", {}).pop("Env", None)
+        print(json.dumps(found, indent=1))
+        sys.exit(0)
+    if verb == "journal" and len(args) <= 2:
+        lines = count(args.pop() if args and args[-1].isdigit() else "")
+        unit = ["-u", name(args[0])] if args else []
+        os.execvp("journalctl", ["journalctl", "--no-pager", "-n", lines, *unit])
+    if verb == "unit" and len(args) == 1:
+        os.execvp("systemctl", ["systemctl", "status", "--no-pager", "-l", "-n", "50", name(args[0])])
+    fail(f"unknown request {' '.join([verb, *args])!r}\n\n{USAGE}")
+
+
+def main() -> None:
+    command = os.environ.get("SSH_ORIGINAL_COMMAND", "").strip()
+    caller = os.environ.get("SSH_CLIENT", "?").split(" ")[0]
+    head, _, rest = command.partition(" ")
+    rest = rest.strip()
+    syslog.openlog("hermes-ops")
+    syslog.syslog(f"from={caller} {'unlock <code>' if head == 'unlock' else command[:4000]}")
+    now = int(time.time())
+    if head == "unlock":
+        if not (rest.isdigit() and len(rest) == 6):
+            fail("unlock takes the owner's 6-digit code")
+        held = lockout(now)
+        if held:
+            fail(f"refused: {FAILS_ALLOWED} wrong codes in {FAILS_WINDOW // 60} minutes; no code is checked until {clock(held)}")
+        until = unlock(rest, now)
+        if not until:
+            syslog.syslog(f"from={caller} wrong or used code")
+            notify("the coding bot sent a wrong or already used root code (ops unlock).")
+            fail("refused: wrong or already used code")
+        syslog.syslog(f"from={caller} root unlocked until {until}")
+        notify(f"root unlocked for the coding bot until {clock(until)} (ops).")
+        print(f"root unlocked until {clock(until)}")
+        return
+    if head == "lock" and not rest:
+        save("until", "0")
+        print("root locked")
+        return
+    if head in ("", "help"):
+        fail(USAGE)
+    if head in READ or head in ("status", "top", "logs", "inspect", "journal", "unit"):
+        read(head, rest.split(), now)
+    if not unlocked_until(now):
+        fail("root is locked: ask the owner for a 6-digit code, then `ops <node> unlock <code>`")
+    os.environ.pop("SSH_ORIGINAL_COMMAND", None)
+    os.environ["HOME"] = "/root"
+    os.chdir("/root")
+    os.execvp("bash", ["bash", "-c", rest if head == "root" else command])
+
+
+if __name__ == "__main__":
+    main()
