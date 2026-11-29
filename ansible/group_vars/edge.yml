@@ -30,7 +30,8 @@ edge_app_networks: >-
   {{ edge_extra_networks
      + [{'key': 'edge-mc-hub', 'name': 'edge-mc-hub'}, {'key': 'edge-mc-hub-api', 'name': 'edge-mc-hub-api'}]
      + ([{'key': 'edge-monitor', 'name': 'edge-monitor'}] if monitor_hub else [])
-     + hermes_web_networks }}
+     + hermes_web_networks
+     + ([{'key': 'edge-cliproxyapi', 'name': 'edge-cliproxyapi'}] if cliproxyapi else []) }}
 # The Cloudflare origin certificates platform/edge/dynamic/00-tls-origin.yml names (copied).
 edge_origin_certs: [cf-origin-20261005T063315Z, cf-origin-dev-20261119T092957Z]
 
@@ -123,3 +124,13 @@ hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attr
 # GiB that hermes.slice (every agent of the node) may hold, throttled 1 GiB below; the edge's
 # containers are capped at about 4 GB in total.
 hermes_memory_max: 10
+
+# CLIProxyAPI (platform/cliproxyapi, platform/README.md "CLIProxyAPI") on the nodes whose host_vars
+# set `cliproxyapi: true`, each with its own accounts: panel https://cpa-<id>.thedemontuan.dev
+# (Access), API https://cpa-<id>-api.thedemontuan.dev/v1 (cloudflare/tofu/cliproxyapi.tf lists
+# the same nodes). cliproxyapi_panel: the pinned router-for-me/Cli-Proxy-API-Management-Center
+# release (its management.html asset's SHA-256), upgraded together with the image in compose.yml.
+cliproxyapi: false
+cliproxyapi_panel: {version: v1.29.2, sha256: b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74}
+# Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
+cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"

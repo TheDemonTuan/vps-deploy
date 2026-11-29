@@ -1,0 +1,56 @@
+# CLIProxyAPI (router-for-me/CLIProxyAPI): this node's own OAuth accounts behind one
+# OpenAI/Claude/Gemini-compatible API, on the nodes with `cliproxyapi: true` (host_vars). Copied
+# by the cliproxyapi role to /opt/platform/cliproxyapi/ (platform/README.md "CLIProxyAPI").
+# One process per credential directory, never two at once (upstream #7803: two copies of one
+# refresh token invalidate each other), so `up` stops the old container before starting the new.
+# Upgrade: the image tag and digest below and cliproxyapi_panel (group_vars), one node at a time.
+name: cliproxyapi
+services:
+  cliproxyapi:
+    image: eceasy/cli-proxy-api:v8.1.8@sha256:29717a242f16aa12256b36a2d86f5ac7bbfe2dd002f23ce66eeb27fddbc096c0
+    container_name: cliproxyapi
+    restart: unless-stopped
+    command: [./CLIProxyAPI, -config, /data/config.yaml]
+    user: "10010:10010"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    # MANAGEMENT_PASSWORD: the panel's key (generated here, root 0600); it also allows remote management.
+    env_file: /etc/platform/cliproxyapi/.env
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      HOME: /data
+      # Logs and error request logs under /data/logs.
+      WRITABLE_PATH: /data
+      # The pinned panel (cliproxyapi_panel), never downloaded at runtime.
+      MANAGEMENT_STATIC_PATH: /opt/panel/management.html
+    volumes:
+      # config.yaml (seeded once, then the panel's), auths/ (OAuth credentials, kv.db, refresh journal).
+      - /var/lib/cliproxyapi:/data:z
+      - ./panel:/opt/panel:ro,z
+    networks:
+      default: {gw_priority: 1}
+      edge-cliproxyapi: {}
+    # Above server.shutdown-timeout (30 s): streams in flight finish before the stop.
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/8317 && printf "GET /healthz HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  # Created by the docker role (cliproxyapi_networks); Traefik joins it, nothing else does.
+  edge-cliproxyapi:
+    external: true
+    name: edge-cliproxyapi

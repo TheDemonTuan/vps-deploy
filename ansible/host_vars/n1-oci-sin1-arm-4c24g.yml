@@ -5,3 +5,5 @@ edge_extra_networks:
   - {key: edge-omniroute, name: edge-omniroute}
 # Grafana and VictoriaMetrics: the strongest node, one copy (platform/README "Fleet monitoring").
 monitor_hub: true
+# CLIProxyAPI (group_vars/edge.yml): the owner's own accounts.
+cliproxyapi: true

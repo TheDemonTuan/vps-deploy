@@ -30,3 +30,19 @@ pre_eval:
       req.Host == "bark.tuannguyenviet.site"
     apply:
       - DisableBodyInspection()
+
+  # 4. CLIProxyAPI API hosts (platform/cliproxyapi, cpa-<node>-api): prompts, as on OmniRoute's.
+  - filter: |-
+      req.Host startsWith "cpa-n" && req.Host endsWith "-api.thedemontuan.dev" &&
+      (req.URL.Path startsWith "/v1/" || req.URL.Path startsWith "/v1beta/")
+    apply:
+      - DisableBodyInspection()
+
+  # 5. CLIProxyAPI panels (cpa-<node>, Cloudflare Access, then the management key): YAML settings
+  # and pasted OAuth callback URLs, like OmniRoute's dashboard.
+  - filter: |-
+      req.Host startsWith "cpa-n" && req.Host endsWith ".thedemontuan.dev" && not (req.Host endsWith "-api.thedemontuan.dev")
+    apply:
+      - DisableBodyInspection()
+      - RemoveOutBandRuleByID(931100)
+      - RemoveInBandRuleByID(931100)

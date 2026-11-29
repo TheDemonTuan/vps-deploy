@@ -607,6 +607,47 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.
 
+## CLIProxyAPI (n1, n3)
+
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`: n1 for the owner, n3 next
+to the bots. Each node has its own accounts, keys and settings; nothing is shared between them.
+
+| Node | Panel (Access: the owner's email) | API (a client key) |
+|---|---|---|
+| n1 | <https://cpa-n1.thedemontuan.dev/management.html> | `https://cpa-n1-api.thedemontuan.dev/v1` |
+| n3 | <https://cpa-n3.thedemontuan.dev/management.html> | `https://cpa-n3-api.thedemontuan.dev/v1` |
+
+- **Sign-in**: the panel asks for the management key, `MANAGEMENT_PASSWORD` in
+  `/etc/platform/cliproxyapi/.env` (made by the role, root 0600). Five wrong keys ban that
+  address for 30 minutes.
+- **Accounts**: added in the panel (OAuth, device login where offered), on each node separately.
+  Never copy `auths/` to another node or run two containers on it: a refresh rotates the token
+  and the copy that refreshes second loses the account (upstream #7803). One account signed in
+  on both nodes is two separate grants sharing one quota.
+- **Client keys**: `access.api-keys` in the panel's settings. The role seeds one (`sk-…`) and
+  stops when the list is empty: without a key the proxy serves anyone.
+- **Quotas**: the panel's quota page (Claude, Codex, Antigravity, Kimi, xAI). No usage history
+  (dropped upstream in v6.10.0; CPA Usage Keeper would add it); logs are the container's
+  (`cliproxyapi`, in VictoriaLogs).
+- **Files**: `/var/lib/cliproxyapi/` (uid 10010, 0700): `config.yaml` (seeded once, then the
+  panel's), `auths/` (credentials, `kv.db`, the Codex refresh journal `.codex-refresh/`),
+  `logs/`. Not backed up: a refresh rotates the tokens, so a restored copy is stale or unsafe
+  (upstream `docs/codex-refresh-recovery.md`). After a loss, sign the accounts in again.
+- **Exposure**: on the API host Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
+  except `/v1/tunnel` (a packet relay); everything else answers 403. AppSec skips prompt bodies
+  there and the panel's bodies (`local-body-scope.yaml`); the panel is out of the managed WAF and
+  of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare ends a non-streaming
+  request that runs past 100 s (524): stream long ones.
+- **Upgrade**, one node at a time: the image tag and digest in `platform/cliproxyapi/compose.yml`
+  and `cliproxyapi_panel` in `group_vars/edge.yml` (the panel release and its `management.html`
+  digest; CLIProxyAPI never updates it itself), then `ansible-playbook site.yml --limit <node>
+  --tags cliproxyapi`. Compose stops the old container (streams get 30 s) before the new one
+  starts.
+- **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
+  `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
+  `edge-cliproxyapi` (172.31.246.0/28), which recreates it.
+
 ## Publish content (mc-hub `import`)
 
 From the operator's machine, with ssh aliases named like the host ids (`n1-oci-sin1-arm-4c24g`):
