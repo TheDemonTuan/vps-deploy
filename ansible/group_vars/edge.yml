@@ -85,7 +85,7 @@ balanced_apps: [mc-hub, mc-hub-api]
 # CLIProxyAPI (hermes_cpa_api) by its own id there (claude-opus-5-5) instead of OmniRoute's cc/,
 # with a client key of its own in that panel (HERMES_PROVIDER_CPA_API_KEY in its .env);
 # claude_code (needs cpa): the Claude Code CLI it installs with bun in its volume runs Claude
-# through CLIProxyAPI, its settings pinned (claude-code-settings.json; CPA_CLI_KEY in its .env,
+# through CLIProxyAPI, its settings pinned (claude-code-settings.json.j2; CPA_CLI_KEY in its .env,
 # platform/README.md); opencode (needs cpa): the OpenCode CLI it installs the same way runs
 # hermes_models, Claude through CLIProxyAPI and the rest through OmniRoute, its settings pinned
 # (opencode.json.j2; CPA_CLI_KEY and OMNIROUTE_OPENCODE_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
@@ -115,9 +115,9 @@ hermes_models:
   agy/gemini-3.8-flash-medium: []
   agy/gemini-3.8-flash-low: []
   agy/gemini-pro-agent: []
-# The CLIProxyAPI of the `cpa` agents: n3's, the one next to the bots (platform/README.md
-# "CLIProxyAPI"); its API host passes /v1/ only.
-hermes_cpa_api: https://cpa-n3-api.thedemontuan.dev
+# The CLIProxyAPI of the node's `cpa` agents, the nearest one (platform/README.md "CLIProxyAPI"):
+# n1's for n1 and n2 (Singapore), n3's for n3 and n4 (US); its API host passes /v1/ only.
+hermes_cpa_api: "https://cpa-{{ 'n1' if edge_id in ['n1', 'n2'] else 'n3' }}-api.thedemontuan.dev"
 # The boss agent's node; the nodes with agents it manages; its name ("" without one).
 hermes_boss_host: n4-rdd-nj-x86-8c16g
 hermes_boss_nodes: "{{ groups['edge'] | map('extract', hostvars) | selectattr('hermes_agents') | map(attribute='inventory_hostname') | list }}"

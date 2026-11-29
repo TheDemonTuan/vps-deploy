@@ -376,8 +376,8 @@
   register: hermes_boss_cmd
 
 - name: Claude Code settings for claude_code agents (managed-settings.json)
-  ansible.builtin.copy:
-    src: "{{ platform_src }}/hermes/claude-code-settings.json"
+  ansible.builtin.template:
+    src: "{{ platform_src }}/hermes/claude-code-settings.json.j2"
     dest: /opt/platform/hermes/claude-code-settings.json
     owner: root
     group: root
