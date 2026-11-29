@@ -79,6 +79,21 @@ rc=$(umask 077; run n1 7 null enable-quorum)
 check 'activation keeps the key private and publishes a readable follower epoch' '[ "$rc" = 0 ] &&
   [ "$(stat -c %a "$t/vol/write-quorum.json")" = 600 ] && [ "$(stat -c %a "$t/vol/follower-epoch")" = 644 ] &&
   [ "$(cat "$t/vol/follower-epoch")" = 7 ] && grep -qx mc-hub-api-blue "$t/running"'
+settled=$(cat "$t/etc/litestream-primary.env")
+rc=$(umask 077; run n1 7 null enable-quorum)
+check 'a second enable-quorum on a settled replica changes nothing' '[ "$rc" = 0 ] && [ ! -s "$t/log" ] &&
+  [ "$(cat "$t/vol/follower-epoch")" = 7 ] && grep -qx mc-hub-api-blue "$t/running"'
+rc=$(run n1 8 null enable-quorum)
+check "enable-quorum waits for the writer's epoch" '[ "$rc" != 0 ] && [ ! -s "$t/log" ] &&
+  [ "$(cat "$t/vol/follower-epoch")" = 7 ] && grep -qx mc-hub-api-blue "$t/running" && [ ! -e "$t/peer/stopped-apps" ] &&
+  [ "$(cat "$t/etc/litestream-primary.env")" = "$settled" ] && ! grep -q "LTX_SUFFIX=-8" "$t/etc/litestream-primary.env"'
+rc=$(run n2 7 null enable-quorum)
+check 'the writer refuses enable-quorum before prepare-quorum' '[ "$rc" != 0 ] && [ ! -e "$t/vol/writer-epoch" ] && [ ! -s "$t/log" ] &&
+  [ "$(cat "$t/vol/role")" = replica ]'
+# The state the activation left (run rewrites lease and writer for the next test).
+check 'and the replica is still as the activation left it' '[ "$(cat "$t/etc/litestream-primary.env")" = "$settled" ] &&
+  grep -qx "LTX_SUFFIX=-7" "$t/etc/litestream-primary.env" && [ "$(follows)" = 10.0.0.1:22 ] &&
+  [ "$(cat "$t/vol/follower-epoch")" = 7 ] && [ "$(cat "$t/running")" = mc-hub-api-blue ] && [ "$(cat "$t/vol/role")" = replica ]'
 floor='{"epoch":7,"txid":"00000000000000c0"}'
 rc=$(run n2 8 '{"epoch":7,"txid":"00000000000000c1"}')
 check 'a database below the floor never becomes writable' '[ "$rc" != 0 ] && [ "$(cat "$t/vol/role")" = replica ] && [ ! -e "$t/peer/promoting" ]'

@@ -86,3 +86,54 @@
     name: platform-peer.timer
     enabled: true
     state: started
+
+# Once the fleet confirms writes, a replica without write-quorum.json answers /api/_replication with
+# 404, confirms no write and is never promoted: n4 (2026-11-29) joined after quorum was turned on and
+# never got it. Run role.sh enable-quorum on such a replica; role.sh keeps every lease, epoch and
+# source check.
+- name: Nodes holding write-quorum.json
+  ansible.builtin.stat:
+    path: /var/lib/docker/volumes/mc-hub-api-data/_data/write-quorum.json
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['edge'] }}"
+  register: peer_quorum_files
+  run_once: true
+  ignore_unreachable: true
+  check_mode: false
+
+- name: Whether the fleet confirms writes
+  ansible.builtin.set_fact:
+    peer_quorum_holders: "{{ peer_quorum_files.results | selectattr('stat', 'defined') | selectattr('stat.exists') | map(attribute='item') | list }}"
+  run_once: true
+
+- name: Write quorum on a replica that joined after it was turned on
+  when: peer_quorum_holders | length > 0
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      v=/var/lib/docker/volumes/mc-hub-api-data/_data
+      [ ! -e "$v/write-quorum.json" ] || exit 0
+      lease=/var/lib/platform-peer/lease writer_file=/var/lib/platform-peer/writer
+      if [ ! -s "$lease" ] || [ ! -s "$writer_file" ]; then
+        {{ 'echo changed; exit 0' if ansible_check_mode else '' }}
+        # A new node: peer.sh's first renewal (within a minute of its timer) names the writer.
+        for _ in $(seq 36); do [ -s "$lease" ] && [ -s "$writer_file" ] && break; sleep 5; done
+        [ -s "$lease" ] && [ -s "$writer_file" ] || { echo "peer.sh has not renewed the lease here yet (journalctl -u platform-peer): run again" >&2; exit 1; }
+      fi
+      writer=$(cat "$writer_file")
+      jq -e --arg w "$writer" '.writer == $w and (.epoch | type == "number")' "$lease" >/dev/null ||
+        { echo "the lease and /var/lib/platform-peer/writer disagree (a switch is running): run again" >&2; exit 1; }
+      role=$(cat "$v/role" 2>/dev/null || sed -n 's/^ROLE=//p' /etc/platform/peer.env)
+      if [ "$writer" = "{{ edge_id }}" ] || [ "$role" != replica ]; then
+        echo "{{ inventory_hostname }} is the writer (or not a replica) without write-quorum.json while {{ peer_quorum_holders | join(', ') }} hold it: turn it on by hand (platform/README.md, Failover)" >&2
+        exit 1
+      fi
+      {{ 'echo changed; exit 0' if ansible_check_mode else '' }}
+      /opt/platform/peer/role.sh enable-quorum
+      echo changed
+  args:
+    executable: /bin/bash
+  register: peer_quorum_enable
+  changed_when: "'changed' in peer_quorum_enable.stdout"
+  check_mode: false
+  throttle: 1  # each one stops its mc-hub-api for a restore: never two replicas at once
