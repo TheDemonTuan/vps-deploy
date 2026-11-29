@@ -3,7 +3,7 @@
 #   ops nodes                                  the nodes and the addresses ops reaches them at
 #   ops <node|all> status|containers|stats|top|ports|firewall
 #   ops <node> logs <container> [lines] | inspect <container> | journal [unit] [lines] | unit <unit>
-#   ops <node|all> unlock <code>               root for 12 hours with the owner's 6-digit code (10 minutes old at most)
+#   ops <node|all> unlock <code>               root for an hour, this chat session only, with the owner's 6-digit code (10 minutes old at most)
 #   ops <node|all> lock
 #   ops <node> root '<command>'                bash -c as root while unlocked; stdin passes
 #   ops ansible <ansible-playbook arguments>   vps-deploy's site.yml as hermes-ops (unlock first)
@@ -11,11 +11,13 @@
 # allows only these. /etc/hermes-policy: boss-key, boss-known-hosts, ops-nodes ("<node> <address>").
 set -eu
 dir=/etc/hermes-policy
+# The chat session running this (Hermes sets HERMES_SESSION_ID): root works only for the one that unlocked it.
+export HERMES_OPS_SESSION="${HERMES_SESSION_ID:-}"
 run() {
   ip=$1
   shift
   ssh -i "$dir/boss-key" -o UserKnownHostsFile="$dir/boss-known-hosts" -o StrictHostKeyChecking=yes \
-    -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR "hermes-ops@$ip" "$*"
+    -o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR -o SendEnv=HERMES_OPS_SESSION "hermes-ops@$ip" "$*"
 }
 if [ $# -lt 2 ] && [ "${1:-}" != nodes ] || [ "$1" = -h ] || [ "$1" = --help ]; then
   sed -n '2,11p' "$0"
@@ -37,7 +39,7 @@ ansible)
   cd "${OPS_REPO:-/opt/data/workspace/vps-deploy}/ansible"
   PATH=$HOME/.local/ansible/bin:$PATH ansible-playbook -i inventory.py -i "$inventory" \
     -e "{\"ansible_user\": \"hermes-ops\", \"ansible_ssh_private_key_file\": \"$dir/boss-key\",
-         \"ansible_ssh_common_args\": \"-o UserKnownHostsFile=$dir/boss-known-hosts -o StrictHostKeyChecking=yes\",
+         \"ansible_ssh_common_args\": \"-o UserKnownHostsFile=$dir/boss-known-hosts -o StrictHostKeyChecking=yes -o SendEnv=HERMES_OPS_SESSION\",
          \"ansible_ssh_transfer_method\": \"piped\", \"ansible_remote_tmp\": \"/root/.ansible/tmp\"}" "$@"
   exit 0
   ;;

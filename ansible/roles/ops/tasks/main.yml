@@ -1,6 +1,6 @@
 # `ops` (platform/hermes/ops.sh): the boss agent's hand on every node, its boss key as user hermes-ops,
 # whose ForceCommand runs hermes-ops.py as root through sudo. Read-only checks at any time; root for
-# 12 hours once the owner's 6-digit code unlocks it (platform/README.md "Hermes agents").
+# an hour, to the chat session that sent the owner's 6-digit code only (platform/README.md "Hermes agents").
 - name: Look for the owner's TOTP secret on {{ secrets_source }}
   ansible.builtin.stat:
     path: /etc/platform/hermes-ops.totp
@@ -43,7 +43,7 @@
       validate: /usr/sbin/visudo -cf %s
       content: |
         # ansible/roles/ops: hermes-ops (sshd's ForceCommand) runs hermes-ops.py as root, nothing else.
-        Defaults:hermes-ops env_keep += "SSH_ORIGINAL_COMMAND SSH_CLIENT", !lecture
+        Defaults:hermes-ops env_keep += "SSH_ORIGINAL_COMMAND SSH_CLIENT HERMES_OPS_SESSION", !lecture
         hermes-ops ALL=(root) NOPASSWD: /usr/local/sbin/hermes-ops
   loop_control:
     label: "{{ item.dest }}"
