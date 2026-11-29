@@ -34,7 +34,7 @@ export default {
         -74.17
       ],
       "name": "n4-rdd-nj-x86-8c16g",
-      "weight": 60
+      "weight": 30
     }
   },
   "rules": {
