@@ -154,8 +154,10 @@ test('a signed-in or sticky read moves to the other node while the writer fails,
   const page = await call('/', { headers: { cookie: '__Host-mch_session=t' } }, clientOn('n1'));
   assert.equal(page.status, 200);
   assert.equal(await page.text(), 'n2');
+  await call('/', { headers: { cookie: '__Host-edge-primary=1' } });
+  // Bound to the writer by its path: still asked first until the cron's checks mark it down.
   await call('/admin/posts', { headers: { cookie: '__Host-edge-primary=1' } });
-  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2', 'n2']);
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2', 'n2', 'n1', 'n2']);
   assert.equal(cached.size, 0);
   _test.downUntil.clear();
   replies.n1 = 200;
@@ -243,7 +245,7 @@ test('when every other node fails, the one that only ran out of time for its hea
   assert.equal(calls.length, 2);
 });
 
-test('a primary_paths read (a download) waits for the writer past the header deadline; other reads move on', async () => {
+test('a primary_paths read (a download) waits for the writer past the header deadline, even once marked down here; other reads move on', async () => {
   _test.timing.ttfbMs = 20;
   // Headers after 60 ms, unless the caller gives up first.
   replies.n1 = (request, init) => new Promise((resolve, reject) => {
@@ -254,6 +256,11 @@ test('a primary_paths read (a download) waits for the writer past the header dea
   assert.equal(_test.downUntil.has('n1'), false);
   assert.equal(await (await call('/', {}, clientOn('n1'))).text(), 'n2');
   assert.ok(_test.downUntil.get('n1') > Date.now());
+  // Only slow, so a replica that refuses downloads is not asked first.
+  replies.n2 = 503;
+  calls = [];
+  assert.equal(await (await call('/api/dl/aclib.js', {}, clientOn('n2'))).text(), 'n1');
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
 });
 
 test('public images come from the bucket with the API headers; others fall through', async () => {

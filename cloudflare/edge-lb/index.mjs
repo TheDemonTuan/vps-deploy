@@ -253,13 +253,15 @@ async function route(request, url, site, env, ctx, meta) {
   // A read that wants the writer (a session, an admin page, the client's own recent write) goes
   // there first; while the writer fails, another node's copy (about a second behind) beats a 502.
   // One bound to it by its path waits for its headers: a replica refuses /api/dl, and a download's
-  // headers wait while a file the writer lacks comes from R2.
+  // headers wait while a file the writer lacks comes from R2. It goes there first even when this
+  // isolate only saw the writer slow (a far reader's read past the header deadline marks it down
+  // here): the replicas would each refuse it with 503 READ_ONLY first (2026-11-28, n4, n3, n2).
   const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
   let order = pickOrder(site.nodes, client, Date.now(), state.down, state.load, at.every(Number.isFinite) ? at : null);
-  if (primary && !(downUntil.get(state.writer) > Date.now()) && !state.down?.includes(state.writer)) {
+  const patient = primary && rules.primary_paths.some((p) => new RegExp(p).test(url.pathname));
+  if (primary && !state.down?.includes(state.writer) && (patient || !(downUntil.get(state.writer) > Date.now()))) {
     order = [state.writer, ...order.filter((n) => n !== state.writer)];
   }
-  const patient = primary && rules.primary_paths.some((p) => new RegExp(p).test(url.pathname));
   let last, stalled, waited;
   for (let i = 0; i < order.length; i++) {
     const final = i === order.length - 1;
