@@ -19,7 +19,8 @@ services:
     mem_limit: 512m
     cpus: 1
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=16m
+      # exec: the plugin host dlopens a copy of each plugin from here (TMPDIR), never from plugins/.
+      - /tmp:rw,exec,nosuid,size=32m
     # MANAGEMENT_PASSWORD: the panel's key (generated here, root 0600); it also allows remote management.
     env_file: /etc/platform/cliproxyapi/.env
     environment:
@@ -33,6 +34,8 @@ services:
       # config.yaml (seeded once, then the panel's), auths/ (OAuth credentials, kv.db, refresh journal).
       - /var/lib/cliproxyapi:/data:z
       - ./panel:/opt/panel:ro,z
+      # Plugins (plugins.dir): read-only, so the panel's plugin store cannot install or delete one.
+      - ./plugins:/opt/plugins:ro,z
     networks:
       default: {gw_priority: 1}
       edge-cliproxyapi: {}

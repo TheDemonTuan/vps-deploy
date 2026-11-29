@@ -11,6 +11,7 @@
   loop:
     - {path: /opt/platform/cliproxyapi, mode: "0755"}
     - {path: /opt/platform/cliproxyapi/panel, mode: "0755"}
+    - {path: /opt/platform/cliproxyapi/plugins, mode: "0755"}
     - {path: /etc/platform/cliproxyapi, mode: "0700"}
     - {path: /var/lib/cliproxyapi, owner: "10010", mode: "0700"}
   register: cliproxyapi_dirs
@@ -73,11 +74,43 @@
     group: root
     mode: "0644"
 
-# Recreated only when its service changed (image, compose.yml): the old container stops before the
-# new one starts. --wait: until /healthz answers. Skipped by --check on a first run, like the panel.
+# The key-scope plugin (platform/cliproxyapi/key-scope): built on the node for its own architecture
+# by the Go image CLIProxyAPI's release is built with, then swapped in whole (renamed in place).
+- name: Key-scope plugin source
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/cliproxyapi/key-scope/"
+    dest: /opt/platform/cliproxyapi/key-scope/
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  register: cliproxyapi_plugin_src
+
+- name: Key-scope plugin present
+  ansible.builtin.stat:
+    path: /opt/platform/cliproxyapi/plugins/tdt-key-scope.so
+  register: cliproxyapi_plugin_so
+
+# Modules come from the Go proxy, checked against go.sum.
+- name: Key-scope plugin build
+  when: cliproxyapi_plugin_src.changed or not cliproxyapi_plugin_so.stat.exists
+  ansible.builtin.command: >-
+    docker run --rm
+    -v /opt/platform/cliproxyapi/key-scope:/src:ro,z -v /opt/platform/cliproxyapi/plugins:/out:z -w /src
+    -e CGO_ENABLED=1 -e GOTOOLCHAIN=local -e GOFLAGS=-mod=readonly
+    {{ cliproxyapi_plugin_builder }}
+    sh -ec 'go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o /tmp/tdt-key-scope.so .;
+    install -m 0644 /tmp/tdt-key-scope.so /out/.tdt-key-scope.new; mv -f /out/.tdt-key-scope.new /out/tdt-key-scope.so'
+  register: cliproxyapi_plugin_build
+  changed_when: true
+
+# Recreated when its service changed (image, compose.yml) or the plugin was rebuilt (loaded only at
+# start): the old container stops before the new one starts. --wait: until /healthz answers.
+# Skipped by --check on a first run, like the panel.
 - name: CLIProxyAPI container
   when: not (ansible_check_mode and cliproxyapi_dirs.changed)
-  ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
+  ansible.builtin.command: >-
+    docker compose up -d --wait --wait-timeout 120{{ ' --force-recreate' if cliproxyapi_plugin_build is changed else '' }}
   args:
     chdir: /opt/platform/cliproxyapi
   register: cliproxyapi_up
