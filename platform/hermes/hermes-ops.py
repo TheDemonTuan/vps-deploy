@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """hermes-ops: ForceCommand of the SSH user hermes-ops (61-hermes-ops.conf, ansible/roles/ops), run as
 root through sudo: the boss agent's `ops` (ops.sh) on this node. Read-only checks at any time; root
-for an hour once the owner's 6-digit code unlocks it (TOTP, RFC 6238: SHA-1, 30 seconds, the base32
+for 30 minutes once the owner's 6-digit code unlocks it (TOTP, RFC 6238: SHA-1, 30 seconds, the base32
 secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
 
   status                     uptime, memory, disk, failed units, containers, root lock
@@ -10,7 +10,7 @@ secret in /etc/platform/hermes-ops.totp, also in the owner's authenticator app).
   inspect <container>        docker inspect without its environment
   journal [unit] [lines]     the journal, or one unit's (default 200 lines, at most 5000)
   unit <unit>                systemctl status
-  unlock <code>              root for 60 minutes; each code works once; after 5 wrong codes in 15
+  unlock <code>              root for 30 minutes; each code works once; after 3 wrong codes in 15
                              minutes no code is checked for 15 minutes
   lock                       root off again
   root <command>             bash -c <command> as root while unlocked; stdin passes through
@@ -36,8 +36,8 @@ import urllib.request
 
 SECRET = "/etc/platform/hermes-ops.totp"
 STATE = "/run/hermes-ops"
-UNLOCK_SECONDS = 3600
-FAILS_ALLOWED, FAILS_WINDOW = 5, 900
+UNLOCK_SECONDS = 1800
+FAILS_ALLOWED, FAILS_WINDOW = 3, 900
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:-]*")
 USAGE = __doc__.split("\n\n")[1]
 READ = {

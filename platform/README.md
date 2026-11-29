@@ -406,8 +406,8 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   `/etc/platform/hermes-ops.totp` (root 0600, written by hand on `secrets_source` n1, copied to every
   node by the role with `sync`): then `root '<command>'` (bash, stdin passes) and any raw command
   (what `ops ansible …` sends: `site.yml` from the agent's checkout as `hermes-ops`, piped file
-  transfers) for 60 minutes, kept in `/run/hermes-ops` (a reboot or `lock` ends it). Each code works
-  once per node; 5 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
+  transfers) for 30 minutes, kept in `/run/hermes-ops` (a reboot or `lock` ends it). Each code works
+  once per node; 3 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
   (`ident=hermes-ops`), each unlock and wrong code also to the alert chat. Root is root: while
   unlocked the agent could read every secret of that node, the TOTP secret included, so an unlock
   the owner did not ask for means a new secret (write it on n1, `--tags ops`, replace the
