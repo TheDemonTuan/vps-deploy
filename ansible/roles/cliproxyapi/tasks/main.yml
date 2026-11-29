@@ -98,7 +98,7 @@
   ansible.builtin.command: >-
     docker run --rm --network container:edge-cloudflared
     -v /opt/platform/edge/cloudflare-ca:/ca:ro,z curlimages/curl:8.23.0
-    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --write-out '%{http_code} '
+    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --output /dev/null --write-out '%{http_code} '
     --resolve cpa-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4 -H 'CF-Connecting-IP: 203.0.113.10'
     https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v1/models
     https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v8/management/config
