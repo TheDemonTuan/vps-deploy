@@ -125,7 +125,9 @@ flowchart LR
   in plain words, what it means for bans, reads and writes, the command to start with, and the
   fleet's writer and LAPI node; the recovery is a reply to it, with how long it lasted. A LAPI
   switch alerts only after 5 minutes (it waits out the old writer's lease). The same problem from
-  every follower points at the node they follow. The edge's messages use the same marks (🔴 problem,
+  every follower points at the node they follow. Every node also checks that its CrowdSec AppSec
+  accepts Traefik's bouncer key (a 401 there lets every request through uninspected; metric
+  `platform_appsec_ok`). The edge's messages use the same marks (🔴 problem,
   ✅ resolved, 🔁 writer moved, 🆘 needs a person). `bash platform/peer/peer.test.sh` exercises the
   follower checks and alerts without any node.
 - **One CrowdSec LAPI**, on the lease writer. Every node runs its own agent, AppSec, nftables and

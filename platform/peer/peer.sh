@@ -17,6 +17,8 @@
 #    keep up with the writer. Telegram after two bad runs in a row (explain: what the check
 #    guards, its impact, where to start, the fleet's writer and LAPI), and a reply to that message
 #    when it recovers, with how long it lasted.
+# 4. On every node, that its CrowdSec AppSec accepts Traefik's bouncer key (a 401 lets every
+#    request through uninspected).
 # CrowdSec shares bans through its one LAPI (roles/crowdsec), not here.
 # /etc/platform/peer.env: NODE (edge id), NAME (host id, in alerts), NODE_IP, ROLE (primary|replica before any failover), LEASE_URL,
 # TELEGRAM_CHAT_ID. /etc/platform/nodes: "<id> <ip> <ecdsa host key>" per edge node (ansible).
@@ -86,6 +88,11 @@ explain() {
       what="$NODE keeps a live copy of the ban database from the LAPI on $lapi_node, to take the LAPI over if $lapi_node fails. If every other node reports this, the cause is on $lapi_node."
       impact="None on blocking now: $NODE asks the LAPI on $lapi_node live. Only a takeover by $NODE could miss the newest bans and unbans, and it refuses one without a copy verified in the last 10 min."
       look="sudo docker logs --tail 50 litestream-crowdsec" ;;
+    "crowdsec appsec")
+      title="AppSec WAF is not checking requests"
+      what="Traefik on $NODE sends every request to CrowdSec AppSec (172.31.254.1:7422) for its virtual-patching and CRS rules; a check with Traefik's own bouncer key was not answered."
+      impact="Requests still reach the apps (crowdsecAppsecFailureBlock: false) but the WAF inspects none of them on $NODE; IP bans still apply."
+      look="sudo grep -E 'Unauthorized request|Error checking auth' /var/log/crowdsec.log | tail" ;;
     *) title=$1 what="" impact="unknown" ;;
   esac
 }
@@ -303,6 +310,37 @@ if [ -n "$writer_ip" ] && [ "$writer" != "$NODE" ]; then
   fi
 fi
 
+# --- 4. AppSec
+# Probed the way Traefik's bouncer calls it, with Traefik's own key, so it goes red exactly when
+# Traefik's queries are refused.
+appsec_key=/opt/platform/edge/secrets/crowdsec-bouncer-key
+appsec=000
+if [ -s "$appsec_key" ]; then
+  # The key goes through curl's config on stdin, never on a command line. A benign GET: AppSec answers allow.
+  appsec=$(printf 'header = "X-Crowdsec-Appsec-Api-Key: %s"\n' "$(cat "$appsec_key")" |
+    curl -s -o /dev/null -w '%{http_code}' -m 5 -K - -X POST \
+      -H 'X-Crowdsec-Appsec-Ip: 127.0.0.1' -H 'X-Crowdsec-Appsec-Uri: /healthz' -H 'X-Crowdsec-Appsec-Verb: GET' \
+      -H 'X-Crowdsec-Appsec-Host: localhost' -H 'X-Crowdsec-Appsec-User-Agent: platform-peer' \
+      http://172.31.254.1:7422/) || true
+  [[ $appsec =~ ^[0-9]{3}$ ]] || appsec=000
+fi
+lapi_where=$(cat "$state/lapi" 2>/dev/null)
+[ "$lapi_where" = here ] && lapi_where=$NODE
+lapi_where=${lapi_where:-unsettled}
+if [ ! -s "$appsec_key" ]; then
+  report "crowdsec appsec" fail "no bouncer key at $appsec_key"
+elif [ "$appsec" = 200 ]; then
+  report "crowdsec appsec" ok "AppSec on 172.31.254.1:7422 accepts Traefik's key"
+elif [ "$appsec" = 401 ]; then
+  report "crowdsec appsec" fail "AppSec refused Traefik's bouncer key (HTTP 401): it could not check it with the LAPI on $lapi_where"
+elif [ "$appsec" = 000 ]; then
+  # 5: CrowdSec is stopped on a node while the LAPI moves with the writer (platform/crowdsec/lapi.sh,
+  # the old writer's lease runs out first), like the "crowdsec lapi" check above.
+  report "crowdsec appsec" fail "AppSec does not answer on 172.31.254.1:7422" 5
+else
+  report "crowdsec appsec" fail "AppSec answered HTTP $appsec"
+fi
+
 # Metrics for the monitoring agent's node-exporter (platform/monitor), written atomically. No lag
 # sample when it could not be measured: a gap in the panel, never a false 0.
 metrics=/var/lib/node-exporter/platform.prom
@@ -315,6 +353,8 @@ platform_lease_writer{writer="$writer"} 1
 platform_role_primary $([ "$role" = primary ] && echo 1 || echo 0)
 # HELP platform_replica_lag_txids Transactions the replica is behind the primary (0 on the primary).
 ${lag:+platform_replica_lag_txids $lag}
+# HELP platform_appsec_ok 1 when this node's AppSec accepted Traefik's bouncer key in this run.
+platform_appsec_ok $([ "$appsec" = 200 ] && echo 1 || echo 0)
 EOF
 mv -f "$metrics.tmp" "$metrics"
 exit 0
