@@ -511,7 +511,7 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   then reviewed for placeholders, markup and terms; re-check after an upgrade) and
   `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
   on them. `hermes` and `hermes-daily` list every command in Telegram's menu, the everyday ones
-  first (`max_commands: 100`, written into their own `config.yaml`: the managed scope cannot set
+  first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into their own `config.yaml`: the managed scope cannot set
   the menu); the video agents keep Hermes' default. `hermes`' menu button opens the Webapp in
   Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command.
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
