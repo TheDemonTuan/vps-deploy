@@ -1,6 +1,6 @@
 # `ops` (platform/hermes/ops.sh): the boss agent's hand on every node, its boss key as user hermes-ops,
 # whose ForceCommand runs hermes-ops.py as root through sudo. Read-only checks at any time; root for
-# 30 minutes once the owner's 6-digit code unlocks it (platform/README.md "Hermes agents").
+# 12 hours once the owner's 6-digit code unlocks it (platform/README.md "Hermes agents").
 - name: Look for the owner's TOTP secret on {{ secrets_source }}
   ansible.builtin.stat:
     path: /etc/platform/hermes-ops.totp
