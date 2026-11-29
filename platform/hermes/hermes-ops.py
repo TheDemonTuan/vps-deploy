@@ -20,6 +20,7 @@ Every call goes to the journal (identifier hermes-ops, with the caller's address
 wrong code also go to the fleet's alert chat. The unlock lives in /run: a reboot locks.
 """
 import base64
+import fcntl
 import hashlib
 import hmac
 import json
@@ -182,10 +183,13 @@ def main() -> None:
     if head == "unlock":
         if not (rest.isdigit() and len(rest) == 6):
             fail("unlock takes the owner's 6-digit code")
-        held = lockout(now)
-        if held:
-            fail(f"refused: {FAILS_ALLOWED} wrong codes in {FAILS_WINDOW // 60} minutes; no code is checked until {clock(held)}")
-        until = unlock(rest, now)
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        with open(os.path.join(STATE, "lock"), "w", encoding="utf-8") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)  # parallel sessions must not each get FAILS_ALLOWED tries
+            held = lockout(now)
+            if held:
+                fail(f"refused: {FAILS_ALLOWED} wrong codes in {FAILS_WINDOW // 60} minutes; no code is checked until {clock(held)}")
+            until = unlock(rest, now)
         if not until:
             syslog.syslog(f"from={caller} wrong or used code")
             notify("the coding bot sent a wrong or already used root code (ops unlock).")
