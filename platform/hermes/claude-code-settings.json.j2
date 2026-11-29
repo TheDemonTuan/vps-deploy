@@ -1,14 +1,14 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "apiKeyHelper": "printenv OMNIROUTE_CLAUDE_CODE_KEY",
-  "model": "cc/claude-opus-5-5",
+  "apiKeyHelper": "printenv CPA_CLI_KEY",
+  "model": "claude-opus-5-5",
   "effortLevel": "high",
   "env": {
-    "ANTHROPIC_BASE_URL": "https://omniroute-api.tuannguyenviet.site",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "cc/claude-opus-5-5",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "cc/claude-sonnet-5-5",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "cc/claude-haiku-5-5",
-    "CLAUDE_CODE_SUBAGENT_MODEL": "agy/gemini-3.8-flash-high",
+    "ANTHROPIC_BASE_URL": "{{ hermes_cpa_api }}",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "claude-haiku-5-5",
     "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "DISABLE_AUTOUPDATER": "1"
