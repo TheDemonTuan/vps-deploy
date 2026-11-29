@@ -64,8 +64,8 @@ fallback_providers: []
 auxiliary:
   compression:
     provider: omniroute
-    model: agy/gemini-3.8-flash-medium
-    reasoning_effort: medium
+    model: agy/gemini-3.8-flash-{{ 'high' if agent.compress_at is defined else 'medium' }}
+    reasoning_effort: {{ 'high' if agent.compress_at is defined else 'medium' }}
   title_generation:
     provider: omniroute
     model: agy/gemini-3.8-flash-low
@@ -74,9 +74,14 @@ auxiliary:
     model: agy/gemini-3.8-flash-medium
     reasoning_effort: medium
 {% if not agent.bare | default(false) %}
-# Compact long chats at 200K tokens rather than half the 500K window: faster, steadier turns.
+# Hermes takes the lower of the window fraction and the token cap. Leave 20% headroom
+# on the coding bot's 500K window and announce compaction so a long summary isn't silent.
 compression:
-  threshold_tokens: 200000
+{% if agent.compress_at is defined %}
+  threshold: 0.80
+  progress_notices: true
+{% endif %}
+  threshold_tokens: {{ agent.compress_at | default(200000) }}
 # Subagents (delegate_task) only research, which the prompt says to check, not trust: Gemini Flash
 # high, its level in the id. A child pinned to a model gets no fallback unless it is listed here.
 delegation:
@@ -185,9 +190,14 @@ display:
   language: vi
   platforms:
     telegram:
-      # Telegram's own defaults are off and terse: show each step in one edited bubble
-      # (40-char previews), and the step and its count in the busy and heartbeat notices.
+{% if agent.name == 'hermes' %}
+      # New actions go below notices instead of editing a bubble above them.
+      tool_progress: new
+      tool_progress_grouping: separate
+      cleanup_progress: true
+{% else %}
       tool_progress: all
+{% endif %}
       busy_ack_detail: true
 agent:
   # Off on every surface (Telegram, Webapp, cron, `hermes -z`, subagents), not only in one
