@@ -204,13 +204,13 @@ display:
   language: vi
   platforms:
     telegram:
-{% if agent.name == 'hermes' %}
-      # New actions go below notices instead of editing a bubble above them.
-      tool_progress: new
-      tool_progress_grouping: separate
-      cleanup_progress: true
-{% else %}
       tool_progress: all
+{% if agent.name == 'hermes' %}
+      # Each tool call (not "new": one line per run of the same tool) in its own message below the
+      # notices, its command's first 200 characters (40 by default); deleted once the reply lands.
+      tool_progress_grouping: separate
+      tool_preview_length: 200
+      cleanup_progress: true
 {% endif %}
       busy_ack_detail: true
 agent:
