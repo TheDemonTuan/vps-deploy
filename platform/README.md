@@ -520,7 +520,9 @@ in `/model` sets both, and `agent.reasoning_overrides` sends the same level; the
   commands run without a reviewer; video agents: manual, denied in cron and unattended runs;
   every agent: Hermes' hardline patterns and the `deny` globs, force push and repo delete, always
   blocked), and requires approval before skill or memory writes (`/skills
-  pending`, `/memory pending`). Telegram user and chat ids reach the models hashed
+  pending`, `/memory pending`). It leaves out the confirm switches and `command_allowlist`, so an
+  "Always" answer (a flagged command, `/new`, `/reset`, `/undo`, `/reload-mcp`) persists in the
+  agent's own `config.yaml`; "Session" lasts until `/new`. Telegram user and chat ids reach the models hashed
   (`privacy.redact_pii`), ended chats idle for 90 days are deleted (`sessions.auto_prune`), and
   no usage statistics go to Nous (`telemetry`). Change it in git and run `--tags hermes`:
   `platform/hermes/drain.sh` restarts each agent whose settings changed once no chat, cron job

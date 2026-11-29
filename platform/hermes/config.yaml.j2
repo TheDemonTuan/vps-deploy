@@ -111,8 +111,6 @@ approvals:
   cron_mode: deny
   single_query_mode: deny
   unattended_mode: deny
-  mcp_reload_confirm: true
-  destructive_slash_confirm: true
   # Blocked even under /yolo and mode off.
   deny:
     - 'git push --force*'
@@ -132,8 +130,10 @@ approvals:
     # The secret behind the owner's root codes (ops unlock) on every node.
     - '*hermes-ops.totp*'
 {% endif %}
-# "Always approve" never persists: every flagged command is judged again.
-command_allowlist: []
+# Not pinned here, so an "Always" answer sticks: Hermes writes it to the agent's own config.yaml
+# (command_allowlist for a flagged command; approvals.destructive_slash_confirm for /new, /reset and
+# /undo; approvals.mcp_reload_confirm), and a managed leaf would win over it. "Session" lasts the chat
+# session only (/new starts another).
 checkpoints:
   enabled: true
 
