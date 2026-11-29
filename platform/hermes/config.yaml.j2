@@ -78,9 +78,15 @@ auxiliary:
   compression:
     provider: omniroute
     model: agy/gemini-3.8-flash-medium
+  # The smart guardian gates every flagged command: Haiku answers in ~1 s (Gemini Flash took ~6 s,
+  # same verdicts), GPT luna if it fails; no Gemini. Three attempts of `timeout` each before the
+  # fallback, so a stalled Haiku costs ~33 s, not the default 30 s timeout's ~95 s.
   approval:
-    provider: omniroute
-    model: agy/gemini-3.8-flash-medium
+    provider: omniroute-claude
+    model: cc/claude-haiku-5-5
+    timeout: 10
+    fallback_chain:
+      - {provider: omniroute-codex, model: cx/gpt-6-luna}
   title_generation:
     provider: omniroute
     model: agy/gemini-3.8-flash-low
