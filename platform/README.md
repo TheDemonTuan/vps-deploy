@@ -633,6 +633,23 @@ agents on n2, n3 for those on n3 and n4. Each node has its own accounts, keys an
   `cpa: true` has one in its CLIProxyAPI (`HERMES_PROVIDER_CPA_API_KEY`; n1: `hermes-daily`; n3:
   `hermes`, `hermes-video`, `hermes-anhthu`), `hermes`' CLIs another on n3 (`CPA_CLI_KEY`);
   deleting one cuts that agent off.
+- **Restricted keys** (plugin `tdt-key-scope`, `platform/cliproxyapi/key-scope`, built on the
+  node by the role): in the panel's Config, one entry per key under
+  `plugins.configs.tdt-key-scope.keys`:
+  ```yaml
+  - name: friend
+    key: sk-…                                   # 32+ characters, never also in access.api-keys
+    models: [claude-sonnet-5-5, "gpt-5*"]       # as /v1/models names them; "*": all
+    auths: [claude-…@gmail.com.json, "codex-*"] # auth file names in the panel; "*": all
+  ```
+  Its `/v1/models` and `/v1beta/models` list only those models, other models answer 403, and
+  CPA picks only among those accounts (403 when none of them serves the model). It reaches the
+  model routes only (chat, completions, messages, Responses over HTTP, Gemini generate and
+  count), with the key in a header (`Authorization`, `x-api-key`, `x-goog-api-key`), not
+  `?key=`. In `access.api-keys` as well, it would also pass without the plugin and reach
+  every route. A mistake in the list (a misspelt field, an empty list, a short key) is refused
+  and every restricted key stops until it is fixed (container log, `pluginhost`); the keys in
+  `access.api-keys` are untouched.
 - **Quotas**: the panel's quota page (Claude, Codex, Antigravity, Kimi, xAI). No usage history
   (dropped upstream in v6.10.0; CPA Usage Keeper would add it); logs are the container's
   (`cliproxyapi`, in VictoriaLogs).
@@ -645,11 +662,11 @@ agents on n2, n3 for those on n3 and n4. Each node has its own accounts, keys an
   there and the panel's bodies (`local-body-scope.yaml`); the panel is out of the managed WAF and
   of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare ends a non-streaming
   request that runs past 100 s (524): stream long ones.
-- **Upgrade**, one node at a time: the image tag and digest in `platform/cliproxyapi/compose.yml`
-  and `cliproxyapi_panel` in `group_vars/edge.yml` (the panel release and its `management.html`
-  digest; CLIProxyAPI never updates it itself), then `ansible-playbook site.yml --limit <node>
-  --tags cliproxyapi`. Compose stops the old container (streams get 30 s) before the new one
-  starts.
+- **Upgrade**, one node at a time: the image tag and digest in `platform/cliproxyapi/compose.yml`,
+  `cliproxyapi_plugin_builder` (the Go image of that release's Dockerfile) and `cliproxyapi_panel`
+  in `group_vars/edge.yml` (the panel release and its `management.html` digest; CLIProxyAPI
+  never updates it itself), then `ansible-playbook site.yml --limit <node> --tags cliproxyapi`.
+  Compose stops the old container (streams get 30 s) before the new one starts.
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
   `edge-cliproxyapi` (172.31.246.0/28), which recreates it.

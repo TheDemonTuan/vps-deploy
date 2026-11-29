@@ -20,6 +20,16 @@ access:
   # Client keys. Never leave this list empty: without a key the proxy serves anyone.
   api-keys:
     - "{{ cliproxyapi_seed_key }}"
+plugins:
+  enabled: true
+  # Mounted read-only (compose.yml); the role builds tdt-key-scope.so there.
+  dir: /opt/plugins
+  configs:
+    # Restricted client keys, each to the models and accounts it lists (platform/README.md
+    # "CLIProxyAPI"). Such a key is never in access.api-keys.
+    tdt-key-scope:
+      enabled: true
+      keys: []
 routing:
   # A session keeps its account (prompt cache); it moves only when that account fails.
   session-affinity: true
