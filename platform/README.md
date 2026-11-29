@@ -323,7 +323,7 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 
 | Agent | Node | Bot | Who may chat | Default model | OmniRoute key |
 |---|---|---|---|---|---|
-| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `cc/claude-opus-5-5`, reasoning `high` | `hermes-n3` |
+| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5` (CLIProxyAPI), reasoning `high` | `hermes-n3` |
 | `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-daily` |
 | `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-n3-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu` |
@@ -331,8 +331,10 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 `hermes`, `hermes-daily` and `hermes-video` fall back to `cx/gpt-6.2-sol`, then (when it is not the default) `agy/gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned providers only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
-Gemini (`hermes_models` in `group_vars/edge.yml`). Claude and GPT by their base id: `/reasoning`
-picks the level for the chat, `/reasoning <level> --global` for the agent (OmniRoute applies
+Gemini (`hermes_models` in `group_vars/edge.yml`). Claude goes through n3's CLIProxyAPI for
+`hermes`, `hermes-daily` and `hermes-video` (`cpa: true`, by its id there: `claude-opus-5-5`) and
+through OmniRoute (`cc/claude-opus-5-5`) for `hermes-anhthu`. Claude and GPT by their base id: `/reasoning`
+picks the level for the chat, `/reasoning <level> --global` for the agent (the proxies apply
 `output_config.effort` and `reasoning.effort`); `reasoning: high` in host_vars writes `hermes`'
 default once into its own `config.yaml` (a managed value would win over `--global`), the others
 keep Hermes' `medium`. Gemini ids carry their level (`-high`, `-medium`, `-low`) and
@@ -444,20 +446,19 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
   endpoint only; its IP allow list, n2's address, is stored but OmniRoute 3.8.55 does not enforce
   per-key IP lists). With `claude_code: true`, `hermes` runs the Claude Code CLI it installed
   with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json`,
-  mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): OmniRoute, `cc/*`
-  models (default `cc/claude-opus-5-5` at `effortLevel: high`, `--effort` per run: OmniRoute drops
-  a level suffix on `/v1/messages`, so `cc/claude-opus-5-5-high` ran at Claude Code's own
-  `medium`), every subagent (Explore, Plan, …) on
-  `agy/gemini-3.8-flash-high` (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`: Claude Code warns about the
-  unknown id and sends it), the key through `apiKeyHelper`, reads of `/etc/hermes-policy` denied. What Claude Code
+  mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): n3's CLIProxyAPI,
+  the Claude models by their id there (default `claude-opus-5-5` at `effortLevel: high`,
+  `--effort` per run), every subagent (Explore, Plan, …) on `claude-haiku-5-5`
+  (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), the key (`CPA_CLI_KEY`) through `apiKeyHelper`, reads of
+  `/etc/hermes-policy` denied. What Claude Code
   runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
   (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
   OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
   (`platform/hermes/opencode.json.j2`, mounted at `/etc/opencode/opencode.json`, OpenCode's system
-  scope over every user and project config): `hermes_models` through OmniRoute, Claude and GPT also
-  with each level as an id suffix (OmniRoute takes a GPT level from it), default
-  `cc/claude-opus-5-5-high` (each Claude id sends its level as `output_config.effort`, which
-  OmniRoute does not take from the suffix there), titles on Gemini Flash low, its only subagent `explore` (read-only) on
+  scope over every user and project config): `hermes_models`, Claude through n3's CLIProxyAPI
+  (`CPA_CLI_KEY`) and the rest through OmniRoute, Claude and GPT also with each level as an id
+  suffix (OmniRoute takes a GPT level from it), default `cc/claude-opus-5-5-high` (each Claude id
+  sends its CLIProxyAPI id and its level as `output_config.effort`), titles on Gemini Flash low, its only subagent `explore` (read-only) on
   `agy/gemini-3.8-flash-high` (`general`, which edits, off), no other provider (no free OpenCode
   models), no session sharing or updates, `/etc/hermes-policy` and the force-push globs (`+refspec`
   too, as in Hermes' `deny` and Claude Code's settings) denied. Its prompt runs a larger change as plan then
@@ -546,11 +547,13 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
-  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
+  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; the `cpa`
+  agents `HERMES_PROVIDER_CPA_API_KEY` (a client key of their own in n3's CLIProxyAPI panel,
+  "CLIProxyAPI" below); `hermes` and
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
-  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`)
-  `OMNIROUTE_CLAUDE_CODE_KEY` (key `hermes-claude-code`: models `cc/*` and `agy/gemini-3.8-flash-high`, no combos), `hermes`
-  (`opencode`) `OMNIROUTE_OPENCODE_KEY` (key `hermes-opencode`: models `cc/*`, `cx/*`, `agy/*`, no
+  `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`,
+  `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes`
+  (`opencode`) `OMNIROUTE_OPENCODE_KEY` (key `hermes-opencode`: models `cx/*`, `agy/*`, no
   combos), `hermes`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
@@ -626,7 +629,9 @@ to the bots. Each node has its own accounts, keys and settings; nothing is share
   and the copy that refreshes second loses the account (upstream #7803). One account signed in
   on both nodes is two separate grants sharing one quota.
 - **Client keys**: `access.api-keys` in the panel's settings. The role seeds one (`sk-…`) and
-  stops when the list is empty: without a key the proxy serves anyone.
+  stops when the list is empty: without a key the proxy serves anyone. On n3 the Hermes agents
+  with `cpa: true` have one each (`HERMES_PROVIDER_CPA_API_KEY`), `hermes`' CLIs another
+  (`CPA_CLI_KEY`); deleting one cuts that agent off.
 - **Quotas**: the panel's quota page (Claude, Codex, Antigravity, Kimi, xAI). No usage history
   (dropped upstream in v6.10.0; CPA Usage Keeper would add it); logs are the container's
   (`cliproxyapi`, in VictoriaLogs).

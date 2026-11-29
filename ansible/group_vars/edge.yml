@@ -81,11 +81,14 @@ balanced_apps: [mc-hub, mc-hub-api]
 # account quotas (OMNIROUTE_QUOTA_KEY in its .env); render_offload: `render` sends heavy ffmpeg
 # renders to Modal (RENDER_* in its .env); fleet_read: read-only fleet metrics and logs
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
-# App tdt-hermes (`gh-token`, key github-app.pem next to its .env); claude_code: the Claude Code
-# CLI it installs with bun in its volume runs Claude through OmniRoute, its settings pinned
-# (claude-code-settings.json; OMNIROUTE_CLAUDE_CODE_KEY in its .env, platform/README.md);
-# opencode: the OpenCode CLI it installs the same way runs hermes_models through OmniRoute, its
-# settings pinned (opencode.json.j2; OMNIROUTE_OPENCODE_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
+# App tdt-hermes (`gh-token`, key github-app.pem next to its .env); cpa: Claude through
+# CLIProxyAPI (hermes_cpa_api) by its own id there (claude-opus-5-5) instead of OmniRoute's cc/,
+# with a client key of its own in that panel (HERMES_PROVIDER_CPA_API_KEY in its .env);
+# claude_code (needs cpa): the Claude Code CLI it installs with bun in its volume runs Claude
+# through CLIProxyAPI, its settings pinned (claude-code-settings.json; CPA_CLI_KEY in its .env,
+# platform/README.md); opencode (needs cpa): the OpenCode CLI it installs the same way runs
+# hermes_models, Claude through CLIProxyAPI and the rest through OmniRoute, its settings pinned
+# (opencode.json.j2; CPA_CLI_KEY and OMNIROUTE_OPENCODE_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
 # Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
 # (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
@@ -95,9 +98,10 @@ balanced_apps: [mc-hub, mc-hub-api]
 # mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2).
 hermes_agents: []
 # The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers
-# (opencode.json.j2), all through OmniRoute: Claude (cc/) and GPT (cx/) by base id in /model
-# (/reasoning picks the level), and in OpenCode also with each level OmniRoute serves as an id suffix
-# (cc/claude-opus-5-5-high; the bare id runs medium); Gemini (agy/) with its level in the id.
+# (opencode.json.j2), through OmniRoute: Claude (cc/; a `cpa` agent's through CLIProxyAPI, by
+# the id without cc/) and GPT (cx/) by base id in /model (/reasoning picks the level), and in
+# OpenCode also with each level as an id suffix (cc/claude-opus-5-5-high; the bare id runs
+# medium); Gemini (agy/) with its level in the id.
 hermes_models:
   cc/claude-opus-5-5: [low, high, xhigh, max]
   cc/claude-fable-5-2: [low, high, xhigh, max]
@@ -111,6 +115,9 @@ hermes_models:
   agy/gemini-3.8-flash-medium: []
   agy/gemini-3.8-flash-low: []
   agy/gemini-pro-agent: []
+# The CLIProxyAPI of the `cpa` agents: n3's, the one next to the bots (platform/README.md
+# "CLIProxyAPI"); its API host passes /v1/ only.
+hermes_cpa_api: https://cpa-n3-api.thedemontuan.dev
 # The boss agent's node; the nodes with agents it manages; its name ("" without one).
 hermes_boss_host: n4-rdd-nj-x86-8c16g
 hermes_boss_nodes: "{{ groups['edge'] | map('extract', hostvars) | selectattr('hermes_agents') | map(attribute='inventory_hostname') | list }}"
