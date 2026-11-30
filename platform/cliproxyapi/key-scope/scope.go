@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +28,12 @@ const (
 )
 
 var errUnknownMethod = errors.New("unknown method")
+
+// keysPage is the panel's "Key scope" page (/v0/resource/plugins/tdt-key-scope/keys): it edits
+// keys[] through CPA's own management API with the panel's key, so it serves nothing secret.
+//
+//go:embed keys.html
+var keysPage []byte
 
 // keyPolicy is one restricted client key (plugins.configs.tdt-key-scope.keys[]). It works only
 // through this plugin, so it never belongs in access.api-keys: if the plugin is off, broken or
@@ -60,6 +67,18 @@ func handle(method string, raw []byte) (any, error) {
 		return intercept(raw, true), nil
 	case "response.intercept_after":
 		return filterModelList(raw), nil
+	case "management.register":
+		return map[string]any{"resources": []map[string]string{{
+			"Path":        "/keys",
+			"Menu":        "Key scope",
+			"Description": "Restricted client keys: the models and accounts each may use.",
+		}}}, nil
+	case "management.handle":
+		return map[string]any{
+			"StatusCode": http.StatusOK,
+			"Headers":    http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}},
+			"Body":       keysPage,
+		}, nil
 	}
 	return nil, errUnknownMethod
 }
@@ -89,10 +108,11 @@ func register(raw []byte) (any, error) {
 			"Author":           "TheDemonTuan",
 			"GitHubRepository": "https://github.com/TheDemonTuan/vps-deploy",
 			"Logo":             "",
-			// None: the panel's plugin form edits only flat fields; keys live in config.yaml.
+			// None: the Key scope page (keysPage) edits keys[].
 			"ConfigFields": []any{},
 		},
 		"capabilities": map[string]bool{
+			"management_api":                       true,
 			"frontend_auth_provider":               true,
 			"frontend_auth_omit_body":              true,
 			"request_interceptor":                  true,

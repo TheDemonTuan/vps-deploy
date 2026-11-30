@@ -30,7 +30,8 @@ http:
       headers:
         customResponseHeaders:
           X-Content-Type-Options: "nosniff"
-          X-Frame-Options: "DENY"
+          # SAMEORIGIN: the panel shows plugin pages (/v0/resource/plugins/…) in a frame.
+          X-Frame-Options: "SAMEORIGIN"
           Referrer-Policy: "strict-origin-when-cross-origin"
   services:
     cliproxyapi:
