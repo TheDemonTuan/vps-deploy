@@ -88,9 +88,11 @@ services:
       # built-in list or $HERMES_HOME/locales, not from the image's locales directory.
       - ./vi.yaml:/opt/data/locales/vi.yaml:ro,z
       # Fixes Hermes lacks (patches/, checked against this image by the hermes role): /btw mid-turn
-      # answers from the running turn, and /btw works on a Telegram conversation in the Webapp.
+      # answers from the running turn; /btw and every other slash command (/memory, /skills…) work
+      # on a Telegram conversation in the Webapp.
       - ./patches/agent/side_question.py:/opt/hermes/agent/side_question.py:ro,z
       - ./patches/gateway/session_tui_side.py:/opt/hermes/gateway/session_tui_side.py:ro,z
+      - ./patches/gateway/session_commands.py:/opt/hermes/gateway/session_commands.py:ro,z
 {% if agent.render_offload | default(false) %}
       # `render -- ffmpeg …`: this node or Modal, whichever fits (render/render.py, RENDER_* in its .env).
       - ./render.py:/usr/local/bin/render:ro,z
