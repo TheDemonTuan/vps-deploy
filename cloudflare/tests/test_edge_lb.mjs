@@ -586,6 +586,16 @@ test('CLIProxyAPI (any node): a client keeps its node for every call, writes inc
   assert.deepEqual(calls.map((c) => c.node), ['n2', 'n2', 'n2', 'n2', 'n2', 'n2']);
 });
 
+test('CLIProxyAPI: a client keeps its node by its key from any of its addresses', async () => {
+  let key = 0;
+  while (pickOrder(['n1', 'n2'], `Bearer k${key}`)[0] !== 'n1') key++;
+  for (const client of [clientOn('n1'), clientOn('n2')]) {
+    const headers = { authorization: `Bearer k${key}` };
+    assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}', headers }, client)).text(), 'n1');
+  }
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n1']);
+});
+
 test('CLIProxyAPI: a node failing before it answers hands the call, body and all, to the next, and gets its client back once up; a 524 is never resent', async () => {
   const client = clientOn('n1');
   const seen = [];

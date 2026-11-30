@@ -301,14 +301,16 @@ async function route(request, url, site, env, ctx, meta) {
 }
 
 // A site where any node takes any request (rules.any_node: CLIProxyAPI, whose Home holds every
-// account, key and session binding): a client stays on the node pickOrder gives it, and moves only
-// while that node fails before answering (no connection, a gateway's 502/503/504/52x), its body
-// sent again; the account (and the provider's prompt cache) stays Home's choice either way. No
+// account, key and session binding): a client stays on the node pickOrder gives its key (its
+// address only without one: a client on two lines, or a changing one, keeps its node), and moves
+// only while that node fails before answering (no connection, a gateway's 502/503/504/52x), its
+// body sent again; the account (and the provider's prompt cache) stays Home's choice either way. No
 // header deadline: a model may think for minutes. A 524 is never resent: that node took the request.
 async function anyNode(request, site, client, meta) {
   const body = SAFE.has(request.method) ? null : await request.arrayBuffer();
   const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
-  const order = pickOrder(site.nodes, client, Date.now(), [], {}, at.every(Number.isFinite) ? at : null);
+  const who = request.headers.get("authorization") || request.headers.get("x-api-key") || request.headers.get("x-goog-api-key") || client;
+  const order = pickOrder(site.nodes, who, Date.now(), [], {}, at.every(Number.isFinite) ? at : null);
   let last;
   for (const [i, node] of order.entries()) {
     try {
