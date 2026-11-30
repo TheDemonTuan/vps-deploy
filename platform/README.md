@@ -681,6 +681,46 @@ the client API itself, with every account; nothing is signed in twice.
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
   `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home.
 
+## Sub2API (n1)
+
+[Sub2API](https://github.com/Wei-Shaw/sub2api) v0.2.26 (`platform/sub2api`, role `sub2api`) on the
+nodes whose `host_vars` set `sub2api: true`: n1 for now. It runs in simple mode (`RUN_MODE=simple`:
+no balances, plans or payments), for the owner's own agents and CLIs.
+
+| Node | Panel (Access: the owner's email) | API (an API key) |
+|---|---|---|
+| n1 | <https://sub2api-n1.thedemontuan.dev> | `https://sub2api-n1-api.thedemontuan.dev` (`/v1`, `/v1beta`, `/antigravity`, …) |
+
+- **Panel**: after Access, Sub2API's own sign-in: `ADMIN_EMAIL` and `ADMIN_PASSWORD` in n1's
+  `/etc/platform/sub2api/.env` (made by the role, root 0600, with the database and Redis
+  passwords, `JWT_SECRET` and `TOTP_ENCRYPTION_KEY`; the last also encrypts the secrets Sub2API
+  stores, so it never changes). The admin is created from those lines at the first start only;
+  change the password in the panel afterwards.
+- **Data** (`platform/sub2api/data`, on `sub2api_writer`): PostgreSQL 18 (`sub2api-postgres`) holds
+  accounts, groups, keys, settings and usage; Redis 8 (`sub2api-redis`, append-only) holds scheduling
+  slots, sticky sessions, caches and leader locks. Both use the host network on `172.31.245.1`, the
+  `edge-sub2api` gateway, where the app (`sub2api`) dials them; no port leaves the node.
+- **Accounts**: added in the panel (Accounts). An OAuth sign-in keeps its pending session in the
+  process that started it: finish it on the same panel host. Never add an account that CLIProxyAPI
+  or OmniRoute also holds (its token or a second sign-in): a refresh rotates the token and the copy
+  that refreshes second loses the account. To move one, remove it there first.
+- **API keys**: the panel (API Keys), each bound to a group; a group selects the accounts.
+- **Files**: n1 `/var/lib/sub2api/` — `postgres/` (uid 70), `redis/` (uid 999), `app/` (uid 1000:
+  `config.yaml` written by the first start, the install lock). Not backed up: losing n1's disk means
+  signing the accounts in and making the keys again.
+- **Exposure**: on the API host Traefik (`dynamic/sub2api.yml`) answers 403 for `/api/` (the panel's
+  sign-in, admin and user API) and passes the gateway paths. AppSec skips the bodies on both hosts
+  (`local-body-scope.yaml`); the panel is out of the managed WAF and of log-based bans
+  (`02-sub2api-panel-whitelist.yaml`). Cloudflare ends a non-streaming request that runs past
+  100 s (524): stream long ones.
+- **Upgrade**: the image tags and digests in `platform/sub2api/compose.yml` and
+  `platform/sub2api/data/compose.yml` (PostgreSQL within 18), then
+  `ansible-playbook site.yml --limit n1-oci-sin1-arm-4c24g --tags sub2api`. Sub2API migrates the
+  database at start (a PostgreSQL advisory lock keeps it to one node).
+- **Another node**: not yet. It needs `172.31.245.1:5432` and `:6379` forwarded to the writer (as
+  CLIProxyAPI Home's tunnel), the writer's `.env` copied, and its host id in
+  `cloudflare/tofu/sub2api.tf`; the role refuses a node other than `sub2api_writer` until then.
+
 ## Publish content (mc-hub `import`)
 
 From the operator's machine, with ssh aliases named like the host ids (`n1-oci-sin1-arm-4c24g`):

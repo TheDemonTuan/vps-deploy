@@ -46,3 +46,19 @@ pre_eval:
       - DisableBodyInspection()
       - RemoveOutBandRuleByID(931100)
       - RemoveInBandRuleByID(931100)
+
+  # 6. Sub2API API hosts (platform/sub2api, sub2api-<node>-api): prompts, as on OmniRoute's. Traefik
+  # routes only its gateway paths there (/v1/, /v1beta/, /antigravity/, /backend-api/codex/, ...).
+  - filter: |-
+      req.Host startsWith "sub2api-n" && req.Host endsWith "-api.thedemontuan.dev"
+    apply:
+      - DisableBodyInspection()
+
+  # 7. Sub2API panels (sub2api-<node>, Cloudflare Access, then the admin sign-in): settings and
+  # pasted OAuth callback URLs, like OmniRoute's dashboard.
+  - filter: |-
+      req.Host startsWith "sub2api-n" && req.Host endsWith ".thedemontuan.dev" && not (req.Host endsWith "-api.thedemontuan.dev")
+    apply:
+      - DisableBodyInspection()
+      - RemoveOutBandRuleByID(931100)
+      - RemoveInBandRuleByID(931100)

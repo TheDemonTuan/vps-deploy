@@ -1,0 +1,114 @@
+# platform/sub2api: Sub2API on the nodes with `sub2api: true`, its PostgreSQL and Redis on
+# sub2api_writer (platform/README.md "Sub2API").
+- name: Sub2API runs on its database node only, until another node can reach 172.31.245.1 there
+  ansible.builtin.assert:
+    that: inventory_hostname == sub2api_writer
+    fail_msg: "{{ inventory_hostname }} has no route to the Sub2API database on {{ sub2api_writer }} (platform/README.md \"Sub2API\")"
+    quiet: true
+
+- name: Sub2API directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/platform/sub2api, mode: "0755"}
+    - {path: /opt/platform/sub2api-data, mode: "0755"}
+    - {path: /etc/platform/sub2api, mode: "0700"}
+    - {path: /var/lib/sub2api, mode: "0755"}
+    - {path: /var/lib/sub2api/app, owner: "1000", mode: "0700"}
+    - {path: /var/lib/sub2api/postgres, owner: "70", mode: "0700"}
+    - {path: /var/lib/sub2api/redis, owner: "999", mode: "0700"}
+  register: sub2api_dirs
+
+# Made here once, never in git or on the workstation (sudo cat /etc/platform/sub2api/.env). The
+# database and Redis keep the first passwords; the admin is created from the first two ADMIN_ lines.
+- name: Secrets present
+  ansible.builtin.stat:
+    path: /etc/platform/sub2api/.env
+  register: sub2api_env
+
+- name: Secrets (made once)
+  when: not sub2api_env.stat.exists
+  block:
+    - name: Draw them
+      ansible.builtin.set_fact:
+        sub2api_secrets:
+          db: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+          redis: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+          jwt: "{{ lookup('ansible.builtin.password', '/dev/null', length=64, chars=['0123456789abcdef']) }}"
+          totp: "{{ lookup('ansible.builtin.password', '/dev/null', length=64, chars=['0123456789abcdef']) }}"
+          admin: "{{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}"
+      no_log: true
+
+    - name: Write them
+      ansible.builtin.copy:
+        content: |
+          POSTGRES_PASSWORD={{ sub2api_secrets.db }}
+          DATABASE_PASSWORD={{ sub2api_secrets.db }}
+          REDIS_PASSWORD={{ sub2api_secrets.redis }}
+          JWT_SECRET={{ sub2api_secrets.jwt }}
+          TOTP_ENCRYPTION_KEY={{ sub2api_secrets.totp }}
+          ADMIN_EMAIL={{ sub2api_admin_email }}
+          ADMIN_PASSWORD={{ sub2api_secrets.admin }}
+        dest: /etc/platform/sub2api/.env
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+      no_log: true
+      diff: false
+
+- name: Compose files
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/sub2api/{{ item.src }}"
+    dest: "{{ item.dest }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: data/compose.yml, dest: /opt/platform/sub2api-data}
+    - {src: compose.yml, dest: /opt/platform/sub2api}
+
+# Recreated when a service changed (image, compose.yml): the old container stops before the new one
+# starts. --wait: until the health checks pass (Sub2API's first start migrates the database). Skipped
+# by --check on a first run: the directories do not exist yet.
+- name: PostgreSQL and Redis, then Sub2API
+  when: not (ansible_check_mode and sub2api_dirs.changed)
+  ansible.builtin.command: docker compose up -d --wait --wait-timeout 300
+  args:
+    chdir: "{{ item }}"
+  loop: [/opt/platform/sub2api-data, /opt/platform/sub2api]
+  register: sub2api_up
+  changed_when: sub2api_up.stderr is search('Creat|Recreat|Start')
+
+# Traefik (the edge role's, watching dynamic/): the API and panel hosts.
+- name: Sub2API routes
+  ansible.builtin.template:
+    src: "{{ platform_src }}/sub2api/traefik-sub2api.yml.j2"
+    dest: /opt/platform/edge/dynamic/sub2api.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+# As the tunnel asks this node's Traefik: the API host answers 401 without an API key and 403 for the
+# panel's API; the panel host serves the panel.
+- name: The API host wants an API key and hides the panel's API; the panel host has the panel
+  ansible.builtin.command: >-
+    docker run --rm --network container:edge-cloudflared
+    -v /opt/platform/edge/cloudflare-ca:/ca:ro,z curlimages/curl:8.23.0
+    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --output /dev/null --output /dev/null
+    --write-out '%{http_code} ' -H 'CF-Connecting-IP: 203.0.113.10'
+    --resolve sub2api-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4
+    --resolve sub2api-{{ edge_id }}.thedemontuan.dev:8080:172.31.250.4
+    https://sub2api-{{ edge_id }}-api.thedemontuan.dev:8080/v1/models
+    https://sub2api-{{ edge_id }}-api.thedemontuan.dev:8080/api/v1/settings/public
+    https://sub2api-{{ edge_id }}.thedemontuan.dev:8080/
+  register: sub2api_probe
+  until: sub2api_probe.stdout.split() == ['401', '403', '200']
+  retries: 5
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode

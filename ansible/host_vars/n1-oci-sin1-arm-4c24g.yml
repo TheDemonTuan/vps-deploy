@@ -7,3 +7,5 @@ edge_extra_networks:
 monitor_hub: true
 # CLIProxyAPI (group_vars/edge.yml): the client API for the owner and n2, and Home (cliproxyapi_home).
 cliproxyapi: true
+# Sub2API (group_vars/edge.yml): the app, and its PostgreSQL and Redis (sub2api_writer).
+sub2api: true
