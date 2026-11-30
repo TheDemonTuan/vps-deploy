@@ -654,10 +654,13 @@ agents on n2, n3 for those on n3 and n4. Each node has its own accounts, keys an
   `hermes`, `hermes-video`, `hermes-anhthu`), `hermes`' CLIs another on n3 (`CPA_CLI_KEY`);
   deleting one cuts that agent off.
 - **Restricted keys** (plugin `tdt-key-scope`, `platform/cliproxyapi/key-scope`, built on the
-  node by the role): the panel's **Key scope** page (plugin menu; it asks for the panel's key
-  once per tab) adds, removes and edits them: name, key ("Tạo key mới" makes one), the models
-  and the accounts it may use, picked from what CPA serves, or `*`/`?` patterns. It stores them in
-  `plugins.configs.tdt-key-scope.keys`, the same list the panel's Config shows:
+  node by the role): the panel's **Key scope** page (plugin menu; it uses the panel's key when
+  the panel remembers it, else asks once per tab) lists every client key, unrestricted ones
+  (`access.api-keys`) too, and limits any of them, one or many at once, to models and accounts
+  picked by provider and name or as `*`/`?` patterns. A key keeps its value when limited or
+  freed: the page moves it between `access.api-keys` and `plugins.configs.tdt-key-scope.keys` in
+  one write, and keeps a name for each unrestricted key in `labels` (by a hash of the key). It
+  refuses to leave `access.api-keys` empty. The entries, as the panel's Config shows them:
   ```yaml
   - name: friend
     key: sk-…                                   # 32+ characters, never also in access.api-keys
