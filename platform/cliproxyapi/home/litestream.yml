@@ -1,0 +1,67 @@
+# Litestream for CLIProxyAPI Home's home.db (accounts and their tokens, client keys, settings), so
+# Home can move to another CLIProxyAPI node with them (home.sh, platform/README.md "CLIProxyAPI").
+# The cliproxyapi role starts the profile this node needs:
+# primary (Home's node): replicates every WAL change of /var/lib/cliproxyapi-home/home.db within
+#   ~1 s into /srv/platform-sync/litestream/cliproxyapi-home, which the other nodes read over SFTP.
+# replica (every other CLIProxyAPI node): `relay` (platform/sync/relay.sh) mirrors Home's node's copy
+#   over read-only SFTP into /var/lib/platform-relay/cliproxyapi-home, and Litestream follows that
+#   mirror into /var/lib/cliproxyapi-home-follow, a file nothing opens until home.sh promote makes it
+#   this node's Home. PRIMARY_SSH and PRIMARY_HOST_KEY: /etc/platform/cliproxyapi-home-follow.env.
+name: cliproxyapi-home-litestream
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  mem_limit: 256m
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+x-litestream: &litestream
+  <<: *hardening
+  # The image of platform/crowdsec/litestream.yml.
+  image: litestream/litestream:0.5.18@sha256:513bff62a88fc0c86c73d27333c41c54c89fe890a7c32a551600adff9309b11b
+  container_name: litestream-cliproxyapi-home
+services:
+  primary:
+    <<: *litestream
+    profiles: [primary]
+    # Home's uid: its database and the copy it serves.
+    user: "10011:10011"
+    command: [replicate, -config, /etc/litestream.yml]
+    volumes:
+      - /var/lib/cliproxyapi-home:/data:z
+      - ./litestream-primary.yml:/etc/litestream.yml:ro,z
+      - /srv/platform-sync/litestream/cliproxyapi-home:/replica:z
+  relay:
+    <<: *hardening
+    # The image of platform/litestream/compose.yml's relay and mirror.
+    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    container_name: litestream-cliproxyapi-home-relay
+    profiles: [replica]
+    user: "1000:1000"
+    env_file:
+      - path: /etc/platform/cliproxyapi-home-follow.env
+        required: false
+    environment:
+      HOME: /tmp
+    entrypoint: [sh, /relay.sh, cliproxyapi-home]
+    volumes:
+      - /opt/platform/sync/relay.sh:/relay.sh:ro,z
+      - /var/lib/platform-relay/cliproxyapi-home:/relay:z
+      - /etc/platform/sync_key:/etc/relay/sync_key:ro,z
+  replica:
+    <<: *litestream
+    profiles: [replica]
+    user: "1000:1000"
+    # Starts once the relay holds a complete copy (/relay/at).
+    entrypoint: [sh, -c, 'until [ -s /relay/at ]; do sleep 1; done; exec litestream "$$@"', litestream]
+    command: [restore, -f, -follow-interval, 1s, -config, /etc/litestream.yml, /follow/home.db]
+    volumes:
+      - /var/lib/cliproxyapi-home-follow:/follow:z
+      - ./litestream-replica.yml:/etc/litestream.yml:ro,z
+      - /var/lib/platform-relay/cliproxyapi-home:/relay:ro,z

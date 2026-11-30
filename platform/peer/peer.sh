@@ -15,10 +15,10 @@
 # 2. On the writer: the R2 mirror runs only while the lease confirms this node, and the day's
 #    database backup goes to /data/backups (the mirror copies it to R2) and to OCI Object Storage.
 #    On the LAPI node, the same way, the CrowdSec controller (Telegram bot, Cloudflare edge list).
-# 3. On the other nodes, checks that the Litestream followers (mc-hub-api's database, the LAPI's)
-#    keep up with the writer. Telegram after two bad runs in a row (explain: what the check
-#    guards, its impact, where to start, the fleet's writer and LAPI), and a reply to that message
-#    when it recovers, with how long it lasted.
+# 3. On the other nodes, checks that the Litestream followers (mc-hub-api's database, the LAPI's,
+#    CLIProxyAPI Home's) keep up. Telegram after two bad runs in a row (five for Home's copy;
+#    explain: what the check guards, its impact, where to start, the fleet's writer and LAPI), and
+#    a reply to that message when it recovers, with how long it lasted.
 # 4. On every node, that its CrowdSec AppSec accepts Traefik's bouncer key (a 401 lets every
 #    request through uninspected).
 # CrowdSec shares bans through its one LAPI (roles/crowdsec), not here.
@@ -95,6 +95,11 @@ explain() {
       what="$NODE keeps a live copy of the ban database from the LAPI on $lapi_node, to take the LAPI over if $lapi_node fails. If every other node reports this, the cause is on $lapi_node."
       impact="None on blocking now: $NODE asks the LAPI on $lapi_node live. Only a takeover by $NODE could miss the newest bans and unbans, and it refuses one without a copy verified in the last 10 min."
       look="sudo docker logs --tail 50 litestream-crowdsec" ;;
+    "cliproxyapi home follower")
+      title="CLIProxyAPI Home copy is behind"
+      what="$NODE keeps a live copy of CLIProxyAPI Home's database (every account's tokens, client keys, settings) from Home's node, to take Home over by hand (home.sh promote) if that node is lost."
+      impact="None on requests now. Only a takeover by $NODE would start from an older copy, whose accounts refreshed since then need signing in again."
+      look="sudo docker logs --tail 50 litestream-cliproxyapi-home-relay; sudo docker logs --tail 50 litestream-cliproxyapi-home" ;;
     "crowdsec appsec")
       title="AppSec WAF is not checking requests"
       what="Traefik on $NODE sends every request to CrowdSec AppSec (172.31.254.1:7422) for its virtual-patching and CRS rules; a check with Traefik's own bouncer key was not answered."
@@ -268,6 +273,15 @@ fi
 # --- 3. Followers
 lag=""
 [ "$role" = primary ] && lag=0
+# newest <db>: the mirror's position (its highest LTX end txid on any level); nothing when the
+# relay has not reached the node it mirrors for 2 minutes.
+newest() {
+  local at
+  at=$(cat "/var/lib/platform-relay/$1/at" 2>/dev/null)
+  [[ $at =~ ^[0-9]+$ ]] && (( $(date +%s) - at < 120 )) || return 0
+  find "/var/lib/platform-relay/$1/copy/ltx" -mindepth 2 -maxdepth 2 -name '*.ltx' -printf '%f\n' 2>/dev/null |
+    sed -n 's/.*-\([0-9a-f]\{16\}\)\.ltx$/\1/p' | sort | tail -1
+}
 if [ -n "$writer_ip" ] && [ "$writer" != "$NODE" ]; then
   # Each follower reads only its relay's local mirror of the writer's copy (platform/sync/
   # relay.sh), so ours can only trail it; ahead means the writer started a new lineage (reset or
@@ -275,15 +289,6 @@ if [ -n "$writer_ip" ] && [ "$writer" != "$NODE" ]; then
   # the follower is stuck. Ours first, then the mirror, which only grows meanwhile.
   replica=$(tr -d '\n' <"$volume/mc-hub.db-txid" 2>/dev/null)
   copy=$(tr -d '\n' </var/lib/crowdsec/follow/crowdsec.db-txid 2>/dev/null)
-  # newest <db>: the mirror's position (its highest LTX end txid on any level); nothing when the
-  # relay has not reached the writer for 2 minutes.
-  newest() {
-    local at
-    at=$(cat "/var/lib/platform-relay/$1/at" 2>/dev/null)
-    [[ $at =~ ^[0-9]+$ ]] && (( $(date +%s) - at < 120 )) || return 0
-    find "/var/lib/platform-relay/$1/copy/ltx" -mindepth 2 -maxdepth 2 -name '*.ltx' -printf '%f\n' 2>/dev/null |
-      sed -n 's/.*-\([0-9a-f]\{16\}\)\.ltx$/\1/p' | sort | tail -1
-  }
   if [ "$role" = replica ]; then
     primary=$(newest mc-hub-api)
     before=$(cat "$state/primary-txid" 2>/dev/null)
@@ -323,6 +328,31 @@ if [ -n "$writer_ip" ] && [ "$writer" != "$NODE" ]; then
         report "crowdsec follower" ok "ours is at $(tx "$copy"), the LAPI on $writer at $(tx "$held")"
         printf '%s\n' "$writer" >"$state/crowdsec-synced"
       fi
+    fi
+  fi
+fi
+# The copy of CLIProxyAPI Home's database this node takes Home over from (platform/cliproxyapi/
+# home/home.sh promote), on every CLIProxyAPI node but Home's. Home's node is independent of the
+# lease writer: it is the one the follower's env names.
+if [ -s /etc/platform/cliproxyapi-home-follow.env ]; then
+  home_ip=$(sed -n 's/^PRIMARY_SSH=\(.*\):22$/\1/p' /etc/platform/cliproxyapi-home-follow.env)
+  home_node=$(awk -v ip="$home_ip" '$2 == ip {print $1}' /etc/platform/nodes)
+  home_node=${home_node:-$home_ip}
+  home_copy=$(tr -d '\n' </var/lib/cliproxyapi-home-follow/home.db-txid 2>/dev/null)
+  held=$(newest cliproxyapi-home)
+  before=$(cat "$state/cliproxyapi-home-txid" 2>/dev/null)
+  if [ -z "$held" ]; then
+    report "cliproxyapi home follower" fail "the relay's mirror of Home's copy on $home_node is missing or over 2 min old: it has not reached $home_node over SFTP (docker logs litestream-cliproxyapi-home-relay); ours is at $(tx "$home_copy")" 5
+  else
+    echo "$held" >"$state/cliproxyapi-home-txid"
+    if [ -z "$home_copy" ]; then
+      report "cliproxyapi home follower" fail "no local copy yet (its restore has not finished); Home on $home_node is at $(tx "$held")" 5
+    elif [[ $home_copy > $held ]]; then
+      report "cliproxyapi home follower" fail "ours is at $(tx "$home_copy"), past the newest on $home_node ($(tx "$held")): its copy started over, so ours needs a fresh restore" 5
+    elif [ -n "$before" ] && [[ $home_copy < $before ]]; then
+      report "cliproxyapi home follower" fail "ours is stuck at $(tx "$home_copy"), behind where Home on $home_node was a minute ago ($(tx "$before"))" 5
+    else
+      report "cliproxyapi home follower" ok "ours is at $(tx "$home_copy"), Home on $home_node at $(tx "$held")"
     fi
   fi
 fi

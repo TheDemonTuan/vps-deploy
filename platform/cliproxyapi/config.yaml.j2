@@ -13,6 +13,13 @@ server:
 routing:
   # A session keeps its account (prompt cache); it moves only when that account fails.
   session-affinity: true
+requests:
+  payload:
+    # A Claude server-side compaction request (OMP's /compact) must not carry the context_management
+    # that the Claude Code cloak adds (Anthropic answers 400; upstream PR #6716, closed unmerged).
+    filter:
+      - models: [{name: "claude-*", protocol: claude, exist: [compaction.type]}]
+        params: [context_management]
 oauth:
   auth-dir: /data/auths
   providers:
@@ -36,3 +43,13 @@ oauth:
           replacement: '(end of runtime environment)'
       # After the first 403 for a ToS violation, every Antigravity account pauses this long.
       tos-pause-window: 6h
+  # Claude desktop's gateway (the owner's workstation) lists only claude-* names: GPT and Gemini
+  # under these too, beside their own ids (fork).
+  model-alias:
+    codex:
+      - {name: gpt-6.1-sol, alias: claude-sol, fork: true}
+      - {name: gpt-6-astra, alias: claude-astra, fork: true}
+    antigravity:
+      - {name: gemini-4-hydrogen-xhigh, alias: claude-hydrogen-xhigh, fork: true}
+      - {name: gemini-4-argon-high, alias: claude-argon-high, fork: true}
+      - {name: gemini-3.8-flash-high, alias: claude-flash-high, fork: true}

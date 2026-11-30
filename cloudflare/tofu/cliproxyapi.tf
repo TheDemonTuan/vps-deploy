@@ -3,7 +3,7 @@
 # and cpa-<id>-api (the client API; that node's Traefik passes only /v1/ and /v1beta/).
 locals {
   cliproxyapi_ids = {
-    for k in ["n1-oci-sin1-arm-4c24g", "n3-vhs-buf-x86-4c16g"] : k => local.edge_hosts[k].edge.id
+    for k in ["n1-oci-sin1-arm-4c24g", "n2-oci-sin2-arm-4c24g", "n3-vhs-buf-x86-4c16g", "n4-rdd-nj-x86-8c16g"] : k => local.edge_hosts[k].edge.id
   }
   cliproxyapi_ingress = {
     for k, id in local.cliproxyapi_ids : k => [
