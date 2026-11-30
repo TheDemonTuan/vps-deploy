@@ -12,6 +12,9 @@ sudo env_keep): another chat, a cron job or a subagent gets no root from someone
   inspect <container>        docker inspect without its environment
   journal [unit] [lines]     the journal, or one unit's (default 200 lines, at most 5000)
   unit <unit>                systemctl status
+  quota [refresh] [provider] CLIProxyAPI's accounts and what is left of their quota windows, from
+                             Home's last probe; `refresh` asks every account (of the provider)
+                             upstream first, about a minute and a half for all
   unlock <code>              root for an hour, for the calling session only; a code works for 10
                              minutes, once; after 3 wrong codes in 15 minutes no code is checked
                              for 15 minutes
@@ -23,6 +26,7 @@ Every call goes to the journal (identifier hermes-ops, with the caller's address
 wrong code also go to the fleet's alert chat. The unlock lives in /run: a reboot locks.
 """
 import base64
+import calendar
 import fcntl
 import hashlib
 import hmac
@@ -42,6 +46,10 @@ STATE = "/run/hermes-ops"
 UNLOCK_SECONDS = 3600
 FAILS_ALLOWED, FAILS_WINDOW = 3, 900
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:-]*")
+# CLIProxyAPI Home's management API: on Home's node, or the forward to it on the others; its key
+# stays here (/etc/platform/cliproxyapi/.env), the caller sees only the quota table.
+HOME_API = "http://172.31.246.1:8327/v8/management/"
+HOME_ENV = "/etc/platform/cliproxyapi/.env"
 USAGE = __doc__.split("\n\n")[1]
 READ = {
     "containers": ["docker", "ps", "-a", "--format", "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"],
@@ -142,6 +150,73 @@ def name(arg: str) -> str:
     return arg
 
 
+def home(method: str, path: str, body=None) -> dict:
+    key = ""
+    try:
+        with open(HOME_ENV, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MANAGEMENT_PASSWORD="):
+                    key = line.split("=", 1)[1].strip().strip("\"'")
+    except FileNotFoundError:
+        pass
+    if not key:
+        fail("no CLIProxyAPI on this node")
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(HOME_API + path, data=data, method=method,
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        fail(f"CLIProxyAPI Home answered {e.code} to {method} {path.split('?')[0]}")
+    except OSError as e:
+        fail(f"CLIProxyAPI Home unreachable: {e}")
+
+
+def when(stamp) -> str:
+    """Home's UTC stamp (2026-11-30T12:41:54.9Z) as Vietnam time."""
+    if not stamp:
+        return "-"
+    t = calendar.timegm(time.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S"))
+    return time.strftime("%d/%m %H:%M", time.gmtime(t + 7 * 3600))
+
+
+def quota(args: list) -> None:
+    refresh = bool(args) and args[0] == "refresh"
+    args = args[1:] if refresh else args
+    if len(args) > 1:
+        fail("quota [refresh] [provider]")
+    query = "quota/credentials?limit=200&sort=risk_desc"  # 200: Home's largest page
+    if args:
+        query += "&provider=" + urllib.parse.quote(name(args[0]))
+    if refresh:
+        home("POST", "quota/collect", {"providers": args} if args else {})
+        for _ in range(40):  # Home asks every account in turn; ~90 s for all
+            time.sleep(5)
+            if not home("GET", query.replace("limit=200", "limit=1")).get("summary", {}).get("collecting"):
+                break
+    found = home("GET", query)
+    s = found.get("summary", {})
+    print(f"{s.get('total_credentials', 0)} accounts: {s.get('healthy', 0)} healthy, {s.get('low', 0)} low, "
+          f"{s.get('exhausted', 0)} exhausted, {s.get('unknown', 0)} unknown, {s.get('error', 0)} error; "
+          f"{s.get('stale', 0)} stale, {s.get('never', 0)} never probed (Vietnam time)")
+    for c in found.get("items", []):
+        windows = []
+        for w in c.get("primary_windows") or []:
+            period = f"{w.get('period_value') or ''}{w.get('period_unit') or w.get('id', '?')}"
+            if w.get("scope") == "model" and w.get("scope_id"):  # Antigravity: Gemini, and Claude/GPT ("third-party")
+                period += f" {w['scope_id']}"
+            rest = w.get("remaining")
+            rest = round(rest) if isinstance(rest, (int, float)) else "?"
+            left = "unlimited" if w.get("is_unlimited") else f"{rest}{'%' if w.get('unit') == 'percentage' else ''} left"
+            windows.append(f"{period} {left} (resets {when(w.get('reset_at'))})")
+        print(f"{c.get('provider', '?'):<12} {c.get('label') or c.get('account') or c.get('credential_id'):<36} "
+              f"{c.get('credential_status', '?'):<11} {c.get('quota_status', '?'):<9} "
+              f"{'; '.join(windows) or '-'}  [{c.get('freshness', '?')}, seen {when(c.get('observed_at'))}"
+              f"{', ' + str(c['error'])[:120] if c.get('error') else ''}]")
+    sys.exit(0)
+
+
 def read(verb: str, args: list, now: int) -> None:
     if verb in READ and not args:
         os.execvp(READ[verb][0], READ[verb])
@@ -174,6 +249,8 @@ def read(verb: str, args: list, now: int) -> None:
         os.execvp("journalctl", ["journalctl", "--no-pager", "-n", lines, *unit])
     if verb == "unit" and len(args) == 1:
         os.execvp("systemctl", ["systemctl", "status", "--no-pager", "-l", "-n", "50", name(args[0])])
+    if verb == "quota" and len(args) <= 2:
+        quota(args)
     fail(f"unknown request {' '.join([verb, *args])!r}\n\n{USAGE}")
 
 
@@ -213,7 +290,7 @@ def main() -> None:
         return
     if head in ("", "help"):
         fail(USAGE)
-    if head in READ or head in ("status", "top", "logs", "inspect", "journal", "unit"):
+    if head in READ or head in ("status", "top", "logs", "inspect", "journal", "unit", "quota"):
         read(head, rest.split(), now)
     if not unlocked_until(now):
         fail("root is locked: ask the owner for a 6-digit code, then `ops <node> unlock <code>`")

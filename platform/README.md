@@ -321,20 +321,20 @@ How it fits together (`platform/monitor/compose.yml`):
 Not covered: alert rules (alerts stay with the edge cron, `peer.sh` and CrowdSec on Telegram;
 UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs data source).
 
-## Hermes agents (n2, n3, n4)
+## Hermes agents (n3, n4)
 
-[Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per Telegram bot,
-listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
-`ansible/group_vars/edge.yml`):
+[Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per agent and one
+Telegram bot per agent or profile, listed in `hermes_agents` in the `host_vars` of the node that
+runs it (fields: `ansible/group_vars/edge.yml`):
 
 | Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
 |---|---|---|---|---|---|
-| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.8-flash-high` | `hermes-daily` |
+| `hermes`, profile `default` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
+| `hermes`, profile `daily` (daily assistant) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.8-flash-high` | `hermes` |
 | `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.8-flash-high` | `hermes-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.8-flash-high` | `hermes-anhthu` |
 
-`hermes`, `hermes-daily` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.8-flash-high`;
+`hermes` (both profiles) and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
 Gemini Flash, all through the shared CLIProxyAPI host (`hermes_cpa_api`, `cpa-api`;
@@ -343,17 +343,26 @@ Gemini Flash, all through the shared CLIProxyAPI host (`hermes_cpa_api`, `cpa-ap
 Antigravity answers with a false `429 RESOURCE_EXHAUSTED` ("CLIProxyAPI" below). `/reasoning`
 picks the level for the chat, `/reasoning <level> --global` for the agent (CLIProxyAPI applies
 `output_config.effort`, `reasoning.effort` and `reasoning_effort`); `reasoning: high` in host_vars
-writes `hermes`' default once into its own `config.yaml` (a managed value would win over
-`--global`), the others keep Hermes' `medium`. Gemini Flash keeps the level in its id (`high`,
+writes the coding profile's default once into its own `config.yaml` (a managed value would win over
+`--global`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
+(the managed scope pins no model for an agent with profiles). Gemini Flash keeps the level in its id (`high`,
 `agent.reasoning_overrides`) unless a chat picks another. OpenCode takes the levels as ids of their
 own (`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`, the bare id `medium`;
 `agy/gemini-3.8-flash-medium`, `-low`), Claude Code as `--effort` (default `high`). A bot ignores everyone not
 in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
-  uid 10000, with its state on its own volume (`hermes_data`, `hermes_daily`, `hermes_video`, `hermes_anhthu`,
+  uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
+- Profiles (`profiles:` in `hermes_agents`, only `hermes`): `default` (coding, `/opt/data`) and
+  `daily` (`/opt/data/profiles/daily`) share one container, one gateway (Hermes serves every
+  profile from it) and one managed scope: the same tools, rights, approvals, `boss`, `ops` and
+  Webapp. Each has its own bot, sessions, memory, skills, cron jobs, workspace, default model and
+  role (`prompt`, kept in a vps-deploy block of its `SOUL.md`; the managed system prompt is
+  shared). `hermes -p daily …` (or `-p default`) works in the other one: `hermes -p daily -z
+  "<task>"` hands it a task, `hermes -p daily cron list` lists its jobs. A new profile in host_vars
+  is created by the role (`hermes profile create`, with Hermes' bundled skills).
 - Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
   browser: chats, sessions, files, models, skills, cron) at `https://hermes.thedemontuan.dev`.
   Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
@@ -389,7 +398,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   elsewhere in the Drive: move them, or add a shortcut, into the folder. Anh Thu sees her
   agent's folder once the owner shares it with her.
 - Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n4): it manages every other agent
-  (`hermes_boss_nodes`: n2's `hermes-daily`, n3's `hermes-anhthu`, n4's `hermes-video`) with `boss`
+  (`hermes_boss_nodes`: n3's `hermes-anhthu`, n4's `hermes-video`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
   `restart`, `logs [lines]` and `exec '<command>'` (in that agent's container as `hermes`, in
   `/opt/data`: its skills, memory, sessions, cron, files, `hermes -z` tasks). It SSHes as
@@ -435,24 +444,25 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `main` once the pull request merged, `--check --diff` first.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
   `hermes.slice` (`platform/hermes/hermes.slice.j2`): one agent may use all the node's CPUs and the slice
-  up to `hermes_memory_max` GiB (n2: 18, n3 and n4: 10; throttled 1 GiB below, 2 GB swap) while the edge
+  up to `hermes_memory_max` GiB (n3 and n4: 10; throttled 1 GiB below, 2 GB swap) while the edge
   is idle; when both are busy the edge (`system.slice`) gets four times their CPU share, and
   under memory pressure the kernel kills an agent's process first (`oom_score_adj: 500`). The
-  coding agent and the owner's video agent are on n4 (8 cores, about twice n3's), the daily
-  assistant on n2 and Anh Thu's video agent on n3.
+  owner's agent and his video agent are on n4 (8 cores, about twice n3's), Anh Thu's video agent
+  on n3; n1 and n2 run none.
 - Tools: the video agents (`bare: true`) do internal video work and basic web search only: shell,
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
   generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
-  editing files in the workspace and searching the web. `hermes` and `hermes-daily` have all but
-  computer use, connections, image generation and speech; their subagents run
+  editing files in the workspace and searching the web. `hermes` (both profiles) has all but
+  computer use, connections, image generation and speech; its subagents run
   `gemini-3.8-flash-high` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
   them to research, checked rather than trusted: code, edits, reviews and deploys stay with the
-  agent itself. Their prompts (`prompt` in
-  host_vars) split the work: `hermes` codes and keeps no daily cron jobs or notices, `hermes-daily`
-  takes reminders, watches, deals and reports, and each points the user to the other. Both query
+  agent itself. The profiles' roles (`prompt` in
+  host_vars) split the work: `default` codes and keeps no daily cron jobs or notices, `daily`
+  takes reminders, watches, deals, reports and CLIProxyAPI quotas (`ops <node> quota`), and each
+  points the user to the other. Both query
   the fleet's metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH).
   With `claude_code: true`, `hermes` runs the Claude Code CLI it installed
   with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json.j2`,
@@ -537,15 +547,15 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `/opt/data/locales/vi.yaml`; every string of the image's `locales/en.yaml` machine-translated,
   then reviewed for placeholders, markup and terms; re-check after an upgrade) and
   `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
-  on them. `hermes` and `hermes-daily` list every command in Telegram's menu, the everyday ones
-  first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into their own `config.yaml`: the managed scope cannot set
+  on them. Both `hermes` profiles list every command in Telegram's menu, the everyday ones
+  first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into each profile's own `config.yaml`: the managed scope cannot set
   the menu); the video agents keep Hermes' default. `hermes`' menu button opens the Webapp in
   Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command: in
   the Telegram apps, not web.telegram.org, whose iframe Access' sign-in page refuses
   (`frame-ancestors 'none'`).
 - `platform/hermes/config.yaml.j2` is rendered per agent to `/etc/platform/<agent>/config.yaml`.
   It is mounted read-only as Hermes' managed scope (`HERMES_MANAGED_DIR`), so its keys win over
-  the agent's own config. It pins models, approvals (`hermes`, `hermes-daily`: off, flagged
+  the agent's own config. It pins models (not for an agent with profiles), approvals (`hermes`: off, flagged
   commands run without a reviewer; video agents: manual, denied in cron and unattended runs;
   every agent: Hermes' hardline patterns and the `deny` globs, force push and repo delete, always
   blocked), and requires approval before skill or memory writes (`/skills
@@ -565,7 +575,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_CPA_API_KEY` (a client key of its own in
   CLIProxyAPI Home's panel, "CLIProxyAPI" below; a name Hermes strips from every shell it spawns),
   `TELEGRAM_ALLOWED_USERS` (comma-separated ids), `TELEGRAM_HOME_CHANNEL` (the main user's id) and
-  `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and `hermes-daily` also `FLEET_ACCESS_ID` and
+  `GATEWAY_ALLOW_ALL_USERS=false`. An agent with profiles has no `TELEGRAM_BOT_TOKEN` there (that
+  file reaches every profile, last; the role stops otherwise): each profile's is in
+  `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`; root, group 10000,
+  0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
   `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`,
   `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,

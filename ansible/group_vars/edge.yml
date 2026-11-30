@@ -67,12 +67,19 @@ cloudflare_workers_ip: "2a06:98c0:3600::103"
 # Apps every edge node runs (registry balance): the `apps` role prepares their runtime env.
 balanced_apps: [mc-hub, mc-hub-api]
 
-# Hermes agents (platform/hermes), in the host_vars of the node that runs them (n2: the daily
-# assistant, n3 and n4: the video agents, n4: the coding agent). One Telegram bot each. name:
+# Hermes agents (platform/hermes), in the host_vars of the node that runs them (n3 and n4: the
+# video agents, n4: the owner's agent, coding and daily). One Telegram bot each, or one per profile. name:
 # container and /etc/platform/<name>/ (policy, secrets); volume: Docker volume hermes_<volume>; bridge (at most 15 characters,
 # br-hermes*) and subnet: its own network; provider/model: default model (providers in
 # platform/hermes/config.yaml.j2); reasoning: its default level for Claude and GPT, written once into
 # its own config.yaml (`/reasoning <level> --global` changes it; else Hermes' medium);
+# profiles: [{name, provider, model, reasoning, prompt}], the first named default (Hermes' root
+# profile, /opt/data), the others in /opt/data/profiles/<name>: one container, one gateway, one
+# managed policy (the same tools and rights), each profile its own Telegram bot (TELEGRAM_BOT_TOKEN in
+# /etc/platform/<agent>/<profile>.env, copied into the profile's own .env; not in the agent's .env,
+# which every profile reads last), sessions, memory, skills, cron jobs and workspace; its default
+# model and reasoning written once into its own config.yaml, its prompt (role) into its SOUL.md;
+# replaces provider, model, reasoning and prompt;
 # compress_at: custom compaction cap in tokens with Flash high and progress notices (otherwise
 # 200000 with Flash medium); fallback: false = no automatic fallback; bot_api: a
 # telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
@@ -122,6 +129,8 @@ hermes_boss_subnet: "{{ (hostvars[hermes_boss_host].hermes_agents | default([]) 
 hermes_boss_gateway: "{{ (hermes_boss_subnet.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ (hermes_boss_subnet.split('/')[0].split('.')[3] | int + 1)) if hermes_boss_subnet else '' }}"
 # Created by the docker role like edge_platform_networks; Traefik and that one agent join each.
 hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attribute='web') | map('combine', {'internal': true}) | list }}"
+# hermes_agents, each with its profiles ([{name: default}] unless host_vars lists them).
+hermes_agent_profiles: "{{ hermes_agents | rejectattr('profiles', 'defined') | map('combine', {'profiles': [{'name': 'default'}]}) | list + hermes_agents | selectattr('profiles', 'defined') | list }}"
 # GiB that hermes.slice (every agent of the node) may hold, throttled 1 GiB below; the edge's
 # containers are capped at about 4 GB in total.
 hermes_memory_max: 10

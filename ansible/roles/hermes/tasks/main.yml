@@ -28,6 +28,35 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+# An agent with profiles (host_vars `profiles`): each profile's own secrets, its Telegram bot first,
+# in /etc/platform/<agent>/<profile>.env, copied into that profile's .env below. The agent's .env
+# reaches every profile, after the profile's own, so it holds no bot token.
+- name: Look for each profile's secrets
+  ansible.builtin.stat:
+    path: /etc/platform/{{ item.0.name }}/{{ item.1.name }}.env
+  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+  register: hermes_profile_secrets
+
+- name: Each profile needs /etc/platform/<agent>/<profile>.env first
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "write /etc/platform/{{ item.item.0.name }}/{{ item.item.1.name }}.env on {{ inventory_hostname }} (platform/README.md, Hermes agents), then run again"
+  loop: "{{ hermes_profile_secrets.results }}"
+  loop_control:
+    label: "{{ item.item.0.name }}/{{ item.item.1.name }}"
+
+- name: An agent with profiles has no TELEGRAM_BOT_TOKEN in its .env (it belongs in <profile>.env)
+  ansible.builtin.command: grep -q '^TELEGRAM_BOT_TOKEN=' /etc/platform/{{ item.name }}/.env
+  loop: "{{ hermes_agents | selectattr('profiles', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: hermes_shared_token
+  check_mode: false
+  changed_when: false
+  failed_when: hermes_shared_token.rc != 1
+
 - name: Look for each web agent's sign-in
   ansible.builtin.command: grep -c '^HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH=.' /etc/platform/{{ item.name }}/.env
   loop: "{{ hermes_agents | selectattr('web', 'defined') }}"
@@ -532,50 +561,111 @@
   register: hermes_up
   changed_when: hermes_up.stderr is search('Creat|Recreat|Start')
 
+# Profiles other than default (host_vars `profiles`): one gateway serves them all (Hermes multiplexes
+# them); a new one is created in the running agent, with Hermes' bundled skills.
+- name: Hermes profiles
+  ansible.builtin.command: >-
+    docker exec -u hermes {{ item.0.name }} sh -c
+    '[ -e /opt/data/profiles/{{ item.1.name }}/config.yaml ] || { hermes profile create {{ item.1.name }} --no-alias >/dev/null && echo created; }'
+  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') | rejectattr('1.name', 'equalto', 'default') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+  register: hermes_profile_new
+  changed_when: "'created' in hermes_profile_new.stdout"
+
+# Only its keys: the rest of that .env is Hermes' own (API_SERVER_KEY, terminal and browser settings).
+- name: Each profile's secrets (its Telegram bot) into its own .env
+  vars:
+    hermes_home: /var/lib/docker/volumes/hermes_{{ item.0.volume }}/_data{{ '' if item.1.name == 'default' else '/profiles/' ~ item.1.name }}
+  ansible.builtin.shell: |
+    set -euo pipefail
+    f={{ hermes_home }}/.env
+    [ -e "$f" ] || install -o 10000 -g 10000 -m 0600 /dev/null "$f"
+    while IFS= read -r line; do
+      case $line in ''|'#'*) continue ;; esac
+      grep -qxF -- "$line" "$f" && continue
+      sed -i "/^${line%%=*}=/d" "$f"
+      printf '%s\n' "$line" >>"$f"
+      echo set
+    done </etc/platform/{{ item.0.name }}/{{ item.1.name }}.env
+  args:
+    executable: /bin/bash
+  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+  register: hermes_profile_env
+  changed_when: "'set' in hermes_profile_env.stdout"
+
+# The managed system prompt is the same for every profile; a profile's role goes in its identity.
+- name: Each profile's role (`prompt`) in its SOUL.md
+  vars:
+    hermes_home: /var/lib/docker/volumes/hermes_{{ item.0.volume }}/_data{{ '' if item.1.name == 'default' else '/profiles/' ~ item.1.name }}
+  ansible.builtin.blockinfile:
+    path: "{{ hermes_home }}/SOUL.md"
+    marker: "<!-- {mark} vps-deploy: host_vars hermes_agents profiles prompt -->"
+    block: "{{ item.1.prompt }}"
+    create: true
+    owner: "10000"
+    group: "10000"
+    mode: "0644"
+  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') | selectattr('1.prompt', 'defined') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+  register: hermes_profile_soul
+
 # Every gateway command (69) in the Telegram menu, the everyday ones first, then skills up to 80:
 # Telegram refuses Hermes' 100 (BOT_COMMANDS_TOO_MUCH; 90 passed on 2026-11-29). Hermes' default:
-# 60 of 108. Hermes reads command_menu from the agent's own config.yaml only, not the managed scope,
+# 60 of 108. Hermes reads command_menu from the profile's own config.yaml only, not the managed scope,
 # so it is written there, again whenever max_commands is not 80. Bare agents keep the default.
-# `reasoning` (host_vars) goes there too, once (a marker in the volume), not into the managed scope:
-# a managed agent.reasoning_effort would win over what `/reasoning <level> --global` saves.
-- name: Full Telegram menu and default reasoning level for agents set up here
+# `reasoning` (host_vars) goes there too, once (a marker in the profile), not into the managed scope:
+# a managed agent.reasoning_effort would win over what `/reasoning <level> --global` saves. So does a
+# profile's `model` (the managed scope pins none for an agent with profiles).
+- name: Full Telegram menu, default reasoning level and model for agents and profiles set up here
+  vars:
+    hermes_cli: hermes{{ '' if item.1.name == 'default' else ' -p ' ~ item.1.name }}
+    hermes_home: /opt/data{{ '' if item.1.name == 'default' else '/profiles/' ~ item.1.name }}
+    hermes_reasoning: "{{ item.1.reasoning | default(item.0.reasoning | default('')) }}"
   ansible.builtin.command:
     argv:
       - docker
       - exec
       - -u
       - hermes
-      - "{{ item.name }}"
+      - "{{ item.0.name }}"
       - sh
       - -c
       - |
         set -e
         changed=
-        if ! grep -q '^ *max_commands: 80$' /opt/data/config.yaml; then
-          hermes config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null
-          hermes config set platforms.telegram.extra.command_menu.max_commands 80 >/dev/null
-          hermes config set platforms.telegram.extra.command_menu.priority '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null
+        if ! grep -q '^ *max_commands: 80$' {{ hermes_home }}/config.yaml; then
+          {{ hermes_cli }} config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null
+          {{ hermes_cli }} config set platforms.telegram.extra.command_menu.max_commands 80 >/dev/null
+          {{ hermes_cli }} config set platforms.telegram.extra.command_menu.priority '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null
           changed=1
         fi
-        if [ -n '{{ item.reasoning | default('') }}' ] && [ ! -e /opt/data/.vps-deploy-reasoning ]; then
-          hermes config set agent.reasoning_effort '{{ item.reasoning | default('') }}' >/dev/null
-          touch /opt/data/.vps-deploy-reasoning
+        if [ -n '{{ hermes_reasoning }}' ] && [ ! -e {{ hermes_home }}/.vps-deploy-reasoning ]; then
+          {{ hermes_cli }} config set agent.reasoning_effort '{{ hermes_reasoning }}' >/dev/null
+          touch {{ hermes_home }}/.vps-deploy-reasoning
+          changed=1
+        fi
+        if [ -n '{{ item.1.model | default('') }}' ] && [ ! -e {{ hermes_home }}/.vps-deploy-model ]; then
+          {{ hermes_cli }} config set model.provider 'custom:{{ item.1.provider | default('') }}' >/dev/null
+          {{ hermes_cli }} config set model.default '{{ item.1.model | default('') }}' >/dev/null
+          touch {{ hermes_home }}/.vps-deploy-model
           changed=1
         fi
         [ -z "$changed" ] || echo set
-  loop: "{{ hermes_agents | rejectattr('bare', 'defined') | list + hermes_agents | selectattr('bare', 'defined') | rejectattr('bare') | list }}"
+  loop: "{{ (hermes_agent_profiles | rejectattr('bare', 'defined') | list + hermes_agent_profiles | selectattr('bare', 'defined') | rejectattr('bare') | list) | subelements('profiles') }}"
   loop_control:
-    label: "{{ item.name }}"
+    label: "{{ item.0.name }}/{{ item.1.name }}"
   register: hermes_menu
   changed_when: "'set' in hermes_menu.stdout"
 
-- name: Restart agents, once idle, whose menu or reasoning level was just written
-  ansible.builtin.command: ./drain.sh restart {{ item.item.name }}
+- name: Restart agents, once idle, whose menu, reasoning level, model, profiles or profile secrets were just written
+  ansible.builtin.command: ./drain.sh restart {{ item }}
   args:
     chdir: /opt/platform/hermes
-  loop: "{{ hermes_menu.results | selectattr('changed') }}"
-  loop_control:
-    label: "{{ item.item.name }}"
+  loop: "{{ (hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results) | selectattr('changed') | map(attribute='item.0.name') | unique }}"
   changed_when: true
 
 # The chat's menu button opens the Webapp inside Telegram (a Mini App: the same sign-in), for what has
@@ -584,7 +674,7 @@
   ansible.builtin.shell: |
     set -euo pipefail
     url=https://{{ item.name }}.thedemontuan.dev/
-    api=https://api.telegram.org/bot$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/.env)
+    api=https://api.telegram.org/bot$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/{{ 'default.env' if item.profiles is defined else '.env' }})
     curl -fsS "$api/getChatMenuButton" | grep -qF "\"url\":\"$url\"" && exit 0
     curl -fsS "$api/setChatMenuButton" -H 'content-type: application/json' \
       -d "{\"menu_button\": {\"type\": \"web_app\", \"text\": \"Webapp\", \"web_app\": {\"url\": \"$url\"}}}" >/dev/null
