@@ -2,11 +2,11 @@
 # node with the most cores (8, about twice n3's); heavy renders still go to Modal (`render`).
 hermes_agents:
   # The owner's coding agent, @tdt_hermes_n3_bot (it started on n3; the bot keeps its name). Plans with
-  # Claude Code, builds with OpenCode, Claude through CLIProxyAPI on n3; the boss of the other agents,
+  # Claude Code, builds with OpenCode, its models through CLIProxyAPI on n3; the boss of the other agents,
   # and `ops` on every node.
-  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: cpa-claude, model: claude-opus-5-5, cpa: true, reasoning: high, compress_at: 400000, fleet_read: true, github: true, claude_code: true, opencode: true,
+  - {name: hermes, volume: data, bridge: br-hermes, subnet: 172.31.248.0/28, provider: cpa-claude, model: claude-opus-5-5, reasoning: high, compress_at: 400000, fleet_read: true, github: true, claude_code: true, opencode: true,
      web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}, boss: true, mcp: [context7, deepwiki],
      prompt: "Bot này chuyên lập trình: code, repo, pull request, review, CI, deploy, gỡ lỗi hệ thống. Việc hằng ngày (nhắc việc, cron theo dõi, săn deal, theo dõi giá, báo cáo node, hạn mức OmniRoute, tra cứu thường ngày) thuộc bot TDT Hermes Daily (@tdt_hermes_daily_bot): đừng tạo cron hay thông báo định kỳ cho những việc đó ở đây; gợi ý người dùng nhắn bot đó, hoặc giao cho nó bằng `boss hermes-daily exec 'hermes -z \"<việc>\"'` khi người dùng bảo."}
   # The owner's video edit/render agent, @tdt_hermes_video_bot. Drive: the owner's
   # (nguyenviettuanbp@gmail.com) "Hermes/hermes-video".
-  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: omniroute, model: agy/gemini-3.8-flash-high, cpa: true, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF}
+  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.8-flash-high, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF}

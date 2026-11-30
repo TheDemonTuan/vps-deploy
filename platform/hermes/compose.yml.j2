@@ -6,7 +6,7 @@
 # No published port; a web agent's Webapp is reached by Traefik only, on <agent>-web.
 # /etc/platform/<agent>/ (mounted at /etc/hermes-policy, read-only, root-owned): Hermes' managed
 # scope. config.yaml (config.yaml.j2) pins models, approvals and write gates; .env (node only,
-# never in git) holds the bot token, the OmniRoute key and who may chat (platform/README.md).
+# never in git) holds the bot token, the CLIProxyAPI key and who may chat (platform/README.md).
 # Networks: bridges br-hermes*, which hermes-egress-guard.nft limits to the public internet.
 # Video agents get a telegram-bot-api --local sidecar on their own bridge: Telegram files up to
 # 2 GB both ways (the public Bot API stops at 20 MB in, 50 MB out). Hermes reads what the
