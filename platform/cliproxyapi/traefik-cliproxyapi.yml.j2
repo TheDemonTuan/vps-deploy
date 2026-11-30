@@ -1,33 +1,36 @@
-# Rendered by the cliproxyapi role to /opt/platform/edge/dynamic/cliproxyapi.yml. Two hosts on this
-# node's tunnel (cloudflare/tofu cliproxyapi.tf):
-# - cpa-{{ edge_id }}-api: the client API only (a client key on every request); the management API,
-#   the panel and /v1/tunnel (a packet relay nobody here uses) answer 403.
-# - cpa-{{ edge_id }}: CLIProxyAPI Home's panel and management API (the same Home from every node),
-#   and at /cpamc.html the standalone panel (cliproxyapi-panel) on that same API, behind Cloudflare
-#   Access (the owner's email), then Home's management key.
+# Rendered by the cliproxyapi role to /opt/platform/edge/dynamic/cliproxyapi.yml. Hosts on this
+# node's tunnel (cloudflare/tofu cliproxyapi.tf), each the shared one (the Worker edge-lb picks the
+# node) or this node's own (cpa-{{ edge_id }}..., until every client uses the shared hosts):
+# - cpa-api: the client API only (a client key on every request); the management API, the panel
+#   and /v1/tunnel (a packet relay nobody here uses) answer 403.
+# - cpa: CLIProxyAPI Home's panel and management API (the same Home from every node), and at
+#   /cpamc.html the standalone panel (cliproxyapi-panel) on that same API, behind Cloudflare Access
+#   (the owner's email), then Home's management key.
+{% set api = "(Host(`cpa-api.thedemontuan.dev`) || Host(`cpa-" ~ edge_id ~ "-api.thedemontuan.dev`))" %}
+{% set panel = "(Host(`cpa.thedemontuan.dev`) || Host(`cpa-" ~ edge_id ~ ".thedemontuan.dev`))" %}
 http:
   routers:
     cliproxyapi-api:
-      rule: "Host(`cpa-{{ edge_id }}-api.thedemontuan.dev`) && (PathPrefix(`/v1/`) || PathPrefix(`/v1beta/`)) && !PathPrefix(`/v1/tunnel`)"
+      rule: "{{ api }} && (PathPrefix(`/v1/`) || PathPrefix(`/v1beta/`)) && !PathPrefix(`/v1/tunnel`)"
       entryPoints: [web]
       priority: 500
       middlewares: [tunnel-only, public-api-rate-limit, security-headers]
       service: cliproxyapi
     cliproxyapi-api-deny:
-      rule: "Host(`cpa-{{ edge_id }}-api.thedemontuan.dev`)"
+      rule: "{{ api }}"
       entryPoints: [web]
       priority: 400
       middlewares: [deny-internal]
       service: cliproxyapi
     cliproxyapi-panel:
-      rule: "Host(`cpa-{{ edge_id }}.thedemontuan.dev`)"
+      rule: "{{ panel }}"
       entryPoints: [web]
       priority: 100
       # Not the shared security-headers: its CSP is not the panel's.
       middlewares: [tunnel-only, cliproxyapi-panel-headers]
       service: cliproxyapi-home
     cliproxyapi-panel-standalone:
-      rule: "Host(`cpa-{{ edge_id }}.thedemontuan.dev`) && Path(`/cpamc.html`)"
+      rule: "{{ panel }} && Path(`/cpamc.html`)"
       entryPoints: [web]
       priority: 200
       middlewares: [tunnel-only, cliproxyapi-panel-headers]

@@ -337,7 +337,7 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 `hermes`, `hermes-daily` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
-Gemini Flash, all through their own node's CLIProxyAPI (`hermes_cpa_api`, `cpa-<id>-api`;
+Gemini Flash, all through the shared CLIProxyAPI host (`hermes_cpa_api`, `cpa-api`;
 "CLIProxyAPI" below) by their id there (`hermes_models` in
 `group_vars/edge.yml`). Gemini passes only because Home rewrites the lines of Hermes' prompt that
 Antigravity answers with a false `429 RESOURCE_EXHAUSTED` ("CLIProxyAPI" below). `/reasoning`
@@ -626,22 +626,28 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 ## CLIProxyAPI (n1, n2, n3, n4)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all four: n1 for the owner,
-each other node for the Hermes agents on it (the nearest upstream path; Singapore for the owner). All
-are nodes of one
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all four. All are nodes of one
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0 on n1
 (`cliproxyapi_home`), which holds every account, client key and setting in one SQLite database,
 refreshes the tokens (the only holder) and picks the account of each request. Each node serves
 the client API itself, with every account; nothing is signed in twice.
 
-| Node | Panel (Access: the owner's email) | API (a client key) |
+| Host | What | Guard |
 |---|---|---|
-| n1 | <https://cpa-n1.thedemontuan.dev/management.html> | `https://cpa-n1-api.thedemontuan.dev/v1` |
-| n2 | <https://cpa-n2.thedemontuan.dev/management.html> | `https://cpa-n2-api.thedemontuan.dev/v1` |
-| n3 | <https://cpa-n3.thedemontuan.dev/management.html> | `https://cpa-n3-api.thedemontuan.dev/v1` |
-| n4 | <https://cpa-n4.thedemontuan.dev/management.html> | `https://cpa-n4-api.thedemontuan.dev/v1` |
+| `https://cpa-api.thedemontuan.dev/v1` | the client API, every client | a client key |
+| <https://cpa.thedemontuan.dev/management.html> | Home's panel (and `/cpamc.html`) | Access (the owner's email), then the management key |
 
-- **Panel**: every host shows Home's panel (the same Home) at `/management.html`, and the
+- **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb`
+  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: the client's nearest ones, then
+  always the same one of those for the same address (rendezvous hashing), so a client stays on one
+  node. Only while that node fails before answering (no connection, a gateway's 502/503/504/52x)
+  does a request, body and all, go to the next, nearest first, and the node is tried last for
+  30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. The
+  account, and with it the provider's prompt cache, is Home's choice either way (session affinity in
+  `home.db`). The hosts' DNS records (n1's tunnel) serve only if the Worker cannot run.
+  `edge_lb.py --operation render` after a node joins or leaves, then `apply` ("Change weights,
+  rules or nodes"). Each node's own `cpa-<id>` and `cpa-<id>-api` stay until every client uses these.
+- **Panel**: Home's panel (the same Home from every node) at `/management.html`, and the
   standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
   of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
   the same Home: use it for quotas and auth files; Home's for access keys, users, nodes, usage and
@@ -669,14 +675,20 @@ the client API itself, with every account; nothing is signed in twice.
   credential and model groups). Without any key every request answers 401. Every key works on
   every node. Each Hermes agent has its own (`HERMES_PROVIDER_CPA_API_KEY`), and `hermes`' CLIs
   another (`CPA_CLI_KEY`); deleting one cuts that agent off.
+- **Retries**: Home's `routing.retry` (upstream's defaults, also in `config.yaml.j2`): once every
+  account answered 429 or 5xx, up to three more rounds, each after waiting (at most 30 s) for the
+  first account out of its cooldown, before the client sees the error.
 - **Antigravity**: Google answers some prompt text with a bare `429 RESOURCE_EXHAUSTED` that is no
-  quota (upstream #7583, #8521), lines of Hermes' prompt among it. Home's
+  quota (upstream #7583, #8521), lines of Hermes' prompt among it, even with the account's quota
+  full; the stricter accounts refuse it every time. Home's
   `oauth.providers.antigravity.sensitive-patterns-replace` rewrites those lines, same meaning,
-  before they leave (seven rules, also in `platform/cliproxyapi/config.yaml.j2` for a new Home); a
-  new Hermes release or another client's prompt may need more: drop lines from the system prompt of
-  a failing request (`logs/error-*.log` on the node) until it passes, then add a rule for that
-  line. `tos-pause-window: 6h`: after the first `403` for a ToS violation, every Antigravity
-  account pauses 6 h.
+  before they leave, and drops other agents' identity sentences (OmniRoute #10420): twelve rules,
+  also in `platform/cliproxyapi/config.yaml.j2` for a new Home. A new Hermes release or another
+  client's prompt may need more: drop lines from the system prompt of a failing request
+  (`logs/error-*.log` on the node) until it passes, then add a rule for that line; a long,
+  changing prompt (OMP's project context) fails too often for rules, so such a client falls back
+  to GPT, not Gemini. `tos-pause-window: 6h`: after the first `403` for a ToS violation, every
+  Antigravity account pauses 6 h.
 - **Claude compaction**: CLIProxyAPI's Claude Code cloak adds `context_management`, which Anthropic
   refuses beside server-side `compaction` (400; OMP's `/compact` then falls back to its local
   summary). Home's `requests.payload.filter` (also in `config.yaml.j2`) drops it from requests that
@@ -707,11 +719,11 @@ the client API itself, with every account; nothing is signed in twice.
   its data aside to `/var/lib/cliproxyapi-home.fenced-<time>` once another node publishes a newer
   epoch, and the role then makes it a follower. Move Home back the same way. `bash
   platform/cliproxyapi/home/home.test.sh` exercises both commands without a node.
-- **Exposure**: on the API host Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
-  except `/v1/tunnel` (a packet relay); everything else answers 403. AppSec skips prompt bodies
-  there and the panel's bodies (`local-body-scope.yaml`); the panel is out of the managed WAF and
-  of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare ends a non-streaming
-  request that runs past 100 s (524): stream long ones.
+- **Exposure**: on the API hosts Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
+  except `/v1/tunnel` (a packet relay); everything else, the management API included, answers 403.
+  AppSec skips prompt bodies there and the panel's bodies (`local-body-scope.yaml`); the panel is
+  out of the managed WAF and of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare
+  ends a non-streaming request that runs past 100 s (524): stream long ones.
 - **Upgrade**: the image tags and digests in `platform/cliproxyapi/compose.yml` and
   `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports), and
   the standalone panel's `cliproxyapi_panel_version` and `cliproxyapi_panel_sha256`, n1 first, then
@@ -719,7 +731,8 @@ the client API itself, with every account; nothing is signed in twice.
   Compose stops the old container (streams get 30 s) before the new one starts.
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
-  `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home.
+  `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home. Then
+  `edge_lb.py --operation render` (commit) and `apply`: the Worker sends it clients.
 
 ## Publish content (mc-hub `import`)
 

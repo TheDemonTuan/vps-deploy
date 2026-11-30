@@ -38,6 +38,9 @@ export default {
     }
   },
   "rules": {
+    "cliproxyapi": {
+      "any_node": true
+    },
     "mc-hub": {
       "edge_cache": {
         "paths": [
@@ -118,6 +121,30 @@ export default {
       ],
       "primary": "n1",
       "rules": "mc-hub-api",
+      "zone": "thedemontuan.dev"
+    },
+    "cpa-api.thedemontuan.dev": {
+      "lease": null,
+      "nodes": [
+        "n1",
+        "n2",
+        "n3",
+        "n4"
+      ],
+      "primary": "n1",
+      "rules": "cliproxyapi",
+      "zone": "thedemontuan.dev"
+    },
+    "cpa.thedemontuan.dev": {
+      "lease": null,
+      "nodes": [
+        "n1",
+        "n2",
+        "n3",
+        "n4"
+      ],
+      "primary": "n1",
+      "rules": "cliproxyapi",
       "zone": "thedemontuan.dev"
     },
     "thedemontuan.dev": {

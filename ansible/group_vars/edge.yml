@@ -109,9 +109,9 @@ hermes_models:
   cx/gpt-6.1-terra: [low, high, xhigh, max]
   cx/gpt-6-luna: [low, high, xhigh, max]
   agy/gemini-3.8-flash-high: [medium, low]
-# The agents' CLIProxyAPI: their own node's (every node with agents runs one; platform/README.md
-# "CLIProxyAPI"); its API host passes /v1/ only.
-hermes_cpa_api: "https://cpa-{{ edge_id }}-api.thedemontuan.dev"
+# The agents' CLIProxyAPI: the shared API host (platform/README.md "CLIProxyAPI"; the Worker edge-lb
+# keeps each agent on one node, its nearest, and moves it while that node fails); it passes /v1/ only.
+hermes_cpa_api: "https://cpa-api.thedemontuan.dev"
 # The boss agent's node; the nodes with agents it manages; its name ("" without one).
 hermes_boss_host: n4-rdd-nj-x86-8c16g
 hermes_boss_nodes: "{{ groups['edge'] | map('extract', hostvars) | selectattr('hermes_agents') | map(attribute='inventory_hostname') | list }}"
@@ -127,12 +127,13 @@ hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attr
 hermes_memory_max: 10
 
 # CLIProxyAPI (platform/cliproxyapi, platform/README.md "CLIProxyAPI") on the nodes whose host_vars
-# set `cliproxyapi: true`: API https://cpa-<id>-api.thedemontuan.dev/v1 (cloudflare/tofu/cliproxyapi.tf
-# lists the same nodes), each a node of the one CLIProxyAPI Home on cliproxyapi_home, which holds the
-# accounts, keys and settings: panel https://cpa-<id>.thedemontuan.dev (Access) on every node.
+# set `cliproxyapi: true` (cloudflare/tofu/cliproxyapi.tf lists the same nodes), each a node of the
+# one CLIProxyAPI Home on cliproxyapi_home, which holds the accounts, keys and settings. Every node
+# serves the shared hosts: API https://cpa-api.thedemontuan.dev/v1 (a client key), panel
+# https://cpa.thedemontuan.dev (Access).
 cliproxyapi: false
 cliproxyapi_home: n1-oci-sin1-arm-4c24g
-# The standalone panel served beside Home's at https://cpa-<id>.thedemontuan.dev/cpamc.html (its
+# The standalone panel served beside Home's at https://cpa.thedemontuan.dev/cpamc.html (its
 # quota page resets Codex and Claude limits): a release of router-for-me/Cli-Proxy-API-Management-Center
 # and the SHA-256 of its management.html.
 cliproxyapi_panel_version: v1.29.2
