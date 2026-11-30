@@ -639,8 +639,9 @@ the client API itself, with every account; nothing is signed in twice.
 
 - **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb`
   (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: the client's nearest ones, then
-  always the same one of those for the same address (rendezvous hashing), so a client stays on one
-  node. Only while that node fails before answering (no connection, a gateway's 502/503/504/52x)
+  always the same one of those for the same client key (rendezvous hashing; the address without a
+  key), so a client stays on one node, even on two lines. Only while that node fails before
+  answering (no connection, a gateway's 502/503/504/52x)
   does a request, body and all, go to the next, nearest first, and the node is tried last for
   30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. The
   account, and with it the provider's prompt cache, is Home's choice either way (session affinity in
