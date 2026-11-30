@@ -385,8 +385,9 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   metrics or internal entry points.
 - Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
   (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
-  or ❌ (`telegram.reactions`), and each step of a turn (command, file, search; 40-character
-  preview) shows in one message edited as it goes (`display.platforms.telegram`); the busy and
+  or ❌ (`telegram.reactions`), and each tool call of a turn (command, file, search; 200-character
+  preview) shows in its own message, deleted once the reply lands (`display.platforms.telegram`),
+  and compaction is announced (`compression.progress_notices`); the busy and
   "still working" notices name the current step and the call count. Telegram's own defaults show
   nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
   files written in the last 10 minutes (`gateway.strict`). A file, photo, video or link sent without

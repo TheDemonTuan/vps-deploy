@@ -79,13 +79,13 @@ auxiliary:
     provider: cpa-gemini
     model: gemini-3.8-flash-high
     reasoning_effort: medium
-{% if not agent.bare | default(false) %}
-# Hermes takes the lower of the window fraction and the token cap. Leave 20% headroom
-# on the coding bot's 500K window and announce compaction so a long summary isn't silent.
+# Every agent announces compaction so a long summary isn't silent. Hermes takes the lower of the
+# window fraction and the token cap. Leave 20% headroom on the coding bot's 500K window.
 compression:
+  progress_notices: true
+{% if not agent.bare | default(false) %}
 {% if agent.compress_at is defined %}
   threshold: 0.80
-  progress_notices: true
 {% endif %}
   threshold_tokens: {{ agent.compress_at | default(200000) }}
 # Subagents (delegate_task) only research, which the prompt says to check, not trust: Gemini Flash
@@ -197,13 +197,11 @@ display:
   platforms:
     telegram:
       tool_progress: all
-{% if agent.name == 'hermes' %}
-      # Each tool call (not "new": one line per run of the same tool) in its own message below the
-      # notices, its command's first 200 characters (40 by default); deleted once the reply lands.
+      # Every agent: each tool call (not "new": one line per run of the same tool) in its own message
+      # below the notices, its command's first 200 characters (40 by default); deleted once the reply lands.
       tool_progress_grouping: separate
       tool_preview_length: 200
       cleanup_progress: true
-{% endif %}
       busy_ack_detail: true
 agent:
   # Off on every surface (Telegram, Webapp, cron, `hermes -z`, subagents), not only in one
