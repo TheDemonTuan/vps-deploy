@@ -638,8 +638,14 @@ the client API itself, with every account; nothing is signed in twice.
 | n1 | <https://cpa-n1.thedemontuan.dev/management.html> | `https://cpa-n1-api.thedemontuan.dev/v1` |
 | n3 | <https://cpa-n3.thedemontuan.dev/management.html> | `https://cpa-n3-api.thedemontuan.dev/v1` |
 
-- **Panel**: both hosts show Home's panel (the same Home). It asks for the management key,
-  `MANAGEMENT_PASSWORD` in n1's `/etc/platform/cliproxyapi/.env` (made by the role, root 0600).
+- **Panel**: both hosts show Home's panel (the same Home) at `/management.html`, and the
+  standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
+  of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
+  the same Home: use it for quotas (Quota Management: Codex "Reset quota" spends one of the
+  account's reset credits, Claude "Reset limits" redeems a reset grant) and auth files; Home's
+  for access keys, users, nodes, usage and settings (the standalone Config Panel writes the
+  standalone format). Both ask for the management key, `MANAGEMENT_PASSWORD` in n1's
+  `/etc/platform/cliproxyapi/.env` (made by the role, root 0600).
 - **Home** (`platform/cliproxyapi/home`, container `cliproxyapi-home` on n1, host network) listens on
   `172.31.246.1:8327`, the `edge-cliproxyapi` gateway: n1's CLIProxyAPI and Traefik reach it there,
   n3's through `cliproxyapi-home-tunnel.service`, an SSH forward to that address on n1 (user
@@ -676,8 +682,9 @@ the client API itself, with every account; nothing is signed in twice.
   of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare ends a non-streaming
   request that runs past 100 s (524): stream long ones.
 - **Upgrade**: the image tags and digests in `platform/cliproxyapi/compose.yml` and
-  `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports),
-  n1 first, then `ansible-playbook site.yml --limit <node> --tags cliproxyapi`, one node at a time.
+  `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports), and
+  the standalone panel's `cliproxyapi_panel_version` and `cliproxyapi_panel_sha256`, n1 first, then
+  `ansible-playbook site.yml --limit <node> --tags cliproxyapi`, one node at a time.
   Compose stops the old container (streams get 30 s) before the new one starts.
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
