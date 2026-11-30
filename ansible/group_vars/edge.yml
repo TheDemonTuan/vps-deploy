@@ -110,9 +110,9 @@ hermes_models:
   cx/gpt-6.1-terra: [low, high, xhigh, max]
   cx/gpt-6-luna: [low, high, xhigh, max]
   agy/gemini-3.8-flash-high: [medium, low]
-# The agents' CLIProxyAPI, the nearest one (platform/README.md "CLIProxyAPI"): n1's for n1 and n2
-# (Singapore), n3's for n3 and n4 (US); its API host passes /v1/ only.
-hermes_cpa_api: "https://cpa-{{ 'n1' if edge_id in ['n1', 'n2'] else 'n3' }}-api.thedemontuan.dev"
+# The agents' CLIProxyAPI: their own node's (every node with agents runs one; platform/README.md
+# "CLIProxyAPI"); its API host passes /v1/ only.
+hermes_cpa_api: "https://cpa-{{ edge_id }}-api.thedemontuan.dev"
 # The boss agent's node; the nodes with agents it manages; its name ("" without one).
 hermes_boss_host: n4-rdd-nj-x86-8c16g
 hermes_boss_nodes: "{{ groups['edge'] | map('extract', hostvars) | selectattr('hermes_agents') | map(attribute='inventory_hostname') | list }}"

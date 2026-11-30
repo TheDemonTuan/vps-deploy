@@ -1,0 +1,14 @@
+[Unit]
+Description=CLIProxyAPI Home steps aside once another node holds a newer one (platform/cliproxyapi/home/home.sh)
+# At boot before Docker: an old Home back from an outage must not start and refresh tokens.
+Wants=network-online.target
+After=network-online.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/platform/cliproxyapi-home/home.sh guard
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

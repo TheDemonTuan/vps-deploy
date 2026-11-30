@@ -337,8 +337,8 @@ listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 `hermes`, `hermes-daily` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.8-flash-high`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
-Gemini Flash, all through the nearest CLIProxyAPI (`hermes_cpa_api`: n1's for `hermes-daily` on
-n2, n3's for the agents on n3 and n4; "CLIProxyAPI" below) by their id there (`hermes_models` in
+Gemini Flash, all through their own node's CLIProxyAPI (`hermes_cpa_api`, `cpa-<id>-api`;
+"CLIProxyAPI" below) by their id there (`hermes_models` in
 `group_vars/edge.yml`). Gemini passes only because Home rewrites the lines of Hermes' prompt that
 Antigravity answers with a false `429 RESOURCE_EXHAUSTED` ("CLIProxyAPI" below). `/reasoning`
 picks the level for the chat, `/reasoning <level> --global` for the agent (CLIProxyAPI applies
@@ -623,11 +623,12 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.
 
-## CLIProxyAPI (n1, n3)
+## CLIProxyAPI (n1, n2, n3, n4)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`: n1 for the owner and the
-agents on n2, n3 for those on n3 and n4. Both are nodes of one
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all four: n1 for the owner,
+each other node for the Hermes agents on it (the nearest upstream path; Singapore for the owner). All
+are nodes of one
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0 on n1
 (`cliproxyapi_home`), which holds every account, client key and setting in one SQLite database,
 refreshes the tokens (the only holder) and picks the account of each request. Each node serves
@@ -636,31 +637,37 @@ the client API itself, with every account; nothing is signed in twice.
 | Node | Panel (Access: the owner's email) | API (a client key) |
 |---|---|---|
 | n1 | <https://cpa-n1.thedemontuan.dev/management.html> | `https://cpa-n1-api.thedemontuan.dev/v1` |
+| n2 | <https://cpa-n2.thedemontuan.dev/management.html> | `https://cpa-n2-api.thedemontuan.dev/v1` |
 | n3 | <https://cpa-n3.thedemontuan.dev/management.html> | `https://cpa-n3-api.thedemontuan.dev/v1` |
+| n4 | <https://cpa-n4.thedemontuan.dev/management.html> | `https://cpa-n4-api.thedemontuan.dev/v1` |
 
-- **Panel**: both hosts show Home's panel (the same Home) at `/management.html`, and the
+- **Panel**: every host shows Home's panel (the same Home) at `/management.html`, and the
   standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
   of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
-  the same Home: use it for quotas (Quota Management: Codex "Reset quota" spends one of the
-  account's reset credits, Claude "Reset limits" redeems a reset grant) and auth files; Home's
-  for access keys, users, nodes, usage and settings (the standalone Config Panel writes the
-  standalone format). Both ask for the management key, `MANAGEMENT_PASSWORD` in n1's
-  `/etc/platform/cliproxyapi/.env` (made by the role, root 0600).
+  the same Home: use it for quotas and auth files; Home's for access keys, users, nodes, usage and
+  settings (the standalone Config Panel writes the standalone format). Both ask for the management
+  key, `MANAGEMENT_PASSWORD` in `/etc/platform/cliproxyapi/.env` (made by the role on Home's node,
+  copied to the others; root 0600). Quota Management loads nothing by itself: "Refresh all quotas"
+  (or a card's "Check quota") asks every account upstream through Home, about a minute and a half
+  for all. A Codex card then shows "Manual resets" and, when it is above 0, "Reset quota" (spends
+  one of the account's reset credits); a Claude card shows "Resets remaining" and "Reset limits"
+  (redeems a reset grant when one is usable). Anthropic answers 429 to a burst of quota reads:
+  wait a minute and check that card again.
 - **Home** (`platform/cliproxyapi/home`, container `cliproxyapi-home` on n1, host network) listens on
   `172.31.246.1:8327`, the `edge-cliproxyapi` gateway: n1's CLIProxyAPI and Traefik reach it there,
-  n3's through `cliproxyapi-home-tunnel.service`, an SSH forward to that address on n1 (user
-  `cpa-home`, a key that may forward there only, from n3's address only). Each node dials it with
+  the other nodes' through `cliproxyapi-home-tunnel.service`, an SSH forward to that address on n1 (user
+  `cpa-home`, a key that may forward there only, from that node's address only). Each node dials it with
   `HOME_JWT` (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role from Home's
   enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`). Without Home,
-  the nodes answer 503: n1 down stops both.
-- **Accounts**: added in the panel (Upstream), once for both nodes. Never sign one in elsewhere
+  the nodes answer 503 until Home moves (below).
+- **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
   too (a second CLIProxyAPI, OmniRoute) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The
   nodes' credentials and settings from before Home are kept, unused and stale, in
   `/var/lib/cliproxyapi/imported-to-home/`.
 - **Client keys**: the panel's Access keys page (a name each; scope per key: Users & Access,
   credential and model groups). Without any key every request answers 401. Every key works on
-  both nodes. Each Hermes agent has its own (`HERMES_PROVIDER_CPA_API_KEY`), and `hermes`' CLIs
+  every node. Each Hermes agent has its own (`HERMES_PROVIDER_CPA_API_KEY`), and `hermes`' CLIs
   another (`CPA_CLI_KEY`); deleting one cuts that agent off.
 - **Antigravity**: Google answers some prompt text with a bare `429 RESOURCE_EXHAUSTED` that is no
   quota (upstream #7583, #8521), lines of Hermes' prompt among it. Home's
@@ -670,12 +677,36 @@ the client API itself, with every account; nothing is signed in twice.
   a failing request (`logs/error-*.log` on the node) until it passes, then add a rule for that
   line. `tos-pause-window: 6h`: after the first `403` for a ToS violation, every Antigravity
   account pauses 6 h.
+- **Claude compaction**: CLIProxyAPI's Claude Code cloak adds `context_management`, which Anthropic
+  refuses beside server-side `compaction` (400; OMP's `/compact` then falls back to its local
+  summary). Home's `requests.payload.filter` (also in `config.yaml.j2`) drops it from requests that
+  carry `compaction.type` only; upstream's fix (#6716) was closed unmerged: drop the rule once a
+  release lets compaction through itself.
 - **Usage and quotas**: the panel (Usage & Requests, Upstream quotas); logs are the containers'
   (`cliproxyapi`, `cliproxyapi-home`, in VictoriaLogs).
 - **Files**: n1 `/var/lib/cliproxyapi-home/` (uid 10011, 0700): `home.db` (everything), `auths/`,
   `logs/`; each node's `/var/lib/cliproxyapi/` (uid 10010, 0700): its client certificate, `logs/`.
-  Not backed up: a refresh rotates the tokens, so a restored copy is stale or unsafe (upstream
-  `docs/codex-refresh-recovery.md`). After a loss, sign the accounts in again.
+- **Home's copy**: Litestream (`home/litestream.yml`, profile `primary`, container
+  `litestream-cliproxyapi-home`) writes every change of `home.db` within about a second to
+  `/srv/platform-sync/litestream/cliproxyapi-home`; every other node mirrors it over the fleet's
+  read-only SFTP (`litestream-cliproxyapi-home-relay`, `platform/sync/relay.sh`) and follows it
+  into `/var/lib/cliproxyapi-home-follow/home.db` (profile `replica`), which nothing opens. A
+  refresh rotates the tokens, so an old backup would be stale; this copy trails by about a second
+  (an account whose refresh landed in that second before a loss needs signing in again).
+  `platform/peer` alerts on Telegram ("CLIProxyAPI Home copy is behind") after five bad minutes
+  in a row.
+- **Home failover** (n1 lost, by hand, like every writer move): on the node to take Home over
+  (any CLIProxyAPI node; n2 is the nearest), `sudo /opt/platform/cliproxyapi-home/home.sh promote`.
+  It refuses while Home still answers through the tunnel (stop it on its node first, or
+  `promote --force`), checks the copy (`quick_check`, accounts present), makes it this node's
+  `home.db`, starts Home and its Litestream there and publishes a newer epoch
+  (`/srv/platform-sync/cliproxyapi-home.epoch`). That node's CLIProxyAPI uses it at once. Then set
+  `cliproxyapi_home` to that node in `group_vars/edge.yml` (PR) and run `--tags cliproxyapi` on
+  every node: their tunnels and copies follow the new Home. An old Home node never runs Home
+  beside the new one: `cliproxyapi-home-guard` (at boot, before Docker, and every minute) moves
+  its data aside to `/var/lib/cliproxyapi-home.fenced-<time>` once another node publishes a newer
+  epoch, and the role then makes it a follower. Move Home back the same way. `bash
+  platform/cliproxyapi/home/home.test.sh` exercises both commands without a node.
 - **Exposure**: on the API host Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
   except `/v1/tunnel` (a packet relay); everything else answers 403. AppSec skips prompt bodies
   there and the panel's bodies (`local-body-scope.yaml`); the panel is out of the managed WAF and

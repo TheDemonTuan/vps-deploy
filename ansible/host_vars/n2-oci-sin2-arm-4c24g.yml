@@ -7,3 +7,5 @@ hermes_agents:
      prompt: "Bot này là trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node. Việc lập trình (sửa code, repo, pull request, deploy) thì gợi ý người dùng nhắn bot coding TDT Hermes (@tdt_hermes_n3_bot)."}
 # 24 GB and an edge that uses about 2: the agents may hold 18 GB.
 hermes_memory_max: 18
+# CLIProxyAPI (group_vars/edge.yml): the client API for this node's agent, and a copy of Home's database.
+cliproxyapi: true
