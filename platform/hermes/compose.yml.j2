@@ -94,8 +94,8 @@ services:
       - ./vi.yaml:/opt/data/locales/vi.yaml:ro,z
       # Fixes Hermes lacks (patches/, checked against this image by the hermes role): /btw mid-turn
       # answers from the running turn; /btw and every other slash command (/memory, /skills…) work
-      # on a Telegram conversation in the Webapp; tool lines after an approval or clarify question go
-      # in a new progress message below it, not the one above.
+      # on a Telegram conversation in the Webapp; tool lines after any message that lands under the
+      # progress message (a reply, approval, heartbeat, notice, the user's) go in a new one below it.
       - ./patches/agent/side_question.py:/opt/hermes/agent/side_question.py:ro,z
       - ./patches/gateway/session_tui_side.py:/opt/hermes/gateway/session_tui_side.py:ro,z
       - ./patches/gateway/session_commands.py:/opt/hermes/gateway/session_commands.py:ro,z

@@ -231,6 +231,49 @@ def _observed_turn_persist_message(run_message, override, live_text):
         return [{**first, "text": override + first["text"][len(live_text):]}, *run_message[1:]]
     return run_message
 
+
+# Patch: a Telegram progress bubble closes once any message lands below it. Upstream closes it only for
+# the stream consumer's replies; heartbeats, background-process notices, status lines and the user's own
+# messages pushed it up, and later tool lines kept editing it off screen.
+def _thread_of(metadata) -> Optional[str]:
+    thread = (metadata or {}).get("thread_id") or (metadata or {}).get("message_thread_id")
+    return str(thread) if thread else None
+
+
+def _note_newest_message(adapter) -> None:
+    """Wrap this Telegram adapter's ``send`` and inbound message read, once, to keep the newest message
+    id per (chat, thread) in ``adapter._newest_message``."""
+    if getattr(adapter, "_newest_message", None) is not None:
+        return
+    newest = adapter._newest_message = {}
+
+    def note(chat_id, thread, message_id) -> None:
+        with suppress(TypeError, ValueError):
+            key = (str(chat_id), thread)
+            newest[key] = max(newest.get(key, 0), int(message_id))
+
+    # shortcut: only text sends (adapter.send) are noted; send_document/send_voice/… mid-turn still leave
+    # the bubble open — wrap them too if mid-turn media shows up.
+    send = adapter.send
+
+    async def send_noting_newest(chat_id, content, reply_to=None, metadata=None):
+        result = await send(chat_id, content, reply_to, metadata)
+        note(chat_id, _thread_of(metadata), getattr(result, "message_id", None))
+        return result
+
+    adapter.send = send_noting_newest
+    read = getattr(adapter, "_effective_update_message", None)
+    if callable(read):
+        # Every Telegram message handler reads its message here first, before auth and group gating.
+        def effective_update_message_noting_newest(update):
+            msg = read(update)
+            with suppress(AttributeError):
+                note(msg.chat.id, adapter._effective_message_thread_id(msg), msg.message_id)
+            return msg
+
+        adapter._effective_update_message = effective_update_message_noting_newest
+
+
 class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
     """Per-turn collaborator carrying ``GatewayRunner._run_agent_inner``'s tool-progress callbacks."""
 
@@ -615,6 +658,62 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         # processes are outside this baseline and remain alive.
         agent._gateway_turn_process_task_id, agent._gateway_turn_process_baseline = ctx.process_task_id, ctx.process_baseline
         ctx.tools_holder[0] = getattr(agent, "tools", None)  # transcript logging
+
+    # ── Patch: Telegram tool progress only ever edits the bottom message ────────────────────
+
+    @dataclasses.dataclass
+    class _ProgressEditState(GatewayTurnProgressMixin._ProgressEditState):
+        shown_text: Optional[str] = None  # what the open bubble shows; lines past it are still unshown
+
+    def _progress_edit_state(self, adapter) -> TurnRunner._ProgressEditState:
+        if self._ctx.source.platform == Platform.TELEGRAM:
+            _note_newest_message(adapter)
+        return super()._progress_edit_state(adapter)
+
+    async def _send_progress_text(self, st, text: str):
+        result = await super()._send_progress_text(st, text)
+        if getattr(result, "success", False):
+            st.shown_text = text
+        return result
+
+    async def _edit_progress_message(self, st, message_id: str, content: str):
+        result = await super()._edit_progress_message(st, message_id, content)
+        if getattr(result, "success", False) and message_id == st.progress_msg_id:
+            st.shown_text = content
+        return result
+
+    def _unshown_progress_lines(self, st) -> list:
+        lines = st.progress_lines
+        if st.progress_msg_id is None:
+            return list(lines)
+        for k in range(len(lines), -1, -1):
+            if self._progress_text(lines[:k]) == st.shown_text:
+                return lines[k:]
+        return lines[-1:]  # the last shown line changed since (its repeat count): restart just it
+
+    def _reset_progress_bubble(self, st) -> None:
+        # Upstream drops the lines the edit throttle still held; they open the next bubble instead.
+        keep = [] if st.flood_pending or st.owed_fresh else self._unshown_progress_lines(st)
+        super()._reset_progress_bubble(st)
+        st.progress_lines = st.progress_lines or keep
+
+    def _leave_buried_bubble(self, st) -> None:
+        """A newer message in this chat/thread sits below the bubble: close it, the next render opens one below."""
+        newest = getattr(st.adapter, "_newest_message", None)
+        if not (newest and st.can_edit and st.progress_msg_id is not None):
+            return
+        key = (str(self._ctx.source.chat_id), _thread_of(self._ctx._progress_metadata))
+        with suppress(ValueError):
+            if newest.get(key, 0) > int(st.progress_msg_id):
+                self._reset_progress_bubble(st)
+
+    async def _roll_progress_overflow_if_needed(self, st) -> bool:
+        self._leave_buried_bubble(st)
+        return await super()._roll_progress_overflow_if_needed(st)
+
+    async def _progress_send_or_edit(self, st, msg) -> bool:
+        self._leave_buried_bubble(st)
+        return await super()._progress_send_or_edit(st, msg)
 
     # ── blocking prompts from the agent thread (approval / clarify) ─────────────────────────
 
