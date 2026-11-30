@@ -69,7 +69,9 @@
         group: "10011"
         mode: "{{ item.mode }}"
       loop:
-        - {path: /var/lib/cliproxyapi-home, mode: "0700"}
+        # 0750, no group member: Litestream gives the copy's directories this mode, and the
+        # platform-sync ACL (roles/sync) reads them only through a group class of r-x.
+        - {path: /var/lib/cliproxyapi-home, mode: "0750"}
         - {path: /srv/platform-sync/litestream/cliproxyapi-home, mode: "0750"}
       register: cliproxyapi_home_dirs
 
