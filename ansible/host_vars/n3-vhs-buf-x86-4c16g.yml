@@ -1,9 +1,9 @@
 # Hermes agents (fields: group_vars/edge.yml): Anh Thu's video agent (the owner's moved to n4), x86
 # with 16 GB; heavy renders go to Modal (`render`).
 hermes_agents:
-  # Anh Thu's video agent (her skills, her OmniRoute key), @tdt_hermes_anhthu_bot. Gemini Flash
-  # by default; she switches to another model by hand (/model), Claude through CLIProxyAPI on
+  # Anh Thu's video agent (her skills, her own client key), @tdt_hermes_anhthu_bot. Gemini Flash
+  # by default; she switches to another model by hand (/model), every model through CLIProxyAPI on
   # this node. Drive: the owner's "Hermes/hermes-anhthu".
-  - {name: hermes-anhthu, volume: anhthu, bridge: br-hermes-at, subnet: 172.31.248.32/28, provider: omniroute, model: agy/gemini-3.8-flash-high, cpa: true, fallback: false, bot_api: true, bare: true, render_offload: true, drive: 1yBBNf8GpexXkOHPaN3vIfII58e2caTic}
-# CLIProxyAPI (group_vars/edge.yml): the bots' accounts, near the bots.
+  - {name: hermes-anhthu, volume: anhthu, bridge: br-hermes-at, subnet: 172.31.248.32/28, provider: cpa-gemini, model: gemini-3.8-flash-high, fallback: false, bot_api: true, bare: true, render_offload: true, drive: 1yBBNf8GpexXkOHPaN3vIfII58e2caTic}
+# CLIProxyAPI (group_vars/edge.yml): the client API near the bots (the accounts are in Home on n1).
 cliproxyapi: true

@@ -1,16 +1,17 @@
 {#- OpenCode's managed settings for opencode agents (host_vars `opencode`), rendered by the hermes
 role to /opt/platform/hermes/opencode.json and mounted read-only at /etc/opencode/opencode.json:
 the system directory, which wins over every user and project config. Keys: https://opencode.ai/docs/config
-Models: hermes_models, the base ids of the agents' /model plus, for Claude and GPT, each level as an
-id suffix (cc/claude-opus-5-5-high). Claude goes to CLIProxyAPI (hermes_cpa_api, key CPA_CLI_KEY in
-the agent's .env), by its id there (claude-opus-5-5) with its level (the bare id medium) as
-output_config.effort; GPT and Gemini to OmniRoute (key OMNIROUTE_OPENCODE_KEY, key hermes-opencode),
-which reads a GPT level from the suffix, and each Gemini id sends the level in its name. Subagents only research: explore (read-only) on Gemini Flash
-high, general (which edits) off. Policies only tighten: no provider but these three (no free OpenCode
-models, which send the code elsewhere), no session sharing, and the same floor as Hermes'
-approvals.deny, since OpenCode's commands skip Hermes' approvals. -#}
-{% set omniroute = ['https://omniroute-api.tuannguyenviet.site/v1', 'OMNIROUTE_OPENCODE_KEY'] %}
-{% set packages = {'cc': ['Claude', '@opencode/ai/providers/anthropic', hermes_cpa_api ~ '/v1', 'CPA_CLI_KEY'], 'cx': ['GPT (Codex)', '@opencode/ai/providers/openai-compatible/responses'] + omniroute, 'agy': ['Gemini', '@opencode/ai/providers/openai-compatible'] + omniroute} %}
+Models: hermes_models, every one through CLIProxyAPI (hermes_cpa_api, key CPA_CLI_KEY in the agent's
+.env) by its id there, plus each level listed as an id suffix (cc/claude-opus-5-5-high; for Gemini
+in place of the id's own, agy/gemini-3.8-flash-low), sent as the level field of each API
+(output_config.effort, reasoning.effort, reasoning_effort); a bare Claude or GPT id runs medium.
+Subagents only research: explore (read-only) on Gemini Flash high, general (which edits) off.
+Policies only tighten: no provider but these three (no free OpenCode models, which send the code
+elsewhere), no session sharing, and the same floor as Hermes' approvals.deny, since OpenCode's
+commands skip Hermes' approvals. -#}
+{% set cpa = [hermes_cpa_api ~ '/v1', 'CPA_CLI_KEY'] %}
+{% set packages = {'cc': ['Claude', '@opencode/ai/providers/anthropic'] + cpa, 'cx': ['GPT (Codex)', '@opencode/ai/providers/openai-compatible/responses'] + cpa, 'agy': ['Gemini', '@opencode/ai/providers/openai-compatible'] + cpa} %}
+{% set effort = {'cc': 'output_config', 'cx': 'reasoning'} %}
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "cc/claude-opus-5-5-high",
@@ -25,11 +26,18 @@ approvals.deny, since OpenCode's commands skip Hermes' approvals. -#}
 {% for provider, about in packages.items() %}
 {% set ids = [] %}
 {% for base, levels in hermes_models.items() if base.startswith(provider ~ '/') %}
-{% set target = base[3:] if provider == 'cc' else base %}
-{% set _ = ids.append([base, target, 'medium' if provider == 'cc' else base.rsplit('-', 1)[-1] if provider == 'agy' and base.rsplit('-', 1)[-1] in ['low', 'medium', 'high'] else none]) %}
+{% set target = base.split('/', 1)[1] %}
+{% if provider == 'agy' %}
+{% set _ = ids.append([target, target, target.rsplit('-', 1)[-1]]) %}
 {% for level in levels %}
-{% set _ = ids.append([base ~ '-' ~ level, target if provider == 'cc' else base ~ '-' ~ level, level if provider == 'cc' else none]) %}
+{% set _ = ids.append([target.rsplit('-', 1)[0] ~ '-' ~ level, target, level]) %}
 {% endfor %}
+{% else %}
+{% set _ = ids.append([target, target, 'medium']) %}
+{% for level in levels %}
+{% set _ = ids.append([target ~ '-' ~ level, target, level]) %}
+{% endfor %}
+{% endif %}
 {% endfor %}
     "{{ provider }}": {
       "name": "{{ about[0] }}",
@@ -38,7 +46,7 @@ approvals.deny, since OpenCode's commands skip Hermes' approvals. -#}
       "settings": {"baseURL": "{{ about[2] }}"},
       "models": {
 {% for id, target, level in ids %}
-        "{{ id.split('/', 1)[1] }}": {"modelID": "{{ target }}"{% if provider != 'agy' %}, "limit": {"context": 500000, "output": 64000}{% endif %}{% if level %}, "body": {{ ({'output_config': {'effort': level}} if provider == 'cc' else {'reasoning_effort': level}) | to_json }}{% endif %}}{{ ',' if not loop.last }}
+        "{{ id }}": {"modelID": "{{ target }}"{% if provider != 'agy' %}, "limit": {"context": 500000, "output": 64000}{% endif %}, "body": {{ ({effort[provider]: {'effort': level}} if provider in effort else {'reasoning_effort': level}) | to_json }}}{{ ',' if not loop.last }}
 {% endfor %}
       }
     }{{ ',' if not loop.last }}

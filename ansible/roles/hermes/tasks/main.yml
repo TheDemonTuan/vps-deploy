@@ -11,7 +11,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-# Bot tokens, OmniRoute keys and who may chat exist only on this node: platform/README.md "Hermes agents".
+# Bot tokens, CLIProxyAPI keys and who may chat exist only on this node: platform/README.md "Hermes agents".
 - name: Look for each agent's secrets
   ansible.builtin.stat:
     path: /etc/platform/{{ item.name }}/.env
