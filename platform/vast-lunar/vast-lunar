@@ -341,10 +341,11 @@ def n4(cmd, **kw):
 
 def setup():
     # The bot's SSH key is made on n4 and never leaves it; Vast adds account keys to every new instance.
+    # (.pub first: ssh-keygen -y refuses its owner's 0640 key; the bot reads it as another user.)
     key = f"{BOT_KEYS}/vast-ssh-key"
     pub = n4(f"sudo sh -c 'test -f {key} || ssh-keygen -q -t ed25519 -N \"\" -C {AGENT}@vast-lunar -f {key}; "
-             f"chown root:10000 {key}; chmod 0640 {key}; rm -f {key}.pub; ssh-keygen -y -f {key}'",
-             capture_output=True).stdout.strip()
+             f"test -f {key}.pub || {{ chmod 0600 {key}; ssh-keygen -y -f {key} >{key}.pub; }}; "
+             f"chown root:10000 {key}; chmod 0640 {key}; cat {key}.pub'", capture_output=True).stdout.strip()
     have = " ".join(k["public_key"] for k in api("GET", "v0/ssh/"))
     for k in (open(os.path.expanduser("~/.ssh/id_ed25519.pub")).read().strip(), pub):
         if k.split()[1] not in have:
