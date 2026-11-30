@@ -647,7 +647,7 @@ the client API itself, with every account; nothing is signed in twice.
   account, and with it the provider's prompt cache, is Home's choice either way (session affinity in
   `home.db`). The hosts' DNS records (n1's tunnel) serve only if the Worker cannot run.
   `edge_lb.py --operation render` after a node joins or leaves, then `apply` ("Change weights,
-  rules or nodes"). Each node's own `cpa-<id>` and `cpa-<id>-api` stay until every client uses these.
+  rules or nodes").
 - **Panel**: Home's panel (the same Home from every node) at `/management.html`, and the
   standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
   of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
