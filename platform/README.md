@@ -661,7 +661,7 @@ the client API itself, with every account; nothing is signed in twice.
   enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`). Without Home,
   the nodes answer 503 until Home moves (below).
 - **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
-  too (a second CLIProxyAPI, OmniRoute) or start a node without Home on old credentials: a refresh
+  too (a second CLIProxyAPI or another gateway) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The
   nodes' credentials and settings from before Home are kept, unused and stale, in
   `/var/lib/cliproxyapi/imported-to-home/`.
