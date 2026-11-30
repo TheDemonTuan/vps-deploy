@@ -28,6 +28,8 @@ keys:
     key: ` + keyB + `
     models: ["*"]
     auths: ["*"]
+labels:
+  - {id: 0123456789abcdef, name: hermes}
 `
 
 func load(t *testing.T, configYAML string) error {

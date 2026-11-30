@@ -29,8 +29,9 @@ const (
 
 var errUnknownMethod = errors.New("unknown method")
 
-// keysPage is the panel's "Key scope" page (/v0/resource/plugins/tdt-key-scope/keys): it edits
-// keys[] through CPA's own management API with the panel's key, so it serves nothing secret.
+// keysPage is the panel's "Key scope" page (/v0/resource/plugins/tdt-key-scope/keys): it lists
+// access.api-keys and keys[] and moves a key between them, in one write through CPA's own
+// management API with the panel's key, so it serves nothing secret.
 //
 //go:embed keys.html
 var keysPage []byte
@@ -71,7 +72,7 @@ func handle(method string, raw []byte) (any, error) {
 		return map[string]any{"resources": []map[string]string{{
 			"Path":        "/keys",
 			"Menu":        "Key scope",
-			"Description": "Restricted client keys: the models and accounts each may use.",
+			"Description": "Client keys: limit any key to the models and accounts it may use.",
 		}}}, nil
 	case "management.handle":
 		return map[string]any{
@@ -124,7 +125,8 @@ func register(raw []byte) (any, error) {
 }
 
 // parsePolicies reads keys[] strictly: a misspelt field or an empty list rejects the whole
-// configuration rather than loosening a key.
+// configuration rather than loosening a key. labels[] (the page's names for unrestricted keys)
+// and every other field are not read.
 func parsePolicies(configYAML []byte) (*policySet, error) {
 	var top struct {
 		Keys yaml.Node `yaml:"keys"`
