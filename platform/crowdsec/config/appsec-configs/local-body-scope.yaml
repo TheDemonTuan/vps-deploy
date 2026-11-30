@@ -6,18 +6,18 @@ pre_eval:
     apply:
       - DisableBodyInspection()
 
-  # 2. CLIProxyAPI API hosts (platform/cliproxyapi, cpa-api and each node's cpa-<node>-api): prompts
-  # contain arbitrary code, SQL or shell snippets.
+  # 2. CLIProxyAPI's API host (platform/cliproxyapi, cpa-api): prompts contain arbitrary code, SQL
+  # or shell snippets.
   - filter: |-
-      (req.Host == "cpa-api.thedemontuan.dev" || (req.Host startsWith "cpa-n" && req.Host endsWith "-api.thedemontuan.dev")) &&
+      req.Host == "cpa-api.thedemontuan.dev" &&
       (req.URL.Path startsWith "/v1/" || req.URL.Path startsWith "/v1beta/")
     apply:
       - DisableBodyInspection()
 
-  # 3. CLIProxyAPI panels (cpa and each node's cpa-<node>, Cloudflare Access, then the management
-  # key): YAML settings and pasted OAuth callback URLs (CRS 931100 RFI on redirect URIs).
+  # 3. CLIProxyAPI's panel host (cpa, Cloudflare Access, then the management key): YAML settings
+  # and pasted OAuth callback URLs (CRS 931100 RFI on redirect URIs).
   - filter: |-
-      req.Host == "cpa.thedemontuan.dev" || (req.Host startsWith "cpa-n" && req.Host endsWith ".thedemontuan.dev" && not (req.Host endsWith "-api.thedemontuan.dev"))
+      req.Host == "cpa.thedemontuan.dev"
     apply:
       - DisableBodyInspection()
       - RemoveOutBandRuleByID(931100)

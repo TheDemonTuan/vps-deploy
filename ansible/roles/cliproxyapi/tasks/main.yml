@@ -399,30 +399,23 @@
     group: root
     mode: "0644"
 
-# As the tunnel asks this node's Traefik: the API hosts answer 401 without a client key and 403 for
-# the management API; the panel hosts serve Home's panel and the standalone one. Shared hosts first.
-- name: The API hosts want a client key and hide the management API; the panel hosts have both panels
+# As the tunnel asks this node's Traefik: the API host answers 401 without a client key and 403 for
+# the management API; the panel host serves Home's panel and the standalone one.
+- name: The API host wants a client key and hides the management API; the panel host has both panels
   ansible.builtin.command: >-
     docker run --rm --network container:edge-cloudflared
     -v /opt/platform/edge/cloudflare-ca:/ca:ro,z curlimages/curl:8.23.0
     --silent --noproxy '*' --cacert /ca/origin-ca.pem
     --output /dev/null --output /dev/null --output /dev/null --output /dev/null
-    --output /dev/null --output /dev/null --output /dev/null --output /dev/null
     --write-out '%{http_code} ' -H 'CF-Connecting-IP: 203.0.113.10'
     --resolve cpa-api.thedemontuan.dev:8080:172.31.250.4
     --resolve cpa.thedemontuan.dev:8080:172.31.250.4
-    --resolve cpa-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4
-    --resolve cpa-{{ edge_id }}.thedemontuan.dev:8080:172.31.250.4
     https://cpa-api.thedemontuan.dev:8080/v1/models
     https://cpa-api.thedemontuan.dev:8080/v8/management/config
     https://cpa.thedemontuan.dev:8080/management.html
     https://cpa.thedemontuan.dev:8080/cpamc.html
-    https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v1/models
-    https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v8/management/config
-    https://cpa-{{ edge_id }}.thedemontuan.dev:8080/management.html
-    https://cpa-{{ edge_id }}.thedemontuan.dev:8080/cpamc.html
   register: cliproxyapi_probe
-  until: cliproxyapi_probe.stdout.split() == ['401', '403', '200', '200'] * 2
+  until: cliproxyapi_probe.stdout.split() == ['401', '403', '200', '200']
   retries: 5
   delay: 3
   changed_when: false
