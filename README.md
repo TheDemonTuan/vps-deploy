@@ -6,7 +6,7 @@ Hệ thống CI/CD và deployment engine dùng chung trên VPS cho các dịch v
 
 ## 1. Luồng hoạt động khi commit code (Deployment Flow)
 
-Khi developer commit và push code lên nhánh mặc định (`production`) của repository ứng dụng (ví dụ `omniroute`):
+Khi developer commit và push code lên nhánh mặc định của repository ứng dụng (ví dụ `mc-hub-api`, nhánh `main`):
 
 ```mermaid
 sequenceDiagram
@@ -413,7 +413,7 @@ UID 1000 with a read-only root, and deploy independently.
   enrollment links come from `docker exec mc-hub-api-<slot> /app/mc-hub-api admin invite --username <u>`.
 - Admin is two layers: `mc-hub-access.yml` (survey, then apply) creates the Cloudflare Access
   app "MC Hub Admin" over `/admin`, `/api/admin` and `/api/auth` on every site domain, with its own
-  allow policy "MC Hub admins" (exact emails; first copied from the OmniRoute admin app, then
+  allow policy "MC Hub admins" (exact emails,
   edited only in the dashboard). The API host routes only `/healthz` (deploy probes, the
   edge's checks); everything else there hits `deny-internal`, and Cloudflare blocks it first.
 - Edge cache: `mc-hub-cache.yml` (survey, then apply) keeps one rule
@@ -492,14 +492,14 @@ Khi cần kiểm tra hoặc xử lý trực tiếp trên VPS với quyền root:
 
 - **Kiểm tra trạng thái triển khai**:
   ```bash
-  /opt/vps-deploy/current/bin/deployctl status --app omniroute --strict
+  /opt/vps-deploy/current/bin/deployctl status --app mc-hub-api --strict
   ```
 - **Xử lý sự cố / khôi phục route sau gián đoạn (`reconcile`)**:
   Nếu deploy bị ngắt giữa chừng và báo `recovery_required`, tuyệt đối không khởi động lại script cũ:
   ```bash
   python3 -c '
   import json, subprocess
-  payload = dict(version=1, op="reconcile", app="omniroute", component="app",
+  payload = dict(version=1, op="reconcile", app="mc-hub-api", component="app",
                  request_id="manual-reconcile", platform_ref="<PLATFORM_SHA>",
                  manifest_sha256="<MANIFEST_SHA>", source_sha="<SOURCE_SHA>")
   print(subprocess.run(["/opt/vps-deploy/current/bin/deployctl", "submit"], input=json.dumps(payload), text=True, capture_output=True).stdout)
@@ -507,7 +507,7 @@ Khi cần kiểm tra hoặc xử lý trực tiếp trên VPS với quyền root:
   ```
 - **Chủ động dọn dẹp các slot đang drain**:
   ```bash
-  /opt/vps-deploy/current/bin/deployctl cleanup-drains --app omniroute
+  /opt/vps-deploy/current/bin/deployctl cleanup-drains --app mc-hub-api
   ```
 
 ## Cloudflare releases: ACB and uptimeflare
@@ -566,74 +566,10 @@ ACB HTML integrity comparison permits only whitespace between tags after tightly
 - ACB Workers Routes access subsequently succeeded: run `37218981819` created both route sets, but cutover failed at public verification. Retry `37220020426` failed because it checked the new artifact SHA against the older bootstrap without publishing it. The original run's route snapshots remain the recovery source; retry snapshots have no changes. Owner-browser acceptance is unavailable because the browser relay extension is not connected. ACB PR #113 remains open: no backend-only metadata migration or frontend-container removal is authorized by unauthenticated runner checks.
 - Recovery run `37220725551` passed full central CI and restored both original route snapshots from `37218981819`; its receipt confirms no Worker-version or VPS-metadata change. SSH then confirmed release `8a192a44d270c4f0c313ee1eae62c02c7a44ead5`, gateway/frontend `green`, and healthy frontend/gateway/worker. Public transaction API retained its JSON contract; bank retained its approved Access 302. Viewer static requests and a real managed-browser navigation encounter the existing CrowdSec challenge, so restored public UI rendering is not attested. No security rule was disabled. Corrected future cutover ordering is covered by state-transition regressions, not claimed as a completed production migration.
 
-## OmniRoute production
+## Cloudflare infrastructure
 
-`registry/omniroute.yml` enrolls `TheDemonTuan/OmniRoute`, branch `production`, using the
-existing ARM64 build/security/deploy contracts. Images are deployed by digest,
-not by `latest`. The source repository owns `.deploy/app.yml` and image smoke.
-The image repository is `ghcr.io/thedemontuan/omniroute-vps`; the pre-existing
-private `omniroute` package and its historical versions are not modified.
-
-- API: `omniroute-api.tuannguyenviet.site`; dashboard: `omniroute.tuannguyenviet.site`.
-- Dedicated resources: `omniroute-{blue,green}`, `edge-omniroute`, `omniroute-data`,
-  `/opt/omniroute`, `/etc/vps-deploy/apps/omniroute`, and `deploy-omniroute` SSH identity.
-- The API hostname allows inference paths and health only; management paths fall
-  through to the existing deny middleware. No host ports or Docker socket mount.
-- Cloudflare Access protects the entire dashboard hostname, including login,
-  settings and static assets. Its single identity policy uses an email allowlist,
-  IdP and 24-hour session configured in Cloudflare Access. Native
-  OmniRoute password authentication remains enabled behind Access.
-- The first zone custom WAF rule, `omniroute_api_paths`, blocks API-host requests
-  outside `/v1/`, `/api/v1/`, `/v1beta/`, `/api/v1beta/` and exact `/api/health`.
-  Versioned `management`, `registered-keys`, `agents`, `accounts`, `providers`,
-  `issues` and `quotas` prefixes are denied case-insensitively under both `/v1/`
-  and `/api/v1/`, at Cloudflare and the origin. The API router strips incoming
-  cookies so a dashboard session cannot bypass API-key authentication.
-  Review these explicit control-plane prefixes whenever syncing upstream.
-  The API hostname has no Access application: CLI clients use API keys, and the
-  deploy controller can verify health without a browser session. Origin path
-  denial and API rate limiting remain active behind Cloudflare.
-- Root-owned mode-0600 `runtime.env` requires `INITIAL_PASSWORD`, `JWT_SECRET`,
-  `API_KEY_SECRET`, `PUBLIC_URL` and `PUBLIC_API_URL`. Generate new secrets;
-  never reuse old DB volumes.
-- `BASE_URL` stays on container loopback for internal sync jobs; only
-  `NEXT_PUBLIC_BASE_URL` uses `PUBLIC_URL` for public dashboard/OAuth callbacks.
-  `PUBLIC_API_URL=https://omniroute-api.tuannguyenviet.site` supplies the runtime
-  `OMNIROUTE_PUBLIC_BASE_URL` override; generated client endpoints and media URLs
-  use the API host without changing dashboard login or OAuth callbacks.
-- Installer parity is mandatory for runtime/route changes. During initial
-  enrollment maintenance, pause only this app's drain timer and serialize its
-  submit/operation locks. Stage the already-accepted image in the other slot,
-  acknowledge its owned route, wait for real idle before recreating the original
-  slot with the reviewed Compose, then restore that slot/generation with the
-  reviewed route and drain the temporary slot. Preserve state bytes and sibling
-  routes; run installer `--check`, apply and `restorecon`, then restore the timer.
-  Do not force parity, edit controller state or use an unscanned image. Ordinary
-  application changes subsequently use the normal source Actions cutover.
-- Initial enrollment requires a healthy immutable `omniroute-blue` container,
-  the app-owned route and network, then the existing installer `--check`, apply,
-  and `deployctl adopt`. Install only the app's dedicated forced-command public key.
-- On the SELinux-enforcing Oracle host, run
-  `sudo restorecon -R /opt/vps-deploy/releases/<reviewed-platform-sha>` after each
-  installer apply and before adoption/Actions. A checkout copied from `/root`
-  can retain `admin_home_t`; the host's existing policy assigns executable
-  `bin_t`. Keep SELinux enforcing; do not change release bytes or disable it.
-- Publish both hostnames through the existing Cloudflare tunnel before adoption:
-  public health and route-generation acknowledgement are mandatory, not bypassed.
-- Both slots share the OmniRoute SQLite volume. Before updating across schema
-  changes, take a consistent SQLite backup and verify backward compatibility;
-  switching an image does not roll back database migrations. Never attach
-  old database volumes to OmniRoute. Browser/embedded CLI providers are not installed in
-  the lean production image; selecting those requires a separately reviewed image.
-
-Local checks: `python3 -m unittest discover -s tests -p test_omniroute.py -v`.
-
-OmniRoute Cloudflare infrastructure (DNS CNAMEs, tunnel ingress rules, Access application,
-and custom WAF rules) is declared as code in `cloudflare/tofu/`. Keep the API path rule
-first so an earlier skip rule cannot bypass it. No wildcard or secondary dashboard alias is
-permitted.
-
-Changes to Cloudflare infrastructure are tested with `tofu plan` and applied via GitHub
+DNS records, tunnel ingress rules, Access applications and WAF rules are declared as code in
+`cloudflare/tofu/`. Changes to them are tested with `tofu plan` and applied via GitHub
 Actions workflow `.github/workflows/cloudflare-infra.yml`.
 The API token stays in this platform repository, not the source repo or VPS.
 

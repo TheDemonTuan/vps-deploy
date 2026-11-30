@@ -190,28 +190,6 @@ locals {
       comment  = null
       priority = null
     }
-    "tnv_cname_omniroute" = {
-      zone_id  = var.zones["tuannguyenviet.site"]
-      id       = "f95f28b489c10fa045cce9f8a0626280"
-      name     = "omniroute.tuannguyenviet.site"
-      type     = "CNAME"
-      content  = "09575df7-5465-4201-94c0-130e16472dce.cfargotunnel.com"
-      proxied  = true
-      ttl      = 1
-      comment  = null
-      priority = null
-    }
-    "tnv_cname_omniroute_api" = {
-      zone_id  = var.zones["tuannguyenviet.site"]
-      id       = "a5c3b6f755c9063ce8802778f4173ed4"
-      name     = "omniroute-api.tuannguyenviet.site"
-      type     = "CNAME"
-      content  = "09575df7-5465-4201-94c0-130e16472dce.cfargotunnel.com"
-      proxied  = true
-      ttl      = 1
-      comment  = null
-      priority = null
-    }
     "tnv_cname_transactions" = {
       zone_id  = var.zones["tuannguyenviet.site"]
       id       = "8ff17b165df95406992bc954fad126ac"

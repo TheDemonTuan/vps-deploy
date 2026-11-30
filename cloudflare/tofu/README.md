@@ -4,17 +4,16 @@ This directory declares the Cloudflare infrastructure for `vps-deploy` using Ope
 
 ## What OpenTofu Owns
 
-- **DNS Records**: All 29 authoritative DNS records across `thedemontuan.dev` and `tuannguyenviet.site` (apex CNAMEs, per-node origin CNAMEs `<id>-origin.<zone>`, app CNAMEs, MX email routing, verification TXT, DKIM, SPF, and status AAAA).
+- **DNS Records**: All 27 authoritative DNS records across `thedemontuan.dev` and `tuannguyenviet.site` (apex CNAMEs, per-node origin CNAMEs `<id>-origin.<zone>`, app CNAMEs, MX email routing, verification TXT, DKIM, SPF, and status AAAA).
 - **Zero Trust Cloudflared Tunnels**: Tunnels (`shared-edge-vps` for n1, `shared-edge-vps-n2` for n2, and `shared-edge-<host>` for any new nodes) and their complete ingress configurations.
-- **Zero Trust Access Applications**: 5 production Access applications and their attached policies:
+- **Zero Trust Access Applications**: 4 production Access applications and their attached policies:
   - `Fleet Monitor (Grafana)`
   - `Fleet Metrics Ingest`
   - `MC Hub Admin`
-  - `OmniRoute Admin Dashboard`
   - `Bank Event Gateway Dashboard`
 - **Zone Rulesets**:
   - `thedemontuan.dev`: Custom WAF (`Edge IP bans`, `edge-probe-paths, foreign-workers`, `mc-hub-api-host`, `mc-hub-methods`, `attack-mode` (off; platform/README "Under attack")), Rate limiting (`mc-hub-api-flood`), Managed WAF (`edge-free-managed`).
-  - `tuannguyenviet.site`: Custom WAF (`omniroute_api_paths`, `Edge IP bans`, `foreign-workers`, `edge-probe-paths`, `mc-hub-api-host`), Rate limiting, Managed WAF (`OmniRoute managed WAF`).
+  - `tuannguyenviet.site`: Custom WAF (`Edge IP bans`, `foreign-workers`, `edge-probe-paths`, `mc-hub-api-host`), Rate limiting.
 - **R2 Storage**: `mc-hub-db` and `mc-hub-media` buckets, protected with `prevent_destroy`; a 30-day lock on `mc-hub-db/backups/` (it cannot be removed from OpenTofu: delete the rule in the dashboard first).
 - **Notifications**: none. The `HTTP DDoS Attack Alert` (email) and the account's budget alert (total spend ≥ $10, email) are made in the dashboard (Notifications → Add): the OpenTofu token cannot write notification policies (403).
 

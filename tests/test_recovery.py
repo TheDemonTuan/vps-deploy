@@ -17,10 +17,10 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 ctl = importlib.util.module_from_spec(spec)
 loader.exec_module(ctl)
 
-APP_IMAGE = 'ghcr.io/thedemontuan/omniroute-vps'
+APP_IMAGE = 'ghcr.io/thedemontuan/mc-hub-api'
 DIGEST = APP_IMAGE + '@sha256:' + 'd'*64
-REQUEST = {'version':1, 'op':'deploy', 'app':'omniroute', 'component':'app', 'request_id':'test-receipt', 'platform_ref':'a'*40, 'manifest_sha256':'b'*64, 'source_sha':'c'*40, 'image':DIGEST}
-PROFILE = {'app': 'omniroute', 'platform_ref': 'a'*40, 'registration': {'manifest': {'strategy': 'blue-green'}}, 'image_repository': APP_IMAGE}
+REQUEST = {'version':1, 'op':'deploy', 'app':'mc-hub-api', 'component':'app', 'request_id':'test-receipt', 'platform_ref':'a'*40, 'manifest_sha256':'b'*64, 'source_sha':'c'*40, 'image':DIGEST}
+PROFILE = {'app': 'mc-hub-api', 'platform_ref': 'a'*40, 'registration': {'manifest': {'strategy': 'blue-green'}}, 'image_repository': APP_IMAGE}
 
 
 class ReceiptRecovery(unittest.TestCase):
@@ -63,7 +63,7 @@ class ReceiptRecovery(unittest.TestCase):
             state={'version':1,'revision':4,'active':old,'previous':None,'operation':intent,'generation':'1'*32,'draining':None}
             save(home/'state.json',state)
             with mock.patch.object(operations,'lock',side_effect=lambda *_: contextlib.nullcontext()), mock.patch.object(operations.route,'dynamic',return_value=home), mock.patch.object(operations.route,'preflight',return_value=(home/'route.yml',candidate,{})), mock.patch.object(operations.route,'route_state',return_value=('green','2'*32)), mock.patch.object(operations,'wait_health') as direct, mock.patch.object(operations.route,'ack') as ack:
-                profile = {'app': 'omniroute', 'route_name': 'omniroute.yml'}
+                profile = {'app': 'mc-hub-api', 'route_name': 'mc-hub-api.yml'}
                 operations.reconcile({'component':'app'},state,home,home,home,profile,home)
                 self.assertEqual(state['active']['image'], new_ref)
             observed=load(home/'state.json')
@@ -82,7 +82,7 @@ class ReceiptRecovery(unittest.TestCase):
             save(home/'state.json',state)
             with mock.patch.object(operations,'lock',side_effect=lambda *_: contextlib.nullcontext()), mock.patch.object(operations.route,'dynamic',return_value=home), mock.patch.object(operations.route,'preflight',return_value=(home/'route.yml',candidate,{})), mock.patch.object(operations.route,'route_state',return_value=('green','2'*32)), mock.patch.object(operations,'wait_health',side_effect=Failure('CANDIDATE_UNHEALTHY')), mock.patch.object(operations.route,'ack') as ack:
                 with self.assertRaisesRegex(Failure,'RECOVERY_REQUIRED'):
-                    operations.reconcile({'component':'app'},state,home,home,home,{'app': 'omniroute', 'route_name': 'omniroute.yml'},home)
+                    operations.reconcile({'component':'app'},state,home,home,home,{'app': 'mc-hub-api', 'route_name': 'mc-hub-api.yml'},home)
                 ack.assert_not_called()
             observed=load(home/'state.json')
             self.assertEqual(observed['active'],old)

@@ -22,30 +22,31 @@ class PreflightParity(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.config = Path(self.tmp.name)
         self.runtime = self.config / 'runtime.env'
-        self.runtime.write_text('INITIAL_PASSWORD=fixture-only\nJWT_SECRET=x\nAPI_KEY_SECRET=y\nPUBLIC_URL=https://omni.test\nPUBLIC_API_URL=https://api.omni.test\n')
-        self.registration = app_registration(ROOT, 'omniroute')
-        self.binding = host_registration(ROOT, 'n1-oci-sin1-arm-4c24g')['apps']['omniroute']
+        self.runtime.write_text('TURNSTILE_SITE_KEY=fixture-only\nTURNSTILE_SECRET=x\nMEDIA_S3_ENDPOINT=https://s3.test\n'
+                                'MEDIA_S3_BUCKET=b\nMEDIA_S3_ACCESS_KEY_ID=k\nMEDIA_S3_SECRET_ACCESS_KEY=s\n')
+        self.registration = app_registration(ROOT, 'mc-hub-api')
+        self.binding = host_registration(ROOT, 'n1-oci-sin1-arm-4c24g')['apps']['mc-hub-api']
         self.base = {
-            'services': {name: {'container_name': name, 'environment': {'INITIAL_PASSWORD': 'fixture-only'},
-                               'networks': ['edge'], 'volumes': [{'type': 'volume', 'target': '/app/data', 'source': 'data'}]}
-                         for name in ('omniroute-blue', 'omniroute-green')},
-            'networks': {'edge': {'name': 'edge-omniroute'}}, 'volumes': {'data': {'name': 'omniroute-data'}},
+            'services': {name: {'container_name': name, 'environment': {'TURNSTILE_SITE_KEY': 'fixture-only'},
+                               'networks': ['edge'], 'volumes': [{'type': 'volume', 'target': '/data', 'source': 'data'}]}
+                         for name in ('mc-hub-api-blue', 'mc-hub-api-green')},
+            'networks': {'edge': {'name': 'edge-mc-hub-api'}}, 'volumes': {'data': {'name': 'mc-hub-api-data'}},
         }
-        self.live = {'State': {'Running': True}, 'Config': {'Env': ['INITIAL_PASSWORD=fixture-only']},
-                     'NetworkSettings': {'Networks': {'edge-omniroute': {}}},
-                     'Mounts': [{'Type': 'volume', 'Destination': '/app/data', 'Name': 'omniroute-data'}]}
+        self.live = {'State': {'Running': True}, 'Config': {'Env': ['TURNSTILE_SITE_KEY=fixture-only']},
+                     'NetworkSettings': {'Networks': {'edge-mc-hub-api': {}}},
+                     'Mounts': [{'Type': 'volume', 'Destination': '/data', 'Name': 'mc-hub-api-data'}]}
 
     def test_missing_runtime_env_fails(self):
         self.runtime.write_text('')
         with self.assertRaisesRegex(Failure, 'MISSING_RUNTIME_ENV'):
-            preflight.check(ROOT, 'omniroute', self.registration, self.binding, self.runtime, None)
+            preflight.check(ROOT, 'mc-hub-api', self.registration, self.binding, self.runtime, None)
 
     def test_compose_parity(self):
         with mock.patch('preflight.container', return_value=self.live), \
              mock.patch('preflight.container_digest', return_value='fixture@sha256:' + 'a' * 64), \
              mock.patch('preflight.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(self.base).encode())):
-            composed = preflight.check(ROOT, 'omniroute', self.registration, self.binding, self.runtime, None)
-            self.assertEqual(set(composed['services']), {'omniroute-blue', 'omniroute-green'})
+            composed = preflight.check(ROOT, 'mc-hub-api', self.registration, self.binding, self.runtime, None)
+            self.assertEqual(set(composed['services']), {'mc-hub-api-blue', 'mc-hub-api-green'})
 
 
 class InstallerCommandErrors(unittest.TestCase):

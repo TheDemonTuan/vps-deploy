@@ -23,14 +23,20 @@ class DeployActionBoundary(unittest.TestCase):
         source = self.root / "source"
         for directory in (platform, source):
             directory.mkdir()
-        for folder, name in (("registry", "omniroute.yml"), ("hosts", "n1-oci-sin1-arm-4c24g.yml")):
-            dest = platform / folder
-            dest.mkdir()
-            shutil.copyfile(ROOT / folder / name, dest / name)
+        # mc-hub-api names its replica hosts too: every host record.
+        (platform / "registry").mkdir()
+        shutil.copyfile(ROOT / "registry/mc-hub-api.yml", platform / "registry/mc-hub-api.yml")
+        shutil.copytree(ROOT / "hosts", platform / "hosts")
+        # The fixture caller also registers an ops and a security workflow (both checked below).
+        fixture = platform / "registry/mc-hub-api.yml"
+        raw = fixture.read_text()
+        self.assertIn("  deploy_workflows: [deploy.yml]\n", raw)
+        fixture.write_text(raw.replace("  deploy_workflows: [deploy.yml]\n",
+                                       "  deploy_workflows: [deploy.yml, deploy-ops.yml]\n  security_workflows: [deploy.yml]\n"))
         sys.path.insert(0, str(ROOT / "lib"))
         self.addCleanup(sys.path.remove, str(ROOT / "lib"))
         from core import app_registration
-        registration = app_registration(platform, "omniroute")
+        registration = app_registration(platform, "mc-hub-api")
         self.caller = registration["caller"]
         manifest = source / ".deploy/app.yml"
         manifest.parent.mkdir()
@@ -46,7 +52,7 @@ class DeployActionBoundary(unittest.TestCase):
             subprocess.run(["git", "-C", str(directory), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"], check=True)
         self.platform_sha = subprocess.check_output(["git", "-C", str(platform), "rev-parse", "HEAD"], text=True).strip()
         self.source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-        self.env = dict(APP="omniroute", HOST="n1-oci-sin1-arm-4c24g", CALLER_REPO=self.caller["repository"],
+        self.env = dict(APP="mc-hub-api", HOST="n1-oci-sin1-arm-4c24g", CALLER_REPO=self.caller["repository"],
                         CALLER_REF=self.caller["ref"], CALLER_SHA=self.source_sha, ACTION_REF=self.platform_sha,
                         SOURCE_SHA=self.source_sha, PLATFORM_REF=self.platform_sha, CONFIG=self.caller["config"],
                         OPERATION="deploy", COMPONENT="app", IMAGE_REF=registration["manifest"]["image"] + "@sha256:" + "b" * 64)
@@ -68,11 +74,11 @@ class DeployActionBoundary(unittest.TestCase):
         self.assertEqual(self.check(preflight=True).returncode, 0)
         # No host: the action rolls out to every registered host (scripts/rollout.py).
         self.assertEqual(self.check({"HOST": ""}).returncode, 0)
-        for changes in ({"APP": "../omniroute"}, {"HOST": "other"}, {"CALLER_REPO": "attacker/repo"},
+        for changes in ({"APP": "../mc-hub-api"}, {"HOST": "other"}, {"CALLER_REPO": "attacker/repo"},
                         {"CALLER_REF": "refs/heads/evil"}, {"ACTION_REF": "c" * 40},
                         {"SOURCE_SHA": "c" * 40}, {"CONFIG": "other.yml"},
                         {"IMAGE_REF": "ghcr.io/attacker/app@sha256:" + "b" * 64},
-                        {"IMAGE_REF": "ghcr.io/thedemontuan/omniroute-vps:latest"},
+                        {"IMAGE_REF": "ghcr.io/thedemontuan/mc-hub-api:latest"},
                         {"OPERATION": "rollback", "COMPONENT": "invalid", "IMAGE_REF": ""}):
             with self.subTest(changes=changes):
                 self.assertNotEqual(self.check(changes, preflight=True).returncode, 0)
@@ -143,7 +149,7 @@ class DeployActionBoundary(unittest.TestCase):
                    "DEPLOY_HOST": "target.example", "DEPLOY_PORT": "22", "DEPLOY_USER": "attacker",
                    "DEPLOY_KEY_FILE": str(key), "GITHUB_STEP_SUMMARY": str(summary), "SSH_CAPTURE": str(captured)}
         res_bad = subprocess.run([sys.executable, str(ROOT / "scripts/ssh-request.py"),
-                                  "--app", "omniroute", "--host", "n1-oci-sin1-arm-4c24g", "--operation", "status",
+                                  "--app", "mc-hub-api", "--host", "n1-oci-sin1-arm-4c24g", "--operation", "status",
                                   "--source-sha", self.source_sha, "--platform-ref", self.platform_sha,
                                   "--config", self.caller["config"], "--request-id", "fixture-status"],
                                  cwd=self.root / "source", env=bad_env, capture_output=True, text=True)
@@ -151,17 +157,17 @@ class DeployActionBoundary(unittest.TestCase):
         self.assertIn("invalid DEPLOY_USER", res_bad.stderr)
 
         good_env = {**os.environ, "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
-                    "DEPLOY_HOST": "target.example", "DEPLOY_PORT": "22", "DEPLOY_USER": "deploy-omniroute",
+                    "DEPLOY_HOST": "target.example", "DEPLOY_PORT": "22", "DEPLOY_USER": "deploy-mc-hub-api",
                     "DEPLOY_KEY_FILE": str(key), "GITHUB_STEP_SUMMARY": str(summary), "SSH_CAPTURE": str(captured)}
         res_good = subprocess.run([sys.executable, str(ROOT / "scripts/ssh-request.py"),
-                                   "--app", "omniroute", "--host", "n1-oci-sin1-arm-4c24g", "--operation", "status",
+                                   "--app", "mc-hub-api", "--host", "n1-oci-sin1-arm-4c24g", "--operation", "status",
                                    "--source-sha", self.source_sha, "--platform-ref", self.platform_sha,
                                    "--config", self.caller["config"], "--request-id", "fixture-status"],
                                   cwd=self.root / "source", env=good_env, capture_output=True, text=True)
         self.assertEqual(res_good.returncode, 0, res_good.stderr)
         import json
         argv = json.loads(captured.read_text())
-        self.assertIn("deploy-omniroute@target.example", argv)
+        self.assertIn("deploy-mc-hub-api@target.example", argv)
         self.assertIn("GlobalKnownHostsFile=/dev/null", argv)
         self.assertIn("ClearAllForwardings=yes", argv)
         self.assertIn("ForwardAgent=no", argv)
@@ -170,7 +176,7 @@ class DeployActionBoundary(unittest.TestCase):
         # n1 pins ssh.host_key: a different key from a scan is never trusted.
         make_mock("ssh-keyscan", "print('target.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP//////////////////////////////////////////')")
         res_mitm = subprocess.run([sys.executable, str(ROOT / "scripts/ssh-request.py"),
-                                   "--app", "omniroute", "--host", "n1-oci-sin1-arm-4c24g", "--operation", "status",
+                                   "--app", "mc-hub-api", "--host", "n1-oci-sin1-arm-4c24g", "--operation", "status",
                                    "--source-sha", self.source_sha, "--platform-ref", self.platform_sha,
                                    "--config", self.caller["config"], "--request-id", "fixture-status"],
                                   cwd=self.root / "source", env=good_env, capture_output=True, text=True)
