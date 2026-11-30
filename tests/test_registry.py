@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Registration(unittest.TestCase):
 
     def test_unknown_and_unsafe_identifiers(self):
-        for app in ('../omniroute', 'omniroute/', '%i', 'not-enrolled', 'a' * 25):
+        for app in ('../mc-hub', 'mc-hub/', '%i', 'not-enrolled', 'a' * 25):
             with self.subTest(app=app), self.assertRaises(Failure):
                 app_registration(ROOT, app)
         with self.assertRaisesRegex(Failure, 'HOST_NOT_REGISTERED'):
@@ -77,38 +77,38 @@ class Registration(unittest.TestCase):
             exact({'version': True}, {'version': 1})
 
     def test_registry_rejects_duplicate_alias_and_bad_port(self):
-        raw = (ROOT / 'registry/omniroute.yml').read_bytes()
+        raw = (ROOT / 'registry/mc-hub-api.yml').read_bytes()
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name) / 'registry'
             directory.mkdir()
-            for mutated in (raw + b'app: omniroute\n', raw.replace(b'port: 20128', b'port: true'), raw.replace(b'port: 20128', b'port: &port 20128')):
-                (directory / 'omniroute.yml').write_bytes(mutated)
+            for mutated in (raw + b'app: mc-hub-api\n', raw.replace(b'port: 8080', b'port: true'), raw.replace(b'port: 8080', b'port: &port 8080')):
+                (directory / 'mc-hub-api.yml').write_bytes(mutated)
                 with self.assertRaises(Failure):
-                    app_registration(directory.parent, 'omniroute')
+                    app_registration(directory.parent, 'mc-hub-api')
 
     def test_drain_wrapper_namespace(self):
         host = host_registration(ROOT, 'n1-oci-sin1-arm-4c24g')
-        host['apps']['drain-omniroute'] = {
+        host['apps']['drain-mc-hub'] = {
             'api_host': 'demo.fixture.test', 'dashboard_host': '', 'dashboard_alias_host': '',
-            'work_dir': '/opt/demo', 'compose_project': 'drain-omniroute',
-            'edge_network': 'edge-drain-omniroute', 'route_name': 'drain-omniroute.yml',
+            'work_dir': '/opt/demo', 'compose_project': 'drain-mc-hub',
+            'edge_network': 'edge-drain-mc-hub', 'route_name': 'drain-mc-hub.yml',
         }
         with self.assertRaisesRegex(Failure, 'RESOURCE_COLLISION'):
             resource_collisions(host)
 
     def test_production_host_profile_loads_single_image_app(self):
         # #81 left a dangling multi_image reference: every real host load raised NameError.
-        registration = app_registration(ROOT, 'omniroute')
+        registration = app_registration(ROOT, 'mc-hub-api')
         host_record = host_registration(ROOT, 'n1-oci-sin1-arm-4c24g')
-        profile = dict(host_record['apps']['omniroute'], platform_ref='a' * 40,
+        profile = dict(host_record['apps']['mc-hub-api'], platform_ref='a' * 40,
                        dynamic_dir=host_record['traefik']['dynamic_dir'])
         with mock.patch('core.trusted_path'), mock.patch('core.load', return_value=dict(profile)), \
                 mock.patch('core.app_registration', return_value=registration), \
                 mock.patch('core.host_registration', return_value=host_record), \
                 mock.patch('core.fixture_authorized', return_value=False), \
                 mock.patch.object(Path, 'stat', return_value=SimpleNamespace(st_mode=0o100600)):
-            value = core.host(Path('/etc/vps-deploy/apps/omniroute'), registration, host_record)
-        self.assertEqual(value['image_repository'], 'ghcr.io/thedemontuan/omniroute-vps')
+            value = core.host(Path('/etc/vps-deploy/apps/mc-hub-api'), registration, host_record)
+        self.assertEqual(value['image_repository'], 'ghcr.io/thedemontuan/mc-hub-api')
         self.assertEqual(value['architecture'], core.native_architecture())
 
 
@@ -126,11 +126,13 @@ class Registration(unittest.TestCase):
 
     def test_image_access_is_public_unless_registry_opts_in(self):
         self.assertEqual(app_registration(ROOT, 'mc-hub-api')['image_access'], 'private')
-        self.assertNotIn('image_access', app_registration(ROOT, 'omniroute'))
         raw = (ROOT / 'registry/mc-hub-api.yml').read_bytes()
         with tempfile.TemporaryDirectory() as name:
             (Path(name) / 'registry').mkdir()
-            (Path(name) / 'registry/mc-hub-api.yml').write_bytes(raw.replace(b'image_access: private', b'image_access: anyone'))
+            registry = Path(name) / 'registry/mc-hub-api.yml'
+            registry.write_bytes(raw.replace(b'image_access: private\n', b''))
+            self.assertNotIn('image_access', app_registration(Path(name), 'mc-hub-api'))
+            registry.write_bytes(raw.replace(b'image_access: private', b'image_access: anyone'))
             with self.assertRaisesRegex(Failure, 'REGISTRY_POLICY'):
                 app_registration(Path(name), 'mc-hub-api')
 

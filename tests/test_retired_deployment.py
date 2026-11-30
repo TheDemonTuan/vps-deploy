@@ -37,6 +37,10 @@ RETIRED = (
     'security/crowdsec/opendesign-crs-scope.yaml',
     'security/crowdsec/opendesign-cloudflare-cookie-rule.yaml',
     'security/crowdsec/opendesign-cloudflare-cookie-config.yaml',
+    'registry/omniroute.yml',
+    'apps/omniroute/adapter.sh',
+    'apps/omniroute/docker-compose.prod.yml',
+    'tests/test_omniroute.py',
 )
 
 
@@ -45,16 +49,18 @@ class RetiredDeployment(unittest.TestCase):
         self.assertEqual([path for path in RETIRED if (ROOT / path).exists()], [])
         with self.assertRaisesRegex(Failure, 'APP_NOT_REGISTERED'):
             app_registration(ROOT, 'opendesign')
+        with self.assertRaisesRegex(Failure, 'APP_NOT_REGISTERED'):
+            app_registration(ROOT, 'omniroute')
 
     def test_retired_strategy_is_rejected_by_registry_and_schema(self):
-        value = copy.deepcopy(app_registration(ROOT, 'omniroute'))
+        value = copy.deepcopy(app_registration(ROOT, 'mc-hub-api'))
         value['manifest']['strategy'] = 'recreate'
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             (root / 'registry').mkdir()
-            (root / 'registry/omniroute.yml').write_text(json.dumps(value))
+            (root / 'registry/mc-hub-api.yml').write_text(json.dumps(value))
             with self.assertRaisesRegex(Failure, 'REGISTRY_POLICY'):
-                app_registration(root, 'omniroute')
+                app_registration(root, 'mc-hub-api')
         schema = json.loads((ROOT / 'schema/app.schema.json').read_text())
         self.assertEqual(schema['properties']['strategy']['const'], 'blue-green')
     def test_retired_strategy_never_falls_through_to_gateway_route_or_probe(self):

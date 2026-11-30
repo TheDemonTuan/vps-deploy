@@ -172,40 +172,6 @@ import {
   id = "accounts/${var.account_id}/72e0b3e1-e9ff-433c-a4b3-a827ca5470b2"
 }
 
-resource "cloudflare_zero_trust_access_application" "omniroute_admin" {
-  account_id                 = var.account_id
-  name                       = "OmniRoute Admin Dashboard"
-  domain                     = "omniroute.tuannguyenviet.site"
-  type                       = "self_hosted"
-  app_launcher_visible       = true
-  allowed_idps               = ["dc16ea82-1aa4-438a-8778-964be748df75"]
-  session_duration           = "24h"
-  enable_binding_cookie      = false
-  http_only_cookie_attribute = true
-  options_preflight_bypass   = false
-  auto_redirect_to_identity  = false
-
-  destinations = [
-    {
-      type = "public"
-      uri  = "omniroute.tuannguyenviet.site"
-    }
-  ]
-
-  policies = [
-    {
-      id         = "6608da0d-74d3-4e08-9b9d-f7bc31fe415b"
-      precedence = 1
-    }
-  ]
-}
-
-import {
-  to = cloudflare_zero_trust_access_application.omniroute_admin
-  id = "accounts/${var.account_id}/8f36d303-f247-40c4-b20e-11bb954e6e2d"
-}
-
-
 resource "cloudflare_zero_trust_access_application" "bank_event_gateway" {
   account_id                 = var.account_id
   name                       = "Bank Event Gateway Dashboard"

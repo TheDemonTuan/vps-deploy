@@ -36,7 +36,7 @@ cleanup() {
   systemctl disable --now 'vps-deploy-drain@fixture-app.timer' 'vps-deploy-drain@demo.timer' 2>/dev/null || true
   rm -f /etc/systemd/system/vps-deploy-drain@.service /etc/systemd/system/vps-deploy-drain@.timer
   systemctl daemon-reload 2>/dev/null || true
-  for name in edge-traefik fixture-app-blue fixture-app-green demo-blue demo-green omniroute-blue fixture-registry; do docker rm -f "$name" >/dev/null 2>&1; done
+  for name in edge-traefik fixture-app-blue fixture-app-green demo-blue demo-green fixture-registry; do docker rm -f "$name" >/dev/null 2>&1; done
   for name in edge-fixture-app edge-demo fixture-app_internal; do docker network rm "$name" >/dev/null 2>&1; done
   docker volume rm fixture-app-data demo-data >/dev/null 2>&1
   for tagged in localhost:5000/fixture-app:first localhost:5000/fixture-app:second localhost:5000/demo:first localhost:5000/demo:second; do docker image rm "$tagged" >/dev/null 2>&1; done
@@ -51,7 +51,7 @@ cleanup() {
 for path in /etc/vps-deploy/fixture-ci "$profile" "$state" "$release" /etc/vps-deploy/apps/demo /var/lib/vps-deploy/apps/demo /opt/vps-deploy/current /usr/local/libexec/vps-deploy-fixture-app /usr/local/libexec/vps-deploy-demo /usr/local/libexec/vps-deploy-drain-fixture-app /usr/local/libexec/vps-deploy-drain-demo /etc/sudoers.d/vps-deploy-fixture-app /etc/sudoers.d/vps-deploy-demo /etc/systemd/system/vps-deploy-drain@.service /etc/systemd/system/vps-deploy-drain@.timer; do
   [[ ! -e $path && ! -L $path ]] || { echo "Refusing occupied fixture path $path" >&2; exit 1; }
 done
-for name in edge-traefik fixture-app-blue fixture-app-green demo-blue demo-green omniroute-blue fixture-registry; do
+for name in edge-traefik fixture-app-blue fixture-app-green demo-blue demo-green fixture-registry; do
   ! docker container inspect "$name" >/dev/null 2>&1 || { echo "Container occupied: $name" >&2; exit 1; }
 done
 for name in edge-fixture-app edge-demo; do
@@ -97,9 +97,9 @@ PY
 chown -R root:root "$release"; chmod -R go-w "$release"
 ln -s "$release" /opt/vps-deploy/current
 install -m 0600 /dev/null /etc/vps-deploy/fixture-ci
-printf '%s\n' "127.0.0.1 $api dashboard.platform-smoke.test legacy.platform-smoke.test sentinel.platform-smoke.test demo.fixture.test omni-api.platform-smoke.test omni-admin.platform-smoke.test # vps-deploy-smoke" >> /etc/hosts
+printf '%s\n' "127.0.0.1 $api dashboard.platform-smoke.test legacy.platform-smoke.test sentinel.platform-smoke.test demo.fixture.test # vps-deploy-smoke" >> /etc/hosts
 hosts_written=1
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=platform-smoke.test' -addext 'subjectAltName=DNS:api.platform-smoke.test,DNS:dashboard.platform-smoke.test,DNS:legacy.platform-smoke.test,DNS:sentinel.platform-smoke.test,DNS:demo.fixture.test,DNS:omni-api.platform-smoke.test,DNS:omni-admin.platform-smoke.test' -keyout "$fixture/server.key" -out "$cert" >/dev/null 2>&1
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=platform-smoke.test' -addext 'subjectAltName=DNS:api.platform-smoke.test,DNS:dashboard.platform-smoke.test,DNS:legacy.platform-smoke.test,DNS:sentinel.platform-smoke.test,DNS:demo.fixture.test' -keyout "$fixture/server.key" -out "$cert" >/dev/null 2>&1
 install -m 0644 "$cert" "$ca"
 python3 "$root/tests/integration/server.py" tls "$cert" "$fixture/server.key" 18080 "$fixture" & tls_pid=$!
 python3 - "$release/registry/fixture-app.yml" "$profile/app.yml" <<'PY'
@@ -233,33 +233,6 @@ bash "$release/install/install.sh" --fixture --app fixture-app --host fixture-lo
 state_before=$(sha256sum "$state/state.json" | cut -d' ' -f1)
 route_before=$(sha256sum "$fixture/dynamic/fixture-app.yml" | cut -d' ' -f1)
 printf 'FIXTURE_APP_ADOPT_OK\n'
-docker run -d --name omniroute-blue --network edge-fixture-app -e DEPLOY_SLOT=blue "$first" >/dev/null
-bash "$release/apps/omniroute/adapter.sh" blue bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb omni-admin.platform-smoke.test '' omni-api.platform-smoke.test > "$fixture/dynamic/omniroute.yml"
-chmod 0644 "$fixture/dynamic/omniroute.yml"
-for _ in {1..40}; do
-  if curl -fsS --cacert "$ca" 'https://omni-api.platform-smoke.test/api/health' | assert_json '{"deployment_slot":"blue"}' 2>/dev/null; then break; fi
-  sleep .5
-done
-curl -fsS --cacert "$ca" 'https://omni-api.platform-smoke.test/api/health' | assert_json '{"deployment_slot":"blue"}'
-for prefix in /v1 /api/v1; do
-  for control in management registered-keys agents accounts providers issues quotas; do
-    for path in "$prefix/$control" "$prefix/${control^^}/probe"; do
-      [[ $(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --cacert "$ca" "https://omni-api.platform-smoke.test$path") == 403 ]]
-      [[ $(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --cacert "$ca" "https://omni-admin.platform-smoke.test$path") == 404 ]]
-    done
-  done
-done
-for path in / /login /api/settings /api/health/ping /v1/management%2fproxies; do
-  [[ $(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --cacert "$ca" "https://omni-api.platform-smoke.test$path") == 403 ]]
-done
-for path in /v1/models /api/v1/chat/completions /v1beta/models /api/v1beta/models; do
-  [[ $(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --cacert "$ca" "https://omni-api.platform-smoke.test$path") == 404 ]]
-done
-curl -fsS --cacert "$ca" "https://$api/api/health" | assert_json '{"deployment_slot":"blue"}'
-sha256sum -c "$fixture/sentinel.sha" >/dev/null
-rm "$fixture/dynamic/omniroute.yml"
-docker rm -f omniroute-blue >/dev/null
-printf 'OMNIROUTE_API_BOUNDARY_OK\n'
 
 demo_profile=/etc/vps-deploy/apps/demo
 demo_state=/var/lib/vps-deploy/apps/demo

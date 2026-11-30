@@ -1,7 +1,0 @@
-name: local/sub2api-panel-whitelist
-description: Exclude the Sub2API panels (sub2api-<node>.thedemontuan.dev) from HTTP log-based decisions
-filter: "evt.Parsed.program == 'traefik' && evt.Meta.log_type == 'http_access-log'"
-whitelist:
-  reason: the panel's dashboards poll its API; Cloudflare Access and the admin sign-in protect them
-  expression:
-    - "Lower(Split(evt.Meta.target_fqdn, ':')[0]) startsWith 'sub2api-n' && Lower(Split(evt.Meta.target_fqdn, ':')[0]) endsWith '.thedemontuan.dev' && not (Lower(Split(evt.Meta.target_fqdn, ':')[0]) endsWith '-api.thedemontuan.dev')"

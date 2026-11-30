@@ -104,15 +104,9 @@ resource "cloudflare_ruleset" "tuannguyenviet_site_custom_waf" {
   name        = "default"
   kind        = "zone"
   phase       = "http_request_firewall_custom"
-  description = "OmniRoute custom WAF"
+  description = "Custom WAF"
 
   rules = [
-    {
-      action     = "block"
-      enabled    = true
-      expression = "(http.host eq \"omniroute-api.tuannguyenviet.site\") and (not (starts_with(http.request.uri.path, \"/v1/\") or starts_with(http.request.uri.path, \"/api/v1/\") or starts_with(http.request.uri.path, \"/v1beta/\") or starts_with(http.request.uri.path, \"/api/v1beta/\") or http.request.uri.path eq \"/api/health\") or starts_with(lower(http.request.uri.path), \"/v1/management\") or starts_with(lower(http.request.uri.path), \"/api/v1/management\") or starts_with(lower(http.request.uri.path), \"/v1/registered-keys\") or starts_with(lower(http.request.uri.path), \"/api/v1/registered-keys\") or starts_with(lower(http.request.uri.path), \"/v1/agents\") or starts_with(lower(http.request.uri.path), \"/api/v1/agents\") or starts_with(lower(http.request.uri.path), \"/v1/accounts\") or starts_with(lower(http.request.uri.path), \"/api/v1/accounts\") or starts_with(lower(http.request.uri.path), \"/v1/providers\") or starts_with(lower(http.request.uri.path), \"/api/v1/providers\") or starts_with(lower(http.request.uri.path), \"/v1/issues\") or starts_with(lower(http.request.uri.path), \"/api/v1/issues\") or starts_with(lower(http.request.uri.path), \"/v1/quotas\") or starts_with(lower(http.request.uri.path), \"/api/v1/quotas\"))"
-      ref        = "omniroute_api_paths"
-    },
     {
       action      = "block"
       description = "Edge IP bans"
@@ -215,10 +209,10 @@ resource "cloudflare_ruleset" "thedemontuan_dev_managed_waf" {
         id      = "77454fe2d30c4220b5701f6fdfb893ba"
         version = "latest"
       }
-      # Not on the Access-gated hosts (Grafana's SQL, the Webapp's, CLIProxyAPI and Sub2API panels' settings).
+      # Not on the Access-gated hosts (Grafana's SQL, the Webapp's, the CLIProxyAPI panels' settings).
       description = "edge-free-managed"
       enabled     = true
-      expression  = "not http.host in {${join(" ", [for h in concat(["monitor.thedemontuan.dev", "metrics.thedemontuan.dev", "hermes.thedemontuan.dev"], local.cliproxyapi_panels, local.sub2api_panels) : "\"${h}\""])}}"
+      expression  = "not http.host in {${join(" ", [for h in concat(["monitor.thedemontuan.dev", "metrics.thedemontuan.dev", "hermes.thedemontuan.dev"], local.cliproxyapi_panels) : "\"${h}\""])}}"
       ref         = "30562db188ce44ebb5bd3d94eba6acaa"
     }
   ]
@@ -227,32 +221,4 @@ resource "cloudflare_ruleset" "thedemontuan_dev_managed_waf" {
 import {
   to = cloudflare_ruleset.thedemontuan_dev_managed_waf
   id = "zones/${var.zones["thedemontuan.dev"]}/7f13c11b24f9406fb811f4429f42b1c9"
-}
-
-resource "cloudflare_ruleset" "tuannguyenviet_site_managed_waf" {
-  provider    = cloudflare.waf
-  zone_id     = var.zones["tuannguyenviet.site"]
-  name        = "OmniRoute managed WAF"
-  kind        = "zone"
-  phase       = "http_request_firewall_managed"
-  description = "Execute Cloudflare Managed Free Ruleset"
-
-  rules = [
-    {
-      action = "execute"
-      action_parameters = {
-        id      = "77454fe2d30c4220b5701f6fdfb893ba"
-        version = "latest"
-      }
-      description = "Execute Cloudflare Managed Free Ruleset for OmniRoute"
-      enabled     = true
-      expression  = "(http.host eq \"omniroute-api.tuannguyenviet.site\" or http.host eq \"omniroute-admin.tuannguyenviet.site\")"
-      ref         = "d17eef5d7c364ca7bf126ff2369c096b"
-    }
-  ]
-}
-
-import {
-  to = cloudflare_ruleset.tuannguyenviet_site_managed_waf
-  id = "zones/${var.zones["tuannguyenviet.site"]}/3ccbb157b12f44bfa0cb0574a67d8b6d"
 }

@@ -13,7 +13,7 @@ traefik:
 # (cloudflare/edge-lb): n1-origin.<zone> is a proxied CNAME to this node's tunnel (cloudflare/tofu).
 # Location ([lat, lon]): the edge balances a reader only across the nodes nearest it (within
 # 2000 km of the nearest); the others are its fallbacks. Weight is this node's share among the
-# nodes near a reader. n1 also runs everything that is not balanced (OmniRoute, ACB, the bank
+# nodes near a reader. n1 also runs everything that is not balanced (CLIProxyAPI Home, ACB, the bank
 # gateway, the CrowdSec controller) and the database writer, so it shares evenly with n2 (also
 # 4 OCPU / 24 GB) the readers both are nearest to.
 edge:
@@ -22,14 +22,6 @@ edge:
   weight: 35
   location: [1.29, 103.85]
 apps:
-  omniroute:
-    api_host: omniroute-api.tuannguyenviet.site
-    dashboard_host: omniroute.tuannguyenviet.site
-    dashboard_alias_host: ""
-    work_dir: /opt/omniroute
-    compose_project: omniroute
-    edge_network: edge-omniroute
-    route_name: omniroute.yml
   mc-hub:
     # The site's domain; the alias is the previous one, still routed as a fallback.
     api_host: thedemontuan.dev
