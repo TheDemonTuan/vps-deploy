@@ -212,6 +212,10 @@ the nodes' `opc` keys); CI only lints it.
    Then `dnf -y upgrade` and a reboot before ansible: the image's kernel lacks
    `kernel-modules-extra` (`xt_addrtype`, without which Docker cannot add its NAT rules), which
    dnf installs only for the newest kernel.
+   A provider image with a root password (n5, NexoSystems' AlmaLinux 9.9, SELinux enforcing): the
+   n3 steps over that password once, then `00-hardening.conf` and `passwd -l root` at once. Its
+   sshd refuses an address for minutes after a few `ssh-keyscan` runs (`PerSourcePenalties`): one
+   connection per vantage point (n5: through n3 with `-J`, the others' later agreeing).
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
@@ -687,10 +691,10 @@ and hands the videos to `hermes-video`. `platform/vast-lunar/vast-lunar` runs on
 - Rented hosts are untrusted and their host keys unknown beforehand (SSH there skips host-key
   checks): nothing secret goes onto them, and the only key that reaches them is public.
 
-## CLIProxyAPI (n1, n2, n3, n4)
+## CLIProxyAPI (n1, n2, n3, n4, n5)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all four. All are nodes of one
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all five. All are nodes of one
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0 on n1
 (`cliproxyapi_home`), which holds every account, client key and setting in one SQLite database,
 refreshes the tokens (the only holder) and picks the account of each request. Each node serves

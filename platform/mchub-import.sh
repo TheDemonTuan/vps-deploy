@@ -9,7 +9,7 @@
 set -euo pipefail
 bundle=${1:?usage: mchub-import.sh BUNDLE_DIR}
 [ -f "$bundle/content.json" ] || { echo "no $bundle/content.json" >&2; exit 2; }
-nodes=${MCHUB_NODES:-n1-oci-sin1-arm-4c24g n2-oci-sin2-arm-4c24g n3-vhs-buf-x86-4c16g n4-rdd-nj-x86-8c16g}
+nodes=${MCHUB_NODES:-n1-oci-sin1-arm-4c24g n2-oci-sin2-arm-4c24g n3-vhs-buf-x86-4c16g n4-rdd-nj-x86-8c16g n5-nxs-nl-x86-4c12g}
 volume=/var/lib/docker/volumes/mc-hub-api-data/_data
 # Replication position: on the writer the highest LTX end txid it published, on a replica the
 # follower's -txid file (16 hex digits each, so they compare as strings).

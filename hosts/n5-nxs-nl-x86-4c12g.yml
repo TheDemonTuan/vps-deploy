@@ -1,0 +1,40 @@
+version: 1
+host: n5-nxs-nl-x86-4c12g
+# NexoSystems (nexo.systems, "RYZEN KVM Advanced"), SkyLink Eygelshoven NL, AlmaLinux 9.9 x86-64
+# (the provider's image, root password; "Add a node" step 1 by hand), 4 vCPU (Ryzen 9 9950X),
+# 12 GB, 100 GB. Balanced apps and CLIProxyAPI; meant to take over n4's role later.
+platform: linux/amd64
+ssh:
+  address: 5.175.164.111
+  port: 22
+  fingerprint: SHA256:Z/gx7RfOWIG4nDD43ijegX2fnZGcvdMLmrP/ut02W/U
+  host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPmPIb1EN3YetJaH5Tn0sh04/0WhnqHT0kBr4Szn08qz
+traefik:
+  container: edge-traefik
+  dynamic_dir: /opt/platform/edge/dynamic
+  mount: /etc/traefik/dynamic
+# Eygelshoven, NL: the readers nearest Europe (and Africa, the Middle East) read here; the US
+# nodes take them when it fails.
+edge:
+  id: n5
+  tunnel: 070f2454-4c67-463c-8af7-d5f2366d7723
+  weight: 0
+  location: [50.89, 6.06]
+apps:
+  mc-hub:
+    # Same bindings as on n1: the edge load balancer serves both hosts from either node.
+    api_host: thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: tuannguyenviet.site
+    work_dir: /opt/mc-hub
+    compose_project: mc-hub
+    edge_network: edge-mc-hub
+    route_name: mc-hub.yml
+  mc-hub-api:
+    api_host: api.thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: minecraft-api.tuannguyenviet.site
+    work_dir: /opt/mc-hub-api
+    compose_project: mc-hub-api
+    edge_network: edge-mc-hub-api
+    route_name: mc-hub-api.yml

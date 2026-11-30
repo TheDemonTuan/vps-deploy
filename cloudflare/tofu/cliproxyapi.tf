@@ -5,7 +5,7 @@
 # their DNS records (n1's tunnel) serve only if the Worker cannot run.
 locals {
   cliproxyapi_ids = {
-    for k in ["n1-oci-sin1-arm-4c24g", "n2-oci-sin2-arm-4c24g", "n3-vhs-buf-x86-4c16g", "n4-rdd-nj-x86-8c16g"] : k => local.edge_hosts[k].edge.id
+    for k in ["n1-oci-sin1-arm-4c24g", "n2-oci-sin2-arm-4c24g", "n3-vhs-buf-x86-4c16g", "n4-rdd-nj-x86-8c16g", "n5-nxs-nl-x86-4c12g"] : k => local.edge_hosts[k].edge.id
   }
   cliproxyapi_ingress = {
     for k, id in local.cliproxyapi_ids : k => [
