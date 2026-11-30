@@ -177,7 +177,7 @@ down() {
     pending=$(on_instance "bash -c '$EXPORTS'" 2>/dev/null || true)
     [[ -z $pending ]] || die "unsent exports (vast-lunar send, or down --force to drop them):"$'\n'"$pending"
   fi
-  vastai destroy instance "$(jq -r .id <<<"$i")"
+  vastai destroy instance -y "$(jq -r .id <<<"$i")" # the unsent check above is the confirmation
 }
 
 cmd=${1:-}
