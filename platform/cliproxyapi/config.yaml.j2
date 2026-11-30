@@ -1,6 +1,6 @@
-# Seeded once by vps-deploy (roles/cliproxyapi, never overwritten): from then on the panel
-# (https://cpa-{{ edge_id }}.thedemontuan.dev/management.html) edits this file. Full reference:
-# config.example.yaml of the running CLIProxyAPI release.
+# CLIProxyAPI Home's first settings, imported once into a new home.db by vps-deploy
+# (roles/cliproxyapi); from then on Home's panel edits them, and every CLIProxyAPI node runs with
+# them. Full reference: config.example.yaml of the running CLIProxyAPI release.
 config-version: 8
 server:
   port: 8317
@@ -9,33 +9,9 @@ server:
   trusted-proxies: [172.31.246.0/28, 172.31.250.2/32]
   # A stop lets streams in flight finish for up to 30 s (compose stop_grace_period 40 s).
   shutdown-timeout: 30
-management:
-  # The key is MANAGEMENT_PASSWORD (/etc/platform/cliproxyapi/.env), which also allows remote
-  # management: the panel's host is behind Cloudflare Access, the API host refuses these paths.
-  allow-remote: false
-  secret-key: ""
-  # The panel is the pinned file mounted read-only (group_vars cliproxyapi_panel).
-  disable-auto-update-panel: true
-access:
-  # Client keys. Never leave this list empty: without a key the proxy serves anyone.
-  api-keys:
-    - "{{ cliproxyapi_seed_key }}"
-plugins:
-  enabled: true
-  # Mounted read-only (compose.yml); the role builds tdt-key-scope.so there.
-  dir: /opt/plugins
-  configs:
-    # Restricted client keys, each to the models and accounts it lists (platform/README.md
-    # "CLIProxyAPI"). Such a key is never in access.api-keys.
-    tdt-key-scope:
-      enabled: true
-      keys: []
+# No client key: every request answers 401 until one is added in the panel (Access keys).
 routing:
   # A session keeps its account (prompt cache); it moves only when that account fails.
   session-affinity: true
 oauth:
   auth-dir: /data/auths
-observability:
-  # No usage collector (Usage Keeper) here: quotas are in the panel.
-  usage:
-    usage-statistics-enabled: false

@@ -47,8 +47,5 @@ jobs:
           "$RUNNER_TEMP/ansible/bin/pip" install --quiet ansible-core==2.22.0 ansible-lint==26.11.1
           export PATH="$RUNNER_TEMP/ansible/bin:$PATH"
           (cd ansible && ansible-playbook site.yml --syntax-check && ansible-lint --offline)
-      - name: Exercise the CLIProxyAPI key-scope plugin
-        working-directory: platform/cliproxyapi/key-scope
-        run: go test ./...
       - name: Exercise disposable Traefik and systemd integration
         run: sudo RUNNER_TEMP="$RUNNER_TEMP" bash tests/integration/platform-smoke.sh

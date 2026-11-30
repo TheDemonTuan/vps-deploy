@@ -568,7 +568,7 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_OMNIROUTE_API_KEY` (a name Hermes strips from
   every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
   `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; the `cpa`
-  agents `HERMES_PROVIDER_CPA_API_KEY` (a client key of their own in their CLIProxyAPI's panel,
+  agents `HERMES_PROVIDER_CPA_API_KEY` (a client key of their own in CLIProxyAPI Home's panel,
   "CLIProxyAPI" below); `hermes` and
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
   `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`,
@@ -634,67 +634,53 @@ Code as `--effort` (default `high`). A bot ignores everyone not in `TELEGRAM_ALL
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
 `cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`: n1 for the owner and the
-agents on n2, n3 for those on n3 and n4. Each node has its own accounts, keys and settings; nothing is shared between them.
+agents on n2, n3 for those on n3 and n4. Both are nodes of one
+[CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0 on n1
+(`cliproxyapi_home`), which holds every account, client key and setting in one SQLite database,
+refreshes the tokens (the only holder) and picks the account of each request. Each node serves
+the client API itself, with every account; nothing is signed in twice.
 
 | Node | Panel (Access: the owner's email) | API (a client key) |
 |---|---|---|
 | n1 | <https://cpa-n1.thedemontuan.dev/management.html> | `https://cpa-n1-api.thedemontuan.dev/v1` |
 | n3 | <https://cpa-n3.thedemontuan.dev/management.html> | `https://cpa-n3-api.thedemontuan.dev/v1` |
 
-- **Sign-in**: the panel asks for the management key, `MANAGEMENT_PASSWORD` in
-  `/etc/platform/cliproxyapi/.env` (made by the role, root 0600). Five wrong keys ban that
-  address for 30 minutes.
-- **Accounts**: added in the panel (OAuth, device login where offered), on each node separately.
-  Never copy `auths/` to another node or run two containers on it: a refresh rotates the token
-  and the copy that refreshes second loses the account (upstream #7803). One account signed in
-  on both nodes is two separate grants sharing one quota.
-- **Client keys**: `access.api-keys` in the panel's settings. The role seeds one (`sk-…`) and
-  stops when the list is empty: without a key the proxy serves anyone. Each Hermes agent with
-  `cpa: true` has one in its CLIProxyAPI (`HERMES_PROVIDER_CPA_API_KEY`; n1: `hermes-daily`; n3:
-  `hermes`, `hermes-video`, `hermes-anhthu`), `hermes`' CLIs another on n3 (`CPA_CLI_KEY`);
-  deleting one cuts that agent off.
-- **Restricted keys** (plugin `tdt-key-scope`, `platform/cliproxyapi/key-scope`, built on the
-  node by the role): the panel's **Key scope** page (plugin menu; it uses the panel's key when
-  the panel remembers it, else asks once per tab) lists every client key, unrestricted ones
-  (`access.api-keys`) too, and limits any of them, one or many at once, to models and accounts
-  picked by provider and name or as `*`/`?` patterns. A key keeps its value when limited or
-  freed: the page moves it between `access.api-keys` and `plugins.configs.tdt-key-scope.keys` in
-  one write, and keeps a name for each unrestricted key in `labels` (by a hash of the key). It
-  refuses to leave `access.api-keys` empty. The entries, as the panel's Config shows them:
-  ```yaml
-  - name: friend
-    key: sk-…                                   # 32+ characters, never also in access.api-keys
-    models: [claude-sonnet-5-5, "gpt-5*"]       # as /v1/models names them; "*": all
-    auths: [claude-…@gmail.com.json, "codex-*"] # credential IDs (auth file names); "*": all
-  ```
-  Its `/v1/models` and `/v1beta/models` list only those models, other models answer 403, and
-  CPA picks only among those accounts (403 when none of them serves the model). It reaches the
-  model routes only (chat, completions, messages, Responses over HTTP, Gemini generate and
-  count), with the key in a header (`Authorization`, `x-api-key`, `x-goog-api-key`), not
-  `?key=`. In `access.api-keys` as well, it would also pass without the plugin and reach
-  every route. A mistake in the list (a misspelt field, an empty list, a short key) is refused
-  and every restricted key stops until it is fixed (container log, `pluginhost`); the keys in
-  `access.api-keys` are untouched.
-- **Quotas**: the panel's quota page (Claude, Codex, Antigravity, Kimi, xAI). No usage history
-  (dropped upstream in v6.10.0; CPA Usage Keeper would add it); logs are the container's
-  (`cliproxyapi`, in VictoriaLogs).
-- **Files**: `/var/lib/cliproxyapi/` (uid 10010, 0700): `config.yaml` (seeded once, then the
-  panel's), `auths/` (credentials, `kv.db`, the Codex refresh journal `.codex-refresh/`),
-  `logs/`. Not backed up: a refresh rotates the tokens, so a restored copy is stale or unsafe
-  (upstream `docs/codex-refresh-recovery.md`). After a loss, sign the accounts in again.
+- **Panel**: both hosts show Home's panel (the same Home). It asks for the management key,
+  `MANAGEMENT_PASSWORD` in n1's `/etc/platform/cliproxyapi/.env` (made by the role, root 0600).
+- **Home** (`platform/cliproxyapi/home`, container `cliproxyapi-home` on n1, host network) listens on
+  `172.31.246.1:8327`, the `edge-cliproxyapi` gateway: n1's CLIProxyAPI and Traefik reach it there,
+  n3's through `cliproxyapi-home-tunnel.service`, an SSH forward to that address on n1 (user
+  `cpa-home`, a key that may forward there only, from n3's address only). Each node dials it with
+  `HOME_JWT` (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role from Home's
+  enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`). Without Home,
+  the nodes answer 503: n1 down stops both.
+- **Accounts**: added in the panel (Upstream), once for both nodes. Never sign one in elsewhere
+  too (a second CLIProxyAPI, OmniRoute) or start a node without Home on old credentials: a refresh
+  rotates the token and the copy that refreshes second loses the account (upstream #7803). The
+  nodes' credentials and settings from before Home are kept, unused and stale, in
+  `/var/lib/cliproxyapi/imported-to-home/`.
+- **Client keys**: the panel's Access keys page (a name each; scope per key: Users & Access,
+  credential and model groups). Without any key every request answers 401. Every key works on
+  both nodes. Each Hermes agent with `cpa: true` has its own (`HERMES_PROVIDER_CPA_API_KEY`), and
+  `hermes`' CLIs another (`CPA_CLI_KEY`); deleting one cuts that agent off.
+- **Usage and quotas**: the panel (Usage & Requests, Upstream quotas); logs are the containers'
+  (`cliproxyapi`, `cliproxyapi-home`, in VictoriaLogs).
+- **Files**: n1 `/var/lib/cliproxyapi-home/` (uid 10011, 0700): `home.db` (everything), `auths/`,
+  `logs/`; each node's `/var/lib/cliproxyapi/` (uid 10010, 0700): its client certificate, `logs/`.
+  Not backed up: a refresh rotates the tokens, so a restored copy is stale or unsafe (upstream
+  `docs/codex-refresh-recovery.md`). After a loss, sign the accounts in again.
 - **Exposure**: on the API host Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
   except `/v1/tunnel` (a packet relay); everything else answers 403. AppSec skips prompt bodies
   there and the panel's bodies (`local-body-scope.yaml`); the panel is out of the managed WAF and
   of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare ends a non-streaming
   request that runs past 100 s (524): stream long ones.
-- **Upgrade**, one node at a time: the image tag and digest in `platform/cliproxyapi/compose.yml`,
-  `cliproxyapi_plugin_builder` (the Go image of that release's Dockerfile) and `cliproxyapi_panel`
-  in `group_vars/edge.yml` (the panel release and its `management.html` digest; CLIProxyAPI
-  never updates it itself), then `ansible-playbook site.yml --limit <node> --tags cliproxyapi`.
+- **Upgrade**: the image tags and digests in `platform/cliproxyapi/compose.yml` and
+  `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports),
+  n1 first, then `ansible-playbook site.yml --limit <node> --tags cliproxyapi`, one node at a time.
   Compose stops the old container (streams get 30 s) before the new one starts.
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
-  `edge-cliproxyapi` (172.31.246.0/28), which recreates it.
+  `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home.
 
 ## Publish content (mc-hub `import`)
 

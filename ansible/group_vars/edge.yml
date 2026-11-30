@@ -133,14 +133,10 @@ hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attr
 hermes_memory_max: 10
 
 # CLIProxyAPI (platform/cliproxyapi, platform/README.md "CLIProxyAPI") on the nodes whose host_vars
-# set `cliproxyapi: true`, each with its own accounts: panel https://cpa-<id>.thedemontuan.dev
-# (Access), API https://cpa-<id>-api.thedemontuan.dev/v1 (cloudflare/tofu/cliproxyapi.tf lists
-# the same nodes). cliproxyapi_panel: the pinned router-for-me/Cli-Proxy-API-Management-Center
-# release (its management.html asset's SHA-256), upgraded together with the image in compose.yml.
+# set `cliproxyapi: true`: API https://cpa-<id>-api.thedemontuan.dev/v1 (cloudflare/tofu/cliproxyapi.tf
+# lists the same nodes), each a node of the one CLIProxyAPI Home on cliproxyapi_home, which holds the
+# accounts, keys and settings: panel https://cpa-<id>.thedemontuan.dev (Access) on every node.
 cliproxyapi: false
-cliproxyapi_panel: {version: v1.29.2, sha256: b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74}
-# Builds the key-scope plugin: the Go image of the CLIProxyAPI release (its Dockerfile), so
-# upgraded with it too.
-cliproxyapi_plugin_builder: golang:1.26-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
+cliproxyapi_home: n1-oci-sin1-arm-4c24g
 # Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
 cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"
