@@ -2,24 +2,30 @@
 """Shell hook on_human_input_request (config.yaml.j2, web agents): when a session outside Telegram
 (the Webapp) waits for its user (an approval, a clarify question, sudo, a form), say so in the
 agent's Telegram home chat. Hermes redacts the prompt before a hook sees it; the bot token and the
-chat come from the agent's .env. Output and failures go nowhere: a hook never blocks the prompt.
+chat come from the profile's .env, then the agent's managed one over it, as Hermes loads them.
+Output and failures go nowhere: a hook never blocks the prompt.
 """
 import json
+import os
 import sys
 import urllib.parse
 import urllib.request
 
-ENV = "/etc/hermes-policy/.env"
+ENVS = (os.path.join(os.environ.get("HERMES_HOME", "/opt/data"), ".env"), "/etc/hermes-policy/.env")
 KINDS = {"approval": "duyệt lệnh", "clarify": "câu hỏi", "sudo": "mật khẩu sudo", "elicitation": "điền form"}
 
 
 def env() -> dict:
     values = {}
-    with open(ENV, encoding="utf-8") as f:
-        for line in f:
-            key, sep, value = line.strip().partition("=")
-            if sep and not key.startswith("#"):
-                values[key] = value.strip("'\"")
+    for path in ENVS:
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    key, sep, value = line.strip().partition("=")
+                    if sep and not key.startswith("#"):
+                        values[key] = value.strip("'\"")
+        except FileNotFoundError:
+            pass
     return values
 
 
