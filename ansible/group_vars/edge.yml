@@ -80,7 +80,7 @@ balanced_apps: [mc-hub, mc-hub-api]
 # which every profile reads last), sessions, memory, skills, cron jobs and workspace; its default
 # model and reasoning written once into its own config.yaml, its prompt (role) into its SOUL.md;
 # replaces provider, model, reasoning and prompt;
-# compress_at: custom compaction cap in tokens with Flash high and progress notices (otherwise
+# compress_at: custom compaction cap in tokens with Flash high (otherwise
 # 200000 with Flash medium); fallback: false = no automatic fallback; bot_api: a
 # telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
 # set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser, and
