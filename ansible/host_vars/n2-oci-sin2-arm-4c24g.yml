@@ -1,9 +1,9 @@
 # Hermes agents (fields: group_vars/edge.yml): the owner's daily assistant (his coding agent moved to
 # n4). ARM64 like n1 and CI.
 hermes_agents:
-  # The owner's daily assistant, @tdt_hermes_daily_bot: reminders, watches, deals, fleet reports,
-  # OmniRoute quotas. No GitHub, no Webapp; the boss manages it.
-  - {name: hermes-daily, volume: daily, bridge: br-hermes-day, subnet: 172.31.248.64/28, provider: omniroute, model: agy/gemini-3.8-flash-high, omniroute_quota: true, fleet_read: true,
-     prompt: "Bot này là trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node, hạn mức OmniRoute. Việc lập trình (sửa code, repo, pull request, deploy) thì gợi ý người dùng nhắn bot coding TDT Hermes (@tdt_hermes_n3_bot)."}
+  # The owner's daily assistant, @tdt_hermes_daily_bot: reminders, watches, deals, fleet reports.
+  # No GitHub, no Webapp; the boss manages it.
+  - {name: hermes-daily, volume: daily, bridge: br-hermes-day, subnet: 172.31.248.64/28, provider: cpa-gemini, model: gemini-3.8-flash-high, fleet_read: true,
+     prompt: "Bot này là trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node. Việc lập trình (sửa code, repo, pull request, deploy) thì gợi ý người dùng nhắn bot coding TDT Hermes (@tdt_hermes_n3_bot)."}
 # 24 GB and an edge that uses about 2: the agents may hold 18 GB.
 hermes_memory_max: 18
