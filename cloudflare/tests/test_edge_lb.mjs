@@ -573,3 +573,38 @@ test('a writer without a durable follower cannot confirm', async () => {
   assert.equal(confirmation.status, 503);
   assert.equal((await (await leaseCall('n1', { op: 'beat' })).json()).floor, undefined);
 }, { timeout: 6000 });
+
+const cpa = (path, init, client, host = 'cpa-api.thedemontuan.dev') => call(path, init, client, host);
+
+test('CLIProxyAPI (any node): a client keeps its node for every call, writes included, past any write budget', async () => {
+  const client = clientOn('n2');
+  env.WRITE_LIMIT = { limit: async () => ({ success: false }) };
+  for (let i = 0; i < 5; i++) {
+    assert.equal(await (await cpa('/v1/chat/completions', { method: 'POST', body: `{"n":${i}}` }, client)).text(), 'n2');
+  }
+  assert.equal(await (await cpa('/management.html', {}, client, 'cpa.thedemontuan.dev')).text(), 'n2');
+  assert.deepEqual(calls.map((c) => c.node), ['n2', 'n2', 'n2', 'n2', 'n2', 'n2']);
+});
+
+test('CLIProxyAPI: a node failing before it answers hands the call, body and all, to the next, and gets its client back once up; a 524 is never resent', async () => {
+  const client = clientOn('n1');
+  const seen = [];
+  replies = { n1: 502, n2: async (request) => (seen.push(await request.text()), new Response('n2')) };
+  assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{"prompt":"hi"}' }, client)).text(), 'n2');
+  assert.deepEqual(seen, ['{"prompt":"hi"}']);
+  assert.ok(_test.downUntil.get('n1') > Date.now());
+  _test.downUntil.clear();
+  replies = {};
+  assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, client)).text(), 'n1');
+  calls = [];
+  replies = { n1: 524 };
+  assert.equal((await cpa('/v1/messages', { method: 'POST', body: '{}' }, client)).status, 524);
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
+});
+
+test('CLIProxyAPI: a slow answer (a model thinking) is waited for past the header deadline', async () => {
+  _test.timing.ttfbMs = 20;
+  replies = { n2: () => new Promise((resolve) => setTimeout(() => resolve(new Response('n2')), 60)) };
+  assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n2'))).text(), 'n2');
+  assert.deepEqual(calls.map((c) => c.node), ['n2']);
+});

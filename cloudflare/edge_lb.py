@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Edge load balancer for apps that run on several nodes (registry `replica_hosts`).
 
-Source of truth: hosts/<node>.yml `edge` (id, tunnel, weight) and registry/<app>.yml `balance`.
+Source of truth: hosts/<node>.yml `edge` (id, tunnel, weight) and registry/<app>.yml `balance`, plus
+CLIProxyAPI's two hosts on the nodes with `cliproxyapi: true` in ansible/host_vars (any node, no lease).
 `--operation render` writes edge-lb/config.mjs (committed; a test keeps it equal to the
 registry). `survey` reports and `apply` makes Cloudflare match it:
 - per node and zone, a proxied CNAME <id>-origin.<zone> to the node's tunnel, and the tunnel's
@@ -28,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'lib'))
-from core import Failure as CoreFailure, app_hosts, app_registration, host_registration  # noqa: E402
+from core import Failure as CoreFailure, app_hosts, app_registration, host_registration, parse_yaml  # noqa: E402
 from tunnel_api import Client, Failure, inventory_list  # noqa: E402
 
 WORKER = Path(__file__).with_name('edge-lb')
@@ -43,9 +44,24 @@ CRON = '* * * * *'
 WRITE_LIMIT = {'type': 'ratelimit', 'name': 'WRITE_LIMIT', 'namespace_id': '1101', 'simple': {'limit': 60, 'period': 60}}
 
 
+# CLIProxyAPI's two hosts (platform/README.md "CLIProxyAPI"): every node whose ansible host_vars set
+# `cliproxyapi: true` takes any request (Home holds the state), so the Worker keeps each client on its
+# node and moves it only while that node fails (rules `any_node`).
+CLIPROXYAPI_SITES = ('cpa-api.thedemontuan.dev', 'cpa.thedemontuan.dev')
+
+
 def plan(root=ROOT):
     hosts = {path.stem: host_registration(root, path.stem) for path in sorted((root / 'hosts').glob('*.yml'))}
     nodes, sites, rules, buckets, tunnels = {}, {}, {}, {}, {}
+
+    def node(record):
+        # shortcut: the node's egress address is its ssh.address (true for Oracle public IPs); the
+        # Worker accepts X-Edge-Node only from it. Give hosts an explicit egress IP if that changes.
+        edge = dict(record['edge'], ip=record['ssh']['address'], name=record['host'])
+        if nodes.setdefault(edge['id'], edge) != edge:
+            raise Failure('EDGE_NODE_ID_REUSED:' + edge['id'])
+        return edge['id']
+
     for path in sorted((root / 'registry').glob('*.yml')):
         registration = app_registration(root, path.stem)
         if 'balance' not in registration:
@@ -55,12 +71,7 @@ def plan(root=ROOT):
             record = hosts.get(name)
             if not record or 'edge' not in record or app not in record['apps']:
                 raise Failure('EDGE_NODE_REQUIRED:' + app + '@' + name)
-            # shortcut: the node's egress address is its ssh.address (true for Oracle public IPs); the
-            # Worker accepts X-Edge-Node only from it. Give hosts an explicit egress IP if that changes.
-            edge = dict(record['edge'], ip=record['ssh']['address'], name=record['host'])
-            if nodes.setdefault(edge['id'], edge) != edge:
-                raise Failure('EDGE_NODE_ID_REUSED:' + edge['id'])
-            ids.append(edge['id'])
+            ids.append(node(record))
             bindings.append(record['apps'][app]['api_host'])
         site = bindings[0]
         if len(set(bindings)) != 1 or site in sites:
@@ -75,8 +86,21 @@ def plan(root=ROOT):
         bucket = balance.get('public_bucket')
         if bucket and buckets.setdefault(bucket['binding'], bucket['bucket']) != bucket['bucket']:
             raise Failure('EDGE_BUCKET_BINDING_REUSED:' + bucket['binding'])
-        for node in ids:
-            tunnels.setdefault(node, set()).add(site)
+        for node_id in ids:
+            tunnels.setdefault(node_id, set()).add(site)
+    cpa = []
+    for path in sorted((root / 'ansible/host_vars').glob('*.yml')):
+        if parse_yaml(path.read_bytes()).get('cliproxyapi') is True:
+            record = hosts.get(path.stem)
+            if not record or 'edge' not in record:
+                raise Failure('EDGE_NODE_REQUIRED:cliproxyapi@' + path.stem)
+            cpa.append(node(record))
+    if cpa:
+        rules['cliproxyapi'] = {'any_node': True}
+        for site in CLIPROXYAPI_SITES:
+            sites[site] = {'zone': 'thedemontuan.dev', 'primary': cpa[0], 'nodes': cpa, 'rules': 'cliproxyapi', 'lease': None}
+            for node_id in cpa:
+                tunnels.setdefault(node_id, set()).add(site)
     worker = {'nodes': {node: {key: nodes[node][key] for key in ('weight', 'ip', 'name', 'location') if key in nodes[node]} for node in sorted(tunnels)}, 'sites': sites, 'rules': rules}
     return {'worker': worker, 'buckets': buckets, 'leased': any(site['lease'] for site in sites.values()),
             'tunnels': {node: (nodes[node]['tunnel'], sorted(hostnames)) for node, hostnames in tunnels.items()}}

@@ -13,6 +13,12 @@ server:
 routing:
   # A session keeps its account (prompt cache); it moves only when that account fails.
   session-affinity: true
+  # Upstream's defaults: after every account answered 429/5xx, up to three more rounds, each after
+  # waiting (at most 30 s) for the first account's cooldown, before the client sees the error.
+  retry:
+    request-retry: 3
+    max-retry-credentials: 0
+    max-retry-interval: 30
 requests:
   payload:
     # A Claude server-side compaction request (OMP's /compact) must not carry the context_management
@@ -24,8 +30,9 @@ oauth:
   auth-dir: /data/auths
   providers:
     antigravity:
-      # Google answers these lines of Hermes' system prompt with a bare 429 RESOURCE_EXHAUSTED that is
-      # no quota (platform/README.md "CLIProxyAPI"): rewritten before they leave, same meaning.
+      # Google answers these lines (Hermes' system prompt, other agents' identities) with a bare 429
+      # RESOURCE_EXHAUSTED that is no quota (platform/README.md "CLIProxyAPI"): rewritten before they
+      # leave, same meaning; an identity sentence is dropped (OmniRoute #10420).
       sensitive-patterns-replace:
         - pattern: 'You are Hermes Agent, built by Nous Research\.'
           replacement: 'You are a personal AI assistant.'
@@ -41,6 +48,16 @@ oauth:
           replacement: '# Operational rules'
         - pattern: '<!-- End Hermes runtime environment -->'
           replacement: '(end of runtime environment)'
+        - pattern: 'Mid-turn, the user can steer you:[^\n]*?wrapped exactly as:'
+          replacement: 'The user may also write to you while you are working: such a message arrives on its own, as a user message right after the latest tool results, in this form:'
+        - pattern: '(?i)\byou are a claude agent\b[^\n]*'
+          replacement: ''
+        - pattern: "(?i)\\bbuilt on anthropic's claude agent sdk\\b[^\\n]*"
+          replacement: ''
+        - pattern: '(?i)\byou are claude code\b[^\n]*'
+          replacement: ''
+        - pattern: '(?i)\byou are an ai assistant created by anthropic\b[^\n]*'
+          replacement: ''
       # After the first 403 for a ToS violation, every Antigravity account pauses this long.
       tos-pause-window: 6h
   # Claude desktop's gateway (the owner's workstation) lists only claude-* names: GPT and Gemini

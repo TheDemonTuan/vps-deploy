@@ -1,7 +1,8 @@
 name: local/cliproxyapi-panel-whitelist
-description: Exclude the CLIProxyAPI panels (cpa-<node>.thedemontuan.dev) from HTTP log-based decisions
+description: Exclude the CLIProxyAPI panels (cpa and cpa-<node>.thedemontuan.dev) from HTTP log-based decisions
 filter: "evt.Parsed.program == 'traefik' && evt.Meta.log_type == 'http_access-log'"
 whitelist:
   reason: the panels poll the management API every few seconds; Cloudflare Access and the management key protect them
   expression:
     - "Lower(Split(evt.Meta.target_fqdn, ':')[0]) startsWith 'cpa-n' && Lower(Split(evt.Meta.target_fqdn, ':')[0]) endsWith '.thedemontuan.dev' && not (Lower(Split(evt.Meta.target_fqdn, ':')[0]) endsWith '-api.thedemontuan.dev')"
+    - "Lower(Split(evt.Meta.target_fqdn, ':')[0]) == 'cpa.thedemontuan.dev'"

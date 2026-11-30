@@ -141,6 +141,7 @@ export default {
 async function route(request, url, site, env, ctx, meta) {
   const rules = config.rules[site.rules];
   const client = request.headers.get("cf-connecting-ip") || "";
+  if (rules.any_node) return anyNode(request, site, client, meta);
   const leaseCall = LEASE_PATH.exec(url.pathname);
   if (leaseCall) return nodeLease(request, leaseCall[1], client, env);
   if (url.pathname === "/api/_replication") return new Response("Not Found", { status: 404 });
@@ -294,6 +295,31 @@ async function route(request, url, site, env, ctx, meta) {
   if (hit) {
     meta.outcome = "stale";
     return fromCache(hit, "STALE");
+  }
+  if (last instanceof Response) return last;
+  throw last;
+}
+
+// A site where any node takes any request (rules.any_node: CLIProxyAPI, whose Home holds every
+// account, key and session binding): a client stays on the node pickOrder gives it, and moves only
+// while that node fails before answering (no connection, a gateway's 502/503/504/52x), its body
+// sent again; the account (and the provider's prompt cache) stays Home's choice either way. No
+// header deadline: a model may think for minutes. A 524 is never resent: that node took the request.
+async function anyNode(request, site, client, meta) {
+  const body = SAFE.has(request.method) ? null : await request.arrayBuffer();
+  const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
+  const order = pickOrder(site.nodes, client, Date.now(), [], {}, at.every(Number.isFinite) ? at : null);
+  let last;
+  for (const [i, node] of order.entries()) {
+    try {
+      const response = await send(body === null ? request : new Request(request, { body }), node, site);
+      meta.node = node;
+      if (!RETRY_STATUS.has(response.status) || response.status === 524 || i === order.length - 1) return response;
+      last = response;
+    } catch (error) {
+      last = error;
+    }
+    downUntil.set(node, Date.now() + DOWN_MS);
   }
   if (last instanceof Response) return last;
   throw last;
