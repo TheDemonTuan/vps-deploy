@@ -1,194 +1,400 @@
-#!/bin/bash
-# vast-lunar: a rented Vast.ai GPU desktop that re-renders Lunar Client Rewind recordings with
-# shaders, and hands the exported videos to hermes-video (platform/README.md "Vast.ai: Lunar
-# Rewind renders"). Runs on the owner's workstation: vastai CLI with its key, ssh to n4.
-#   vast-lunar setup                  once: SSH keys (this machine, n4's puller), the Vast template, the bot's skill
-#   vast-lunar offers                 the offers `up` picks from, cheapest first
-#   vast-lunar up [offer id]          rent one (by default the cheapest) and wait until Lunar is installed
-#   vast-lunar status                 the instance, its price, SSH and desktop link
-#   vast-lunar push rewind|rp|shader FILE...   upload Rewind recordings, resource or shader packs
-#   vast-lunar send [brief]           new exports -> hermes-video (workspace and Drive), then a Telegram notice
-#   vast-lunar down [--force]         destroy the instance (refused while an export is unsent)
-set -euo pipefail
+#!/usr/bin/env python3
+"""vast-lunar: a rented Vast.ai GPU desktop that renders Lunar Client Rewind recordings with shaders
+(platform/README.md "Vast.ai: Lunar Rewind renders"). hermes-video runs it as /usr/local/bin/vast-lunar,
+with its own Vast key and SSH key in its policy directory; the owner's workstation runs it from the repo.
 
-LABEL=lunar-rewind
-TEMPLATE="Lunar Rewind Render"
-N4=${VAST_LUNAR_NODE:-n4-rdd-nj-x86-8c16g}
-AGENT=hermes-video
-SKILL=/opt/data/skills/media/lunar-rewind-edit # in $AGENT, from platform/vast-lunar/skill
-PULL_KEY=/etc/platform/vast-lunar/id_ed25519 # on n4, root only: n4 pulls exports straight from the instance
-PROVISION=https://raw.githubusercontent.com/TheDemonTuan/vps-deploy/main/platform/vast-lunar/provision.sh
-IMAGE=vastai/linux-desktop:cuda-12.9-ubuntu24.04-2026-10-23
-# Offers, cheapest first, up to $0.10/h (the owner's budget; VAST_LUNAR_MAX_PRICE): any RTX from
-# Turing on (NVENC; compute_cap and CUDA are what Vast's desktop template requires) with 8+ GB, as
-# Rewind exports offline: a slower GPU only takes longer. Asia first so the desktop stays
-# responsive from Vietnam (VAST_LUNAR_REGIONS="" for anywhere).
-MAX_PRICE=${VAST_LUNAR_MAX_PRICE:-0.10}
-REGIONS=${VAST_LUNAR_REGIONS-VN,SG,HK,TW,JP,KR,TH,MY}
-QUERY="num_gpus=1 rentable=true verified=true cpu_arch=amd64 compute_cap>=750 cuda_max_good>=12.9 gpu_ram>=8 reliability>0.97 cpu_ram>=15 disk_space>=50 inet_down>=200 direct_port_count>=16 dph_total<=$MAX_PRICE"
-# Ports of Vast's own "Linux Desktop Container" template, plus Selkies' TURN over UDP.
-DOCKER_OPTS="-p 1111:1111 -p 6100:6100 -p 73478:73478 -p 73479:73479/udp -p 8384:8384 -p 72299:72299 -p 6200:6200 -p 5900:5900 -p 10100:10100 -p 10200:10200 -e OPEN_BUTTON_TOKEN=1 -e OPEN_BUTTON_PORT=1111 -e JUPYTER_DIR=/ -e DATA_DIRECTORY=/workspace/ -e PORTAL_CONFIG=\"localhost:1111:11111:/:Instance Portal|localhost:6100:16100:/:Selkies Low Latency Desktop|localhost:6200:16200:/guacamole:Apache Guacamole Desktop (VNC)|localhost:8080:8080:/:Jupyter|localhost:8080:8080:/terminals/1:Jupyter Terminal|localhost:8384:18384:/:Syncthing\" -e SELKIES_ENCODER=h264enc -e PROVISIONING_SCRIPT=$PROVISION"
-# Where `push` puts each kind, as the desktop user.
-declare -A PUSH_DIR=([rewind]=/home/user/.minecraft/rewind/rewinds [rp]=/home/user/.minecraft/resourcepacks [shader]=/home/user/.minecraft/shaderpacks)
-# Videos `send` picks up: exported after provisioning, not sent yet.
-EXPORTS='find /home/user /workspace -xdev -type f \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.mov" -o -iname "*.webm" \) -size +1M -newer /workspace/.lunar-provisioned | grep -vxF -f <(cat /workspace/.lunar-sent 2>/dev/null) || true'
-# A rented host has no host key to pin beforehand, and each new instance reuses addresses.
-SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes)
+  vast-lunar offers                    offers `up` picks from, cheapest first
+  vast-lunar up [offer id]             rent one (the cheapest by default), wait until Lunar is installed
+  vast-lunar status                    the instance: price, cost so far, SSH, desktop link, NVENC
+  vast-lunar push rewind|rp|shader FILE...   upload Rewind recordings, resource or shader packs
+  vast-lunar push project DIR          upload a Rewind project folder (project.json, timelines/)
+  vast-lunar render NAME               restart the game, open project NAME in the Rewind Editor, render it
+                                       (its own resolution and fps, libx264) to NAME.mp4, wait, pull it
+  vast-lunar music URL [DIR]           a song from a link the owner sent (YouTube, TikTok, SoundCloud...),
+                                       downloaded on the instance, as WAV -> DIR (default lunar-rewind/music)
+  vast-lunar game                      start Lunar as guest up to the game's main menu, window maximized
+  vast-lunar shot [FILE.png]           a 1920x1080 screenshot of the instance's desktop
+  vast-lunar ui click X Y | dclick X Y | rclick X Y | drag X1 Y1 X2 Y2 | scroll X Y N | key KEYS | type TEXT
+                                       mouse and keyboard on that desktop (screenshot coordinates)
+  vast-lunar get PATH [DIR]            copy a file or folder (a project, a log) from the instance
+  vast-lunar pull [DIR]                exports not pulled yet -> DIR (default lunar-rewind/<time> in the
+                                       workspace); waits while Rewind is still rendering
+  vast-lunar down [--force]            destroy it; refused while an export is not pulled
+  vast-lunar setup                     workstation, once: account SSH keys, the bot's key, its skill
+"""
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
-die() { echo "vast-lunar: $*" >&2; exit 1; }
-
-instance() { vastai show instances --raw | jq -ec --arg l "$LABEL" 'map(select(.label == $l))[0] // empty' || die "no $LABEL instance (vast-lunar up)"; }
-
-# ip and SSH port of the running instance
-target() {
-  local i
-  i=$(instance)
-  jq -er '[.public_ipaddr, .ports["22/tcp"][0].HostPort] | select(all) | join(" ")' <<<"$i" || die "the instance is $(jq -r .actual_status <<<"$i"), not running yet"
+LABEL = "lunar-rewind"
+POLICY = "/etc/hermes-policy"  # hermes-video's policy directory: vast-api-key, vast-ssh-key
+N4 = os.environ.get("VAST_LUNAR_NODE", "n4-rdd-nj-x86-8c16g")
+AGENT = "hermes-video"
+SKILL = "/opt/data/skills/media/lunar-rewind-edit"  # in AGENT, from platform/vast-lunar/skill
+BOT_KEYS = f"/etc/platform/{AGENT}"  # on n4: the bot's policy directory
+WORKSPACE = "/opt/data/workspace" if os.path.isdir("/opt/data/workspace") else "."  # where pull/music write
+RAW = "https://raw.githubusercontent.com/TheDemonTuan/vps-deploy/main/platform/vast-lunar"
+IMAGE = "vastai/linux-desktop:cuda-12.9-ubuntu24.04-2026-10-23"
+# Offers, cheapest first, up to $0.10/h (the owner's budget; VAST_LUNAR_MAX_PRICE): any RTX from Turing
+# on (NVENC; compute_cap and CUDA are what Vast's desktop image needs) with 8+ GB, as Rewind renders
+# offline: a slower GPU only takes longer. Asia first so the desktop stays responsive from Vietnam.
+MAX_PRICE = float(os.environ.get("VAST_LUNAR_MAX_PRICE", "0.10"))
+REGIONS = os.environ.get("VAST_LUNAR_REGIONS", "VN,SG,HK,TW,JP,KR,TH,MY")
+QUERY = {
+    "verified": {"eq": True}, "external": {"eq": False}, "rentable": {"eq": True}, "rented": {"eq": False},
+    "num_gpus": {"eq": 1}, "cpu_arch": {"eq": "amd64"}, "compute_cap": {"gte": 750},
+    "cuda_max_good": {"gte": 12.9}, "gpu_ram": {"gte": 8000}, "reliability": {"gt": 0.97},
+    "cpu_ram": {"gte": 15000}, "disk_space": {"gte": 50}, "inet_down": {"gte": 200},
+    "direct_port_count": {"gte": 16}, "dph_total": {"lte": MAX_PRICE},
+    "order": [["dph_total", "asc"]], "type": "on-demand", "allocated_storage": 50,
 }
-
-on_instance() {
-  local ip port
-  read -r ip port < <(target)
-  ssh "${SSH_OPTS[@]}" -p "$port" "root@$ip" "$@"
+# Vast's own "Linux Desktop Container" template, plus Selkies' TURN over UDP and our provisioning.
+ENV = {
+    **{f"-p {p}": "1" for p in ("1111:1111", "6100:6100", "73478:73478", "73479:73479/udp", "8384:8384",
+                                "72299:72299", "6200:6200", "5900:5900", "10100:10100", "10200:10200")},
+    "OPEN_BUTTON_TOKEN": "1", "OPEN_BUTTON_PORT": "1111", "JUPYTER_DIR": "/", "DATA_DIRECTORY": "/workspace/",
+    "PORTAL_CONFIG": "localhost:1111:11111:/:Instance Portal|localhost:6100:16100:/:Selkies Low Latency Desktop"
+                     "|localhost:6200:16200:/guacamole:Apache Guacamole Desktop (VNC)|localhost:8080:8080:/:Jupyter"
+                     "|localhost:8080:8080:/terminals/1:Jupyter Terminal|localhost:8384:18384:/:Syncthing",
+    "SELKIES_ENCODER": "h264enc", "PROVISIONING_SCRIPT": f"{RAW}/provision.sh",
 }
-
-template_hash() {
-  vastai search templates "creator_id=$(vastai show user --raw | jq -r .id) name=\"$TEMPLATE\"" --raw | jq -r 'max_by(.id).hash_id // empty'
-}
-
-setup() {
-  local pull_pub have k hash
-  # n4's puller key is made there and never leaves it.
-  pull_pub=$(ssh "$N4" "sudo sh -c 'test -f $PULL_KEY || { install -d -m 700 ${PULL_KEY%/*} && ssh-keygen -q -t ed25519 -N \"\" -C vast-lunar@n4 -f $PULL_KEY; }; cat $PULL_KEY.pub'")
-  have=$(vastai show ssh-keys --raw | jq -r '.[].public_key')
-  for k in "$(cat ~/.ssh/id_ed25519.pub)" "$pull_pub"; do
-    grep -qF "$(cut -d' ' -f2 <<<"$k")" <<<"$have" || vastai create ssh-key -y "$k" >/dev/null
-  done
-  echo "SSH keys: this machine and n4 (account keys land on every new instance)"
-  local fields=(--name "$TEMPLATE" --image "${IMAGE%:*}" --image_tag "${IMAGE#*:}" --env "$DOCKER_OPTS"
-    --onstart-cmd entrypoint.sh --jupyter --ssh --direct --disk_space 50 --search_params "$QUERY"
-    --desc "Lunar Client + shader packs on a GPU desktop for Rewind renders (vps-deploy platform/vast-lunar)")
-  hash=$(template_hash)
-  if [[ -n $hash ]]; then vastai update template "$hash" "${fields[@]}"; else vastai create template "${fields[@]}"; fi
-  # The bot's playbook for these renders; reinstalled on each setup so repo edits reach it.
-  tar -C "$(dirname "$(readlink -f "$0")")/skill" -c . | ssh "$N4" "sudo docker exec -i -u hermes $AGENT sh -c 'rm -rf $SKILL && mkdir -p $SKILL && tar -x -C $SKILL'"
-  echo "skill: lunar-rewind-edit installed in $AGENT"
-}
-
-offers() {
-  local o=""
-  [[ -n $REGIONS ]] && o=$(vastai search offers "$QUERY geolocation in [$REGIONS]" -o dph --raw)
-  [[ $(jq length <<<"${o:-[]}") -gt 0 ]] || o=$(vastai search offers "$QUERY" -o dph --raw)
-  echo "$o"
-}
-
-show_offers() {
-  offers | jq -r '.[:15][] | [.id, .gpu_name, (.cpu_name | .[:28]), "\(.cpu_ram / 1024 | round) GB", .geolocation,
-    "$\(.dph_total * 1000 | round / 1000)/h", "\(.inet_down | round)/\(.inet_up | round) Mbps", "$\(.inet_up_cost * 1000 | round / 1000)/GB out"] | @tsv' | column -t -s $'\t'
-}
-
-up() {
-  local i offer hash id
-  if i=$(vastai show instances --raw | jq -ec --arg l "$LABEL" 'map(select(.label == $l))[0] // empty'); then
-    echo "already rented: instance $(jq -r .id <<<"$i") ($(jq -r .actual_status <<<"$i"))"
-  else
-    hash=$(template_hash)
-    [[ -n $hash ]] || die "no template yet (vast-lunar setup)"
-    offer=${1:-$(offers | jq -er '.[0].id')} || die "no offer matches; raise VAST_LUNAR_MAX_PRICE or widen VAST_LUNAR_REGIONS"
-    id=$(vastai create instance "$offer" --template_hash "$hash" --disk 50 --label "$LABEL" --cancel-unavail --raw | jq -er .new_contract) || die "renting offer $offer failed"
-    echo "rented offer $offer as instance $id; waiting for it to start and install Lunar (5-15 min)"
-  fi
-  local t
-  for ((t = 0; t < 135; t++)); do # 45 min: image pull, Lunar and shader downloads
-    on_instance test -f /workspace/.lunar-provisioned 2>/dev/null && { status; return; }
-    sleep 20
-  done
-  die "not provisioned after 45 min: vastai logs $(instance | jq -r .id)"
-}
-
-status() {
-  local i ip port token
-  i=$(instance)
-  jq -r '"instance \(.id): \(.gpu_name), \(.cpu_name), \(.geolocation), $\(.dph_total * 1000 | round / 1000)/h, \(.actual_status)"' <<<"$i"
-  read -r ip port < <(target)
-  echo "ssh: ssh -p $port root@$ip"
-  token=$(on_instance "tr '\0' '\n' </proc/1/environ | sed -n 's/^OPEN_BUTTON_TOKEN=//p'")
-  echo "desktop: http://$ip:$(jq -r '.ports["6100/tcp"][0].HostPort' <<<"$i")/?token=$token (or Open at https://cloud.vast.ai/instances/)"
-  # Some hosts refuse NVENC sessions ("unsupported device") even though CUDA works.
-  echo "NVENC: $(on_instance 'ffmpeg -v quiet -f lavfi -i nullsrc=s=256x256 -frames:v 1 -c:v h264_nvenc -f null - && echo yes || echo "no on this host: Rewind exports with libx264 (CPU, slower)"')"
-}
-
-push() {
-  local kind=${1:-} dir ip port
-  dir=${PUSH_DIR[$kind]:-}
-  [[ -n $dir && $# -ge 2 ]] || die "usage: vast-lunar push rewind|rp|shader FILE..."
-  shift
-  read -r ip port < <(target)
-  on_instance "install -d -o user '$dir'"
-  scp "${SSH_OPTS[@]}" -P "$port" "$@" "root@$ip:$dir/"
-  on_instance "chown -R user '$dir'"
-}
-
-send() {
-  local brief=${1:-} ip port batch
-  read -r ip port < <(target)
-  # Rewind writes a fragmented MP4 as it renders: a half-done file would look complete. ([.]: not
-  # matching the remote shell that carries this pattern)
-  on_instance '! pgrep -f "[.]lunarclient/ffmpeg/bin" >/dev/null' || die "an export is still rendering; send once Rewind shows it done"
-  mapfile -t files < <(on_instance "bash -c '$EXPORTS'")
-  [[ ${#files[@]} -gt 0 ]] || die "no new export on the instance (export from the Rewind Editor first)"
-  batch=$(date +%Y%m%d-%H%M)
-  echo "sending ${#files[@]} export(s) to $AGENT as lunar-rewind/$batch"
-  # n4 pulls each file straight from the instance into the agent's workspace, uploads it to the
-  # agent's Drive folder, then the agent itself posts the notice: `hermes send` also mirrors it into
-  # that chat's session, so a reply there carries the paths.
-  ssh "$N4" "sudo bash -s -- $(printf '%q ' "$ip" "$port" "$batch" "$brief" "${files[@]}")" <<EOF
-set -euo pipefail
-{ # read whole before running: docker exec -i and ssh below would otherwise eat the rest of this script
-ip=\$1 port=\$2 batch=\$3 brief=\$4; shift 4
-dir=lunar-rewind/\$batch
-agent() { docker exec -i -u hermes -w /opt/data $AGENT "\$@"; }
-agent mkdir -p "workspace/\$dir"
-agent drive mkdir lunar-rewind >/dev/null 2>&1 || true
-agent drive mkdir "\$dir" >/dev/null
-lines=""
-for f in "\$@"; do
-  name=\$(basename "\$f")
-  ssh ${SSH_OPTS[*]} -i $PULL_KEY -p "\$port" "root@\$ip" "cat \$(printf %q "\$f")" | agent sh -c 'cat >"\$1"' sh "workspace/\$dir/\$name"
-  agent drive put "workspace/\$dir/\$name" "\$dir"
-  lines+="• \$name: \$(agent ffprobe -v error -select_streams v:0 -show_entries stream=width,height,avg_frame_rate,codec_name:format=duration,size -of json "workspace/\$dir/\$name" | jq -r '"\(.streams[0].width)x\(.streams[0].height) \(.streams[0].avg_frame_rate | split("/") | (.[0] | tonumber) / (.[1] | tonumber) | round)fps \(.streams[0].codec_name), \(.format.duration | tonumber | round)s, \(.format.size | tonumber / 1048576 | round) MB"')"\$'\n'
-done
-agent hermes send --to telegram -q <<MSG
-🎬 Render Lunar Rewind mới (\$# file, shader) đã vào /opt/data/workspace/\$dir/ và Drive \$dir/:
-\$lines
-Yêu cầu dựng: \${brief:-chưa có}
-Dựng theo skill lunar-rewind-edit. Trả lời tin này để bắt đầu: Short 9:16, bản dài 16:9 hay cả hai, và nhạc (nếu có).
-MSG
-}
+# Rewinds under 26.3: the Lunar projects lunar_rewind.py / lunar_build_multi.py (minecraft-showcase-edit) write
+# decode 26.3 (protocol 777) recordings and point at ../../../rewinds/26.3/<file>.
+PUSH_DIR = {"rewind": "/home/user/.minecraft/rewind/rewinds/26.3", "rp": "/home/user/.minecraft/resourcepacks",
+            "shader": "/home/user/.minecraft/shaderpacks", "project": "/home/user/.minecraft/rewind/projects"}
+# Lunar up to the game's main menu, as the desktop icon starts it (session env, nprocs.so, vglrun): guest,
+# 8 GB for shaders at 32 chunks, the window maximized so the Rewind UI sits where the skill's map says.
+GAME = r"""
+X() { runuser -u user -- env DISPLAY=:20 "$@"; }
+gamewin() { X wmctrl -l | awk '/Lunar Client [0-9]/ {print $1; exit}'; }
+pkill -u user -f /opt/lunar/lunarclient; pkill -u user -f '[j]ava.*lunar'; sleep 3
+s=/home/user/.lunarclient/settings
+[ -f $s/launcher.json ] && python3 - $s/launcher.json <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d["settings"]["allocatedMemory"] = 8192
+json.dump(d, open(sys.argv[1], "w"), indent="\t")
 EOF
-  printf '%s\n' "${files[@]}" | on_instance "cat >>/workspace/.lunar-sent"
-  echo "done: workspace and Drive lunar-rewind/$batch, notice sent to the owner's chat with $AGENT"
-}
+pid=$(pgrep -u user -x plasmashell)
+runuser -u user -- bash -c 'cd; mapfile -d "" E </proc/'$pid'/environ; exec env -i "${E[@]}" LD_PRELOAD=/opt/lunar/nprocs.so vglrun /opt/lunar/AppRun --no-sandbox' </dev/null >/tmp/lunar.log 2>&1 &
+sleep 30
+grep -q '"guestViewed": *true' $s/cache.json 2>/dev/null || { X xdotool mousemove 1409 791 click 1; sleep 10; }
+X wmctrl -c "KDE Wallet Service"; sleep 2  # provision.sh disables KWallet; a dialog left over covers Launch
+X xdotool mousemove 780 371 click 1
+for i in $(seq 200); do sleep 3; [ -n "$(gamewin)" ] && break; done
+[ -n "$(gamewin)" ] || { echo "the game did not start: look with vast-lunar shot"; exit 1; }
+sleep 40
+X wmctrl -i -r "$(gamewin)" -b add,maximized_vert,maximized_horz
+sleep 3; echo "game ready: main menu, window maximized"
+"""
+# The Rewind Editor from the game's main menu (GAME): search the project, open the first match, render it
+# from the Export tab. Coordinates: the maximized 1920x1080 window (platform/vast-lunar/skill/references/editor.md).
+RENDER = r"""
+x() { runuser -u user -- env DISPLAY=:20 xdotool "$@"; sleep 2; }
+ff=/home/user/.lunarclient/ffmpeg/bin/ffmpeg
+x mousemove 1097 997 click 1; sleep 3
+x mousemove 958 67 click 1; x type --delay 60 "$NAME"
+x mousemove 169 220 click 1; sleep 20
+x mousemove 1581 126 click 1
+if [ ! -x $ff ]; then  # the Rendering Module, once per machine (~100 MB)
+  x mousemove 1619 271 click 1
+  for i in $(seq 120); do [ -x $ff ] && break; sleep 5; done; sleep 15
+fi
+x mousemove 1600 600 click --repeat 6 --delay 80 5
+x mousemove 1611 678 click 1; sleep 3
+x key ctrl+a; x type --delay 40 "$NAME.mp4"; x key Return
+for i in $(seq 30); do pgrep -f '[.]lunarclient/ffmpeg/bin' >/dev/null && { echo "rendering $NAME.mp4"; exit; }; sleep 2; done
+echo "the render did not start: look with vast-lunar shot"; exit 1
+"""
+UI = {"click": "mousemove {0} {1} click 1", "dclick": "mousemove {0} {1} click --repeat 2 --delay 120 1",
+      "rclick": "mousemove {0} {1} click 3",
+      # through a midpoint: the editor's HTML UI only starts a drag on movement
+      "drag": "mousemove {0} {1} mousedown 1 sleep 0.3 mousemove {4} {5} sleep 0.3 mousemove {2} {3} sleep 0.3 mouseup 1",
+      "scroll": "mousemove {0} {1} click --repeat {3} --delay 80 {4}", "key": "key --delay 120 {0}",
+      "type": "type --delay 60 {0}"}
+# Videos `pull` takes: exported after provisioning, not pulled yet. ([.]: not matching the shell that
+# carries this pattern.)
+EXPORTS = ("pgrep -f '[.]lunarclient/ffmpeg/bin' >/dev/null && { echo RENDERING; exit; }; "
+           "find /home/user /workspace -xdev -type f \\( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.mov' "
+           "-o -iname '*.webm' \\) -size +1M -newer /workspace/.lunar-provisioned "
+           "| grep -vxF -f <(cat /workspace/.lunar-pulled 2>/dev/null) || true")
+# A rented host has no host key to pin beforehand, and each new instance reuses addresses.
+SSH = ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+       "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
+if os.path.exists(f"{POLICY}/vast-ssh-key"):
+    SSH += ["-i", f"{POLICY}/vast-ssh-key"]
 
-down() {
-  local i pending
-  i=$(instance)
-  if [[ ${1:-} != --force ]]; then
-    pending=$(on_instance "bash -c '$EXPORTS'" 2>/dev/null || true)
-    [[ -z $pending ]] || die "unsent exports (vast-lunar send, or down --force to drop them):"$'\n'"$pending"
-  fi
-  vastai destroy instance -y "$(jq -r .id <<<"$i")" # the unsent check above is the confirmation
-}
 
-cmd=${1:-}
-shift || true
-case $cmd in
-  setup) setup ;;
-  offers) show_offers ;;
-  up) up "$@" ;;
-  status) status ;;
-  push) push "$@" ;;
-  send) send "$@" ;;
-  down) down "$@" ;;
-  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
-esac
+def die(msg):
+    sys.exit(f"vast-lunar: {msg}")
+
+
+def api_key():
+    for path in (f"{POLICY}/vast-api-key", os.path.expanduser("~/.config/vastai/vast_api_key")):
+        if os.path.exists(path):
+            return open(path).read().strip()
+    die("no Vast API key (vast-api-key in the policy directory, or ~/.config/vastai/vast_api_key)")
+
+
+def api(method, path, body=None, query=None):
+    url = "https://console.vast.ai/api/" + path.lstrip("/")
+    if query:
+        url += "?" + urllib.parse.urlencode({k: json.dumps(v) for k, v in query.items()})
+    req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        die(f"{method} {path}: {e.code} {e.read()[:300].decode(errors='replace')}")
+
+
+def instance(required=True):
+    rows = api("GET", "v1/instances/", query={"select_filters": {"label": {"eq": LABEL}}, "limit": 25})["instances"]
+    if not rows and required:
+        die(f"no {LABEL} instance (vast-lunar up)")
+    return rows[0] if rows else None
+
+
+def target(i):
+    port = ((i.get("ports") or {}).get("22/tcp") or [{}])[0].get("HostPort")
+    if not (i.get("public_ipaddr") and port):
+        die(f"instance {i['id']} is {i.get('actual_status') or 'starting'}, not reachable yet")
+    return i["public_ipaddr"].strip(), port
+
+
+def on(i, cmd, check=True, **kw):
+    ip, port = target(i)
+    r = subprocess.run(["ssh", *SSH, "-p", str(port), f"root@{ip}", cmd], text=True, **kw)
+    if check and r.returncode:
+        die(f"on the instance: command failed ({r.returncode})")
+    return r
+
+
+def out(i, cmd):
+    return on(i, cmd, capture_output=True).stdout
+
+
+def scp(i, srcs, dst, down=False):
+    ip, port = target(i)
+    remote = lambda p: f"root@{ip}:{p}"  # OpenSSH 9+ scp speaks SFTP: no remote shell, no quoting
+    args = [remote(s) for s in srcs] + [dst] if down else list(srcs) + [remote(dst)]
+    if subprocess.run(["scp", "-r", *SSH, "-P", str(port), *args]).returncode:
+        die("copy failed")
+
+
+def offers():
+    if REGIONS:
+        rows = api("POST", "v0/bundles/", {**QUERY, "geolocation": {"in": REGIONS.split(",")}})["offers"]
+        if rows:
+            return rows
+    return api("POST", "v0/bundles/", QUERY)["offers"]
+
+
+def show_offers():
+    for o in offers()[:15]:
+        print(f"{o['id']:<10} {o['gpu_name']:<14} {o['cpu_name'][:28]:<29} {o['cpu_ram'] / 1024:>4.0f} GB  "
+              f"{o['geolocation'] or '?':<16} ${o['dph_total']:.3f}/h  {o['inet_down']:.0f}/{o['inet_up']:.0f} Mbps  "
+              f"${o['inet_up_cost']:.3f}/GB out")
+
+
+def up(offer=None):
+    i = instance(required=False)
+    if i:
+        print(f"already rented: instance {i['id']} ({i.get('actual_status')})")
+    else:
+        if offer is None:
+            rows = offers()
+            if not rows:
+                die("no offer matches; raise VAST_LUNAR_MAX_PRICE or widen VAST_LUNAR_REGIONS")
+            offer = rows[0]["id"]
+        r = api("PUT", f"v0/asks/{offer}/", {
+            "client_id": "me", "image": IMAGE, "env": ENV, "disk": 50, "label": LABEL, "onstart": "entrypoint.sh",
+            "runtype": "jupyter_direc ssh_direc ssh_proxy", "cancel_unavail": True})
+        print(f"rented offer {offer} as instance {r['new_contract']}; waiting for it to start and install Lunar (4-15 min)")
+    for _ in range(135):  # 45 min: image pull, Lunar and shader downloads
+        time.sleep(20)
+        i = instance()
+        try:
+            ip, port = target(i)
+        except SystemExit:
+            continue
+        if subprocess.run(["ssh", *SSH, "-p", str(port), f"root@{ip}", "test -f /workspace/.lunar-provisioned"],
+                          capture_output=True).returncode == 0:
+            return status()
+    # Unattended callers (the bot) must not leave a broken host billing.
+    api("DELETE", f"v0/instances/{i['id']}/", {})
+    die(f"instance {i['id']} not provisioned after 45 min; destroyed it: `vast-lunar up <another offer id>`")
+
+
+def status():
+    i = instance()
+    hours = (time.time() - i["start_date"]) / 3600
+    print(f"instance {i['id']}: {i['gpu_name']}, {i['cpu_name'].strip()}, {i.get('geolocation')}, "
+          f"${i['dph_total']:.3f}/h, {i.get('actual_status')}, up {hours:.1f} h (~${hours * i['dph_total']:.2f})")
+    ip, port = target(i)
+    print(f"ssh: ssh -p {port} root@{ip}")
+    token = out(i, "tr '\\0' '\\n' </proc/1/environ | sed -n 's/^OPEN_BUTTON_TOKEN=//p'").strip()
+    print(f"desktop: http://{ip}:{i['ports']['6100/tcp'][0]['HostPort']}/?token={token}")
+    # Some GPUs refuse NVENC sessions ("unsupported device") although CUDA works.
+    nvenc = on(i, "ffmpeg -v quiet -f lavfi -i nullsrc=s=256x256 -frames:v 1 -c:v h264_nvenc -f null -",
+               check=False, capture_output=True).returncode == 0
+    print("NVENC: " + ("yes" if nvenc else "no on this GPU: Rewind renders with libx264 (CPU, slower)"))
+
+
+def push(kind, files):
+    if kind not in PUSH_DIR or not files:
+        die("usage: vast-lunar push rewind|rp|shader FILE... | push project DIR")
+    i = instance()
+    d = PUSH_DIR[kind]
+    if kind == "project":  # projects live under the Minecraft version they were made in
+        d += "/" + json.load(open(os.path.join(files[0], "project.json")))["minecraftVersion"]
+    on(i, f"install -d -o user {shlex.quote(d)}")
+    scp(i, files, d + "/")
+    on(i, f"chown -R user {shlex.quote(d)}")
+
+
+def game():
+    on(instance(), GAME)
+
+
+def render(name):
+    i = instance()
+    on(i, GAME)
+    on(i, f"NAME={shlex.quote(name)}\n{RENDER}")
+    pull()
+
+
+def ui(args):
+    if not args or args[0] not in UI:
+        die("usage: vast-lunar ui " + " | ".join(UI))
+    a = list(args[1:])
+    if args[0] == "drag":
+        a += [(int(a[0]) + int(a[2])) // 2, (int(a[1]) + int(a[3])) // 2]
+    if args[0] == "scroll":  # N < 0 scrolls up
+        a += [abs(int(a[2])), 4 if int(a[2]) < 0 else 5]
+    if args[0] in ("key", "type"):
+        a = [" ".join(a)]
+    on(instance(), "runuser -u user -- env DISPLAY=:20 xdotool " + UI[args[0]].format(*map(shlex.quote, map(str, a))))
+    time.sleep(1.5)  # let the UI settle before the next screenshot
+
+
+def get(path, dest="."):
+    scp(instance(), [path], dest, down=True)
+    print(os.path.join(os.path.abspath(dest), os.path.basename(path.rstrip("/"))))
+
+
+def shot(path="vast-desktop.png"):
+    i = instance()
+    on(i, "runuser -u user -- ffmpeg -v error -y -f x11grab -video_size 1920x1080 -i :20 -frames:v 1 /tmp/shot.png")
+    scp(i, ["/tmp/shot.png"], path, down=True)
+    print(os.path.abspath(path))
+
+
+def pull(dest=None):
+    i = instance()
+    for _ in range(1440):  # 6 h
+        files = [f for f in out(i, f"bash -c {shlex.quote(EXPORTS)}").split("\n") if f]
+        if files != ["RENDERING"]:
+            break
+        time.sleep(15)
+    if files == ["RENDERING"]:
+        die("still rendering after 6 h")
+    if not files:
+        die("no new export on the instance")
+    dest = dest or os.path.join(WORKSPACE, "lunar-rewind", time.strftime("%Y%m%d-%H%M"))
+    os.makedirs(dest, exist_ok=True)
+    scp(i, files, dest, down=True)
+    on(i, "cat >>/workspace/.lunar-pulled", input="\n".join(files) + "\n")
+    for f in files:
+        print(os.path.join(os.path.abspath(dest), os.path.basename(f)))
+
+
+def music(url, dest=None):
+    i = instance()
+    path = out(i, "yt-dlp -q --no-warnings --no-playlist -f bestaudio -x --audio-format wav "
+                  f"-o '/workspace/music/%(id)s.%(ext)s' --print after_move:filepath {shlex.quote(url)}").split()[-1]
+    dest = dest or os.path.join(WORKSPACE, "lunar-rewind", "music")
+    os.makedirs(dest, exist_ok=True)
+    scp(i, [path], dest, down=True)
+    print(os.path.join(os.path.abspath(dest), os.path.basename(path)))
+
+
+def down(force=False):
+    i = instance()
+    if not force:
+        pending = out(i, f"bash -c {shlex.quote(EXPORTS)}").strip()
+        if pending:
+            die("exports not pulled yet (vast-lunar pull, or down --force to drop them):\n" + pending)
+    api("DELETE", f"v0/instances/{i['id']}/", {})
+    print(f"destroyed instance {i['id']}")
+
+
+def n4(cmd, **kw):
+    return subprocess.run(["ssh", N4, cmd], text=True, check=True, **kw)
+
+
+def setup():
+    # The bot's SSH key is made on n4 and never leaves it; Vast adds account keys to every new instance.
+    # (.pub first: ssh-keygen -y refuses its owner's 0640 key; the bot reads it as another user.)
+    key = f"{BOT_KEYS}/vast-ssh-key"
+    pub = n4(f"sudo sh -c 'test -f {key} || ssh-keygen -q -t ed25519 -N \"\" -C {AGENT}@vast-lunar -f {key}; "
+             f"test -f {key}.pub || {{ chmod 0600 {key}; ssh-keygen -y -f {key} >{key}.pub; }}; "
+             f"chown root:10000 {key}; chmod 0640 {key}; cat {key}.pub'", capture_output=True).stdout.strip()
+    have = " ".join(k["public_key"] for k in api("GET", "v0/ssh/"))
+    for k in (open(os.path.expanduser("~/.ssh/id_ed25519.pub")).read().strip(), pub):
+        if k.split()[1] not in have:
+            api("POST", "v0/ssh/", {"ssh_key": k})
+    print(f"SSH keys: this machine and {AGENT}'s")
+    # The bot's own Vast key: search, rent, inspect and destroy instances; no billing, no account changes.
+    if subprocess.run(["ssh", N4, f"sudo test -f {BOT_KEYS}/vast-api-key"]).returncode:
+        r = api("POST", "v0/auth/apikeys/", {"name": f"{AGENT}-lunar", "permissions": {
+            "api": {"misc": {}, "instance_read": {}, "instance_write": {}}}})
+        n4(f"sudo install -o root -g 10000 -m 0640 /dev/stdin {BOT_KEYS}/vast-api-key", input=r["key"])
+    print(f"Vast key: {AGENT}'s ({BOT_KEYS}/vast-api-key on n4)")
+    skill = os.path.join(os.path.dirname(os.path.realpath(__file__)), "skill")
+    tar = subprocess.Popen(["tar", "-C", skill, "-c", "."], stdout=subprocess.PIPE)
+    subprocess.run(["ssh", N4, f"sudo docker exec -i -u hermes {AGENT} sh -c "
+                    f"'rm -rf {SKILL} && mkdir -p {SKILL} && tar -x -C {SKILL}'"], stdin=tar.stdout, check=True)
+    print(f"skill: lunar-rewind-edit installed in {AGENT}")
+
+
+def main():
+    cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+    if cmd == "offers":
+        show_offers()
+    elif cmd == "up":
+        up(args[0] if args else None)
+    elif cmd == "status":
+        status()
+    elif cmd == "push":
+        push(args[0] if args else "", args[1:])
+    elif cmd == "render" and len(args) == 1:
+        render(args[0])
+    elif cmd == "game":
+        game()
+    elif cmd == "shot":
+        shot(*args[:1])
+    elif cmd == "ui":
+        ui(args)
+    elif cmd == "get":
+        get(*args[:2])
+    elif cmd == "music" and args:
+        music(*args[:2])
+    elif cmd == "pull":
+        pull(*args[:1])
+    elif cmd == "down":
+        down(args[:1] == ["--force"])
+    elif cmd == "setup":
+        setup()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

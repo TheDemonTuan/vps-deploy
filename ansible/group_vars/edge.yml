@@ -97,7 +97,9 @@ balanced_apps: [mc-hub, mc-hub-api]
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
 # checks every node, as root once the owner's code unlocks it (`ops`, roles/ops; platform/README.md); drive: a Google Drive folder id: `drive` lists, downloads and uploads in
 # that folder only, through its rclone sidecar <name>-drive (the owner's token in
-# /etc/platform/<name>-drive/rclone.conf); prompt: extra system prompt lines (its job, in Vietnamese);
+# /etc/platform/<name>-drive/rclone.conf); vast: `vast-lunar` rents a Vast.ai GPU desktop and renders
+# Lunar Rewind recordings on it (platform/vast-lunar; its Vast and SSH keys, vast-api-key and
+# vast-ssh-key, next to its .env); prompt: extra system prompt lines (its job, in Vietnamese);
 # mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2).
 hermes_agents: []
 # The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers

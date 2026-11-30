@@ -1,7 +1,7 @@
 #!/bin/bash
-# First boot of a "Lunar Rewind Render" Vast.ai instance (vastai/linux-desktop, its template's
-# PROVISIONING_SCRIPT; platform/vast-lunar/vast-lunar): Lunar Client and shader packs for the
-# desktop user, so Rewind can re-render recordings with shaders and export them with NVENC.
+# First boot of a lunar-rewind Vast.ai instance (vastai/linux-desktop; platform/vast-lunar/vast-lunar
+# sets this as its PROVISIONING_SCRIPT): Lunar Client and shader packs for the desktop user, so Rewind
+# can render recordings with shaders.
 set -euo pipefail
 U=user
 H=/home/$U
@@ -36,6 +36,10 @@ Categories=Game;
 EOF
   chmod +x "$f"
 done
+
+# `vast-lunar music`: YouTube refuses yt-dlp from datacenter IPs such as the bot's node, not from Vast hosts.
+curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux
+chmod +x /usr/local/bin/yt-dlp
 
 # Shader packs (Iris, built into Lunar for 1.16+), newest Iris build of each from Modrinth.
 mkdir -p "$MC/shaderpacks" "$MC/resourcepacks"
@@ -72,8 +76,11 @@ entityDistanceScaling:5.0
 gamma:1.0
 biomeBlendRadius:5
 EOF
+# No KWallet: its first-use dialog (Lunar asks for a wallet) would cover the launcher.
+mkdir -p "$H/.config"
+printf '[Wallet]\nEnabled=false\nFirst Use=false\n' >"$H/.config/kwalletrc"
 
-chown -R "$U" "$H/Desktop" "$MC"
+chown -R "$U" "$H/Desktop" "$H/.config" "$MC"
 mkdir -p /workspace
-# `vast-lunar send` only picks up videos newer than this marker.
+# `vast-lunar pull` only picks up videos newer than this marker.
 touch /workspace/.lunar-provisioned
