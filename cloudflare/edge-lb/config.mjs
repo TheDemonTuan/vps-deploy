@@ -43,7 +43,7 @@ export default {
         6.06
       ],
       "name": "n5-nxs-nl-x86-4c12g",
-      "weight": 0
+      "weight": 30
     }
   },
   "rules": {
