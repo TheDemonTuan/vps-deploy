@@ -643,54 +643,66 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 ## Vast.ai: Lunar Rewind renders (hermes-video)
 
-A GPU desktop rented by the hour on [Vast.ai](https://cloud.vast.ai) (account of the owner's Gmail,
-API key "omp-workstation-lunar" in `~/.config/vastai/vast_api_key` on the workstation, billing
-read-only) re-renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shaders
-and hands the videos to `hermes-video`. `platform/vast-lunar/vast-lunar` runs on the workstation
-(`vastai` CLI from `uv tool install vastai`, `ssh n4-rdd-nj-x86-8c16g`):
+A GPU desktop rented by the hour on [Vast.ai](https://cloud.vast.ai) (account of the owner's Gmail)
+renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shaders for `hermes-video`
+(`vast: true`). The bot runs the whole job itself with its skill `lunar-rewind-edit`
+(`platform/vast-lunar/skill`). The owner sends a `.rewind`, a brief and a music link. The bot then:
+
+1. decodes the recording and writes a Lunar project of POV and freecam shots with the Rewind scripts of
+   its `minecraft-showcase-edit` skill (`lunar_rewind.py`, `lunar_build_multi.py`, `world_cam.py`);
+2. rents an instance, renders the project there and pulls the video back;
+3. destroys the instance, edits the video and delivers it.
+
+`platform/vast-lunar/vast-lunar` (Python, Vast's REST API, no `vastai` CLI) is mounted at
+`/usr/local/bin/vast-lunar` in the bot. The owner's workstation runs the same script from the repo
+(Vast key in `~/.config/vastai/vast_api_key`).
 
 | Command | What it does |
 |---|---|
-| `setup` | once and after edits: account SSH keys (the workstation's, and n4's puller `/etc/platform/vast-lunar/id_ed25519`, made on n4 and never copied off it), the private template "Lunar Rewind Render", and the bot's skill `lunar-rewind-edit` (`platform/vast-lunar/skill` into `/opt/data/skills/media/` of `hermes-video`) |
+| `setup` | workstation, once: the bot's SSH key (made on n4, `/etc/platform/hermes-video/vast-ssh-key`, never copied off it) and the workstation's key on the account, the bot's own Vast key (`vast-api-key` next to it: offers, rent, list, destroy; no billing), the bot's skill into `/opt/data/skills/media/lunar-rewind-edit` |
 | `offers` | rentable offers, cheapest first |
-| `up [offer]` | rents the cheapest (or the given) offer, waits for provisioning (5-15 min), prints `status` |
-| `status` | price, SSH, the desktop link (Selkies, token included) and whether the host's NVENC works |
-| `push rewind\|rp\|shader FILE...` | Rewind recordings into `~/.minecraft/rewind/rewinds`, resource or shader packs |
-| `send ["brief"]` | every new export → `hermes-video` (see below) |
-| `down [--force]` | destroys the instance; refused while an export is unsent |
+| `up [offer]` | rents the cheapest (or the given) offer, waits for provisioning; destroys it if not ready in 45 min |
+| `status` | price, cost so far, SSH, the desktop link (Selkies, token included), NVENC |
+| `push rewind\|rp\|shader\|project` | recordings into `~/.minecraft/rewind/rewinds/26.3`, resource or shader packs, a project folder into `rewind/projects/<version>` |
+| `render NAME` | restarts the game, opens project NAME in the Rewind Editor, renders it to `NAME.mp4`, waits, pulls it |
+| `music URL [DIR]` | the song of a link the owner sent, downloaded on the instance with `yt-dlp` (YouTube refuses n4's datacenter IP), as WAV |
+| `game`, `shot`, `ui …`, `get` | the game to its main menu; a screenshot; mouse and keyboard (`xdotool`); copy a file back: for the bot to fix a stuck render by sight |
+| `pull [DIR]` | every export not pulled yet → `workspace/lunar-rewind/<time>/` (waits while rendering) |
+| `down [--force]` | destroys the instance; refused while an export is not pulled |
 
 - Offers: one RTX from Turing on (`compute_cap>=750`, CUDA 12.9 for Vast's desktop image) with 8+
   GB, verified, reliability > 0.97, ≤ $0.10/h (the owner's budget; `VAST_LUNAR_MAX_PRICE`), Asia
-  first (`VAST_LUNAR_REGIONS`, empty for anywhere). Rewind exports offline, so a slower GPU only
+  first (`VAST_LUNAR_REGIONS`, empty for anywhere). Rewind renders offline, so a slower GPU only
   takes longer. An RTX 3060 in Vietnam rented at $0.07/h (2026-11); storage and egress bill on top
-  while it runs. A stopped instance still bills storage: `down` when done.
-- The image is Vast's `vastai/linux-desktop` (KDE on Xvfb `:20`, user `user`, VirtualGL over EGL);
-  the template's `PROVISIONING_SCRIPT` is `platform/vast-lunar/provision.sh` from `main`: Lunar's
-  Linux AppImage extracted into `/opt/lunar` (no FUSE in containers), a desktop icon, five shader
-  packs from Modrinth with Complementary Unbound (newest release) always on and brightened for
-  night footage, 32-chunk view, entity distance 5.0, brightness 1.0. Provisioning logs:
-  `/var/log/portal/provisioning.log`.
-- The icon launches `env LD_PRELOAD=/opt/lunar/nprocs.so vglrun /opt/lunar/AppRun --no-sandbox`.
-  `nprocs.so` makes `get_nprocs()` return 8: Ultralight (Lunar's in-game UI, the Rewind editor
-  included) segfaults in `CompositeWithMaskParallel` when it sizes its thread pool from a host with
-  72 threads. `vglrun` needs `VGL_DISPLAY=egl` from the desktop session (a launch over SSH without it
-  fails with "Could not open display :0").
-- Guest mode ("Continue as Guest") opens the Rewind editor and exports, but Singleplayer and servers
-  need a Microsoft account: record on the owner's PC and `push` the Rewind, or sign in on the
-  desktop with "Use a sign-in code instead" so no password is typed on a rented host. A recording
-  opens only in the same Minecraft version it was recorded with.
-- Export: the first Render downloads Lunar's "Rendering Module" (ffmpeg, ~100 MB, into
-  `~/.lunarclient/ffmpeg`); the Save dialog defaults to `~/.minecraft/rewind/videos/`. Some hosts
-  refuse NVENC ("unsupported device") although CUDA works; Lunar then offers only libx264, about
-  realtime at 1080p60 on the 3060 host.
-- `send`: n4 pulls each video newer than provisioning and not sent yet (`/workspace/.lunar-sent`)
-  over SSH with its own key, straight into `hermes-video`'s `workspace/lunar-rewind/<batch>/`,
-  uploads it to Drive `lunar-rewind/<batch>/` (`drive put`), then posts a notice with each file's
-  size, fps, codec and the brief through `hermes send --to telegram`, which also lands in that chat's
-  session. The bot waits for the owner's reply (Short, long or both, music), then edits with
-  `lunar-rewind-edit` on top of `minecraft-showcase-edit`. The Drive token never leaves n4.
+  while it runs. A stopped instance still bills storage: `down` when done. The bot's key cannot top
+  up, so the account's credit caps what it can spend.
+- The instance is Vast's `vastai/linux-desktop` image (KDE on Xvfb `:20`, user `user`, VirtualGL over
+  EGL), labelled `lunar-rewind`, with `PROVISIONING_SCRIPT` = `platform/vast-lunar/provision.sh` from
+  `main`. Provisioning:
+  - extracts Lunar's Linux AppImage into `/opt/lunar` (no FUSE in containers) and adds a desktop icon;
+  - installs `yt-dlp`;
+  - downloads five shader packs from Modrinth, with Complementary Unbound (newest release) always on
+    and brightened for night footage;
+  - sets a 32-chunk view, entity distance 5.0, brightness 1.0, and turns KWallet off.
+
+  Logs: `/var/log/portal/provisioning.log`.
+- Lunar starts as `env LD_PRELOAD=/opt/lunar/nprocs.so vglrun /opt/lunar/AppRun --no-sandbox`, with
+  the desktop session's environment:
+  - `nprocs.so` makes `get_nprocs()` return 8. Ultralight (Lunar's in-game UI, the Rewind Editor
+    included) segfaults in `CompositeWithMaskParallel` when it sizes its thread pool from a host with
+    72 threads.
+  - `vglrun` needs `VGL_DISPLAY=egl` from the session.
+
+  `game` and `render` drive it as a guest with `xdotool` at fixed coordinates of the maximized window
+  (`skill/references/editor.md`). Guest mode opens the Rewind Editor and renders, but Singleplayer
+  and servers need a Microsoft account, so the owner records on his PC. A recording opens only in the
+  Minecraft version it was recorded with: 26.3, which the scripts decode.
+- The first render on an instance downloads Lunar's "Rendering Module" (ffmpeg, ~100 MB, into
+  `~/.lunarclient/ffmpeg`). Videos land in `~/.minecraft/rewind/videos/`. `render` keeps Lunar's
+  libx264, about realtime at 1080p60 on the 3060 host; NVENC works on some hosts only.
 - Rented hosts are untrusted and their host keys unknown beforehand (SSH there skips host-key
-  checks): nothing secret goes onto them, and the only key that reaches them is public.
+  checks): only the owner's recordings, projects, packs and music go onto them, and the only key
+  that reaches them is public.
 
 ## CLIProxyAPI (n1, n2, n3, n4, n5)
 

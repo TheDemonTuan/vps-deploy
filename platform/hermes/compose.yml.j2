@@ -114,6 +114,11 @@ services:
 {% if agent.drive is defined %}
       - ./drive.py:/usr/local/bin/drive:ro,z
 {% endif %}
+{% if agent.vast | default(false) %}
+      # `vast-lunar`: Lunar Rewind renders on a rented Vast.ai GPU (platform/vast-lunar; its Vast key and
+      # SSH key, vast-api-key and vast-ssh-key, in the policy directory).
+      - ./vast-lunar.py:/usr/local/bin/vast-lunar:ro,z
+{% endif %}
 {% if agent.claude_code | default(false) %}
       # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
       - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z

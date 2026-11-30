@@ -91,6 +91,22 @@
   loop_control:
     label: "{{ item.item.name }}"
 
+- name: Look for each Vast agent's Vast and SSH keys
+  ansible.builtin.stat:
+    path: /etc/platform/{{ item.0.name }}/{{ item.1 }}
+  loop: "{{ hermes_agents | selectattr('vast', 'defined') | selectattr('vast') | product(['vast-api-key', 'vast-ssh-key']) }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1 }}"
+  register: hermes_vast_keys
+
+- name: Each Vast agent needs its keys first
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.uid == 0 and item.stat.gid == 10000 and item.stat.mode == '0640'
+    fail_msg: "run `platform/vast-lunar/vast-lunar setup` on the workstation (it writes /etc/platform/{{ item.item.0.name }}/{{ item.item.1 }}, root:10000 0640, on {{ inventory_hostname }}), then run again"
+  loop: "{{ hermes_vast_keys.results }}"
+  loop_control:
+    label: "{{ item.item.0.name }}: {{ item.item.1 }}"
+
 # Drive agents: the owner's Google token for rclone, readable by their <agent>-drive sidecar (uid
 # 10001) only, outside the policy directory the agent sees (platform/README.md, Hermes agents).
 - name: Drive token directories (the sidecar's own)
@@ -422,6 +438,15 @@
     mode: "0755"
   register: hermes_gh_token
 
+- name: Vast command for vast agents (vast-lunar, Lunar Rewind renders on Vast.ai)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/vast-lunar/vast-lunar"
+    dest: /opt/platform/hermes/vast-lunar.py
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_vast
+
 - name: Boss and ops commands for the boss agent (boss, ops)
   ansible.builtin.copy:
     src: "{{ platform_src }}/hermes/{{ item }}"
@@ -480,6 +505,7 @@
       or (hermes_gh_token.changed and item.agent.github | default(false))
       or (hermes_boss_cmd.changed and item.agent.boss | default(false))
       or (hermes_drive.changed and item.agent.drive is defined)
+      or (hermes_vast.changed and item.agent.vast | default(false))
       or (hermes_claude_settings.changed and item.agent.claude_code | default(false))
       or (hermes_opencode_settings.changed and item.agent.opencode | default(false)) }}
   ansible.builtin.shell: |

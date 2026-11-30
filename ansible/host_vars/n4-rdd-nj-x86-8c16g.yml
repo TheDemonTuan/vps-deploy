@@ -28,7 +28,7 @@ hermes_agents:
         model: gemini-3.8-flash-high
         prompt: "Bạn là profile daily của Hermes, bot Telegram @tdt_hermes_daily_bot: trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node và quota CLIProxyAPI. Bạn có đủ quyền và tool như profile coding (default, @tdt_hermes_n3_bot), nên làm được cả việc lập trình khi chủ bảo; việc code lớn chủ thường nhắn bot coding, hoặc giao cho nó bằng `hermes -p default -z \"<việc>\"` khi chủ bảo."
   # The owner's video edit/render agent, @tdt_hermes_video_bot. Drive: the owner's
-  # (nguyenviettuanbp@gmail.com) "Hermes/hermes-video".
-  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.8-flash-high, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF}
+  # (nguyenviettuanbp@gmail.com) "Hermes/hermes-video". vast: Lunar Rewind renders on Vast.ai.
+  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.8-flash-high, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF, vast: true}
 # CLIProxyAPI (group_vars/edge.yml): the client API for this node's agents, and a copy of Home's database.
 cliproxyapi: true
