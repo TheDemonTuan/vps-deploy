@@ -133,6 +133,11 @@ hermes_memory_max: 10
 # accounts, keys and settings: panel https://cpa-<id>.thedemontuan.dev (Access) on every node.
 cliproxyapi: false
 cliproxyapi_home: n1-oci-sin1-arm-4c24g
+# The standalone panel served beside Home's at https://cpa-<id>.thedemontuan.dev/cpamc.html (its
+# quota page resets Codex and Claude limits): a release of router-for-me/Cli-Proxy-API-Management-Center
+# and the SHA-256 of its management.html.
+cliproxyapi_panel_version: v1.29.2
+cliproxyapi_panel_sha256: b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74
 # Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
 cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"
 

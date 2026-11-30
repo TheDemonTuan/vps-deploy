@@ -12,6 +12,7 @@
     - {path: /opt/platform/cliproxyapi, mode: "0755"}
     - {path: /etc/platform/cliproxyapi, mode: "0700"}
     - {path: /var/lib/cliproxyapi, owner: "10010", mode: "0700"}
+    - {path: /opt/platform/cliproxyapi/panel, mode: "0755"}
 
 - name: Home (on cliproxyapi_home)
   when: inventory_hostname == cliproxyapi_home
@@ -214,6 +215,16 @@
       no_log: true
       diff: false
 
+- name: Standalone panel (a pinned release, checked)
+  ansible.builtin.get_url:
+    url: https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases/download/{{ cliproxyapi_panel_version }}/management.html
+    dest: /opt/platform/cliproxyapi/panel/cpamc.html
+    checksum: sha256:{{ cliproxyapi_panel_sha256 }}
+    owner: root
+    group: root
+    mode: "0644"
+  ignore_errors: "{{ ansible_check_mode }}"  # the directory is not made in check mode
+
 - name: CLIProxyAPI Compose file
   ansible.builtin.copy:
     src: "{{ platform_src }}/cliproxyapi/compose.yml"
@@ -242,20 +253,21 @@
     mode: "0644"
 
 # As the tunnel asks this node's Traefik: the API host answers 401 without a client key and 403 for
-# the management API; the panel host serves Home's panel.
-- name: The API host wants a client key and hides the management API; the panel host has Home's
+# the management API; the panel host serves Home's panel and the standalone one.
+- name: The API host wants a client key and hides the management API; the panel host has both panels
   ansible.builtin.command: >-
     docker run --rm --network container:edge-cloudflared
     -v /opt/platform/edge/cloudflare-ca:/ca:ro,z curlimages/curl:8.23.0
-    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --output /dev/null --output /dev/null
+    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --output /dev/null --output /dev/null --output /dev/null
     --write-out '%{http_code} ' -H 'CF-Connecting-IP: 203.0.113.10'
     --resolve cpa-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4
     --resolve cpa-{{ edge_id }}.thedemontuan.dev:8080:172.31.250.4
     https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v1/models
     https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v8/management/config
     https://cpa-{{ edge_id }}.thedemontuan.dev:8080/management.html
+    https://cpa-{{ edge_id }}.thedemontuan.dev:8080/cpamc.html
   register: cliproxyapi_probe
-  until: cliproxyapi_probe.stdout.split() == ['401', '403', '200']
+  until: cliproxyapi_probe.stdout.split() == ['401', '403', '200', '200']
   retries: 5
   delay: 3
   changed_when: false
