@@ -58,7 +58,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "edge" {
   config = {
     ingress = concat(
       [
-        for item in concat(lookup(local.tunnel_ingress, each.key, local.default_tunnel_ingress), lookup(local.cliproxyapi_ingress, each.key, [])) : {
+        for item in concat(lookup(local.tunnel_ingress, each.key, local.default_tunnel_ingress), lookup(local.cliproxyapi_ingress, each.key, []), lookup(local.sub2api_ingress, each.key, [])) : {
           hostname = item.hostname
           service  = "https://172.31.250.4:8080"
           origin_request = {

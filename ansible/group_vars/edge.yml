@@ -31,7 +31,8 @@ edge_app_networks: >-
      + [{'key': 'edge-mc-hub', 'name': 'edge-mc-hub'}, {'key': 'edge-mc-hub-api', 'name': 'edge-mc-hub-api'}]
      + ([{'key': 'edge-monitor', 'name': 'edge-monitor'}] if monitor_hub else [])
      + hermes_web_networks
-     + ([{'key': 'edge-cliproxyapi', 'name': 'edge-cliproxyapi'}] if cliproxyapi else []) }}
+     + ([{'key': 'edge-cliproxyapi', 'name': 'edge-cliproxyapi'}] if cliproxyapi else [])
+     + ([{'key': 'edge-sub2api', 'name': 'edge-sub2api'}] if sub2api else []) }}
 # The Cloudflare origin certificates platform/edge/dynamic/00-tls-origin.yml names (copied).
 edge_origin_certs: [cf-origin-20261005T063315Z, cf-origin-dev-20261119T092957Z]
 
@@ -139,3 +140,13 @@ cliproxyapi: false
 cliproxyapi_home: n1-oci-sin1-arm-4c24g
 # Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
 cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"
+
+# Sub2API (platform/sub2api, platform/README.md "Sub2API") on the nodes whose host_vars set
+# `sub2api: true`: API https://sub2api-<id>-api.thedemontuan.dev (cloudflare/tofu/sub2api.tf lists the
+# same nodes), panel https://sub2api-<id>.thedemontuan.dev (Access). Its PostgreSQL and Redis run on
+# sub2api_writer, at 172.31.245.1 (the edge-sub2api gateway), where every node's app dials them.
+sub2api: false
+sub2api_writer: n1-oci-sin1-arm-4c24g
+sub2api_admin_email: nguyenviettuanbp@gmail.com
+# Created by the docker role like edge_platform_networks; Traefik and Sub2API join it.
+sub2api_networks: "{{ [{'name': 'edge-sub2api', 'subnet': '172.31.245.0/28', 'internal': true}] if sub2api else [] }}"

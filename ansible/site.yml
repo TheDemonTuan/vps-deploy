@@ -20,5 +20,6 @@
     - {role: peer, tags: peer}
     - {role: apps, tags: apps}
     - {role: cliproxyapi, tags: cliproxyapi, when: cliproxyapi}
+    - {role: sub2api, tags: sub2api, when: sub2api}
     - {role: hermes, tags: hermes, when: hermes_agents | length > 0}
     - {role: ops, tags: ops, when: hermes_boss_agent | length > 0}
