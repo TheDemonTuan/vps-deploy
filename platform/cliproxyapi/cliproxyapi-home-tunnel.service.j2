@@ -1,0 +1,20 @@
+[Unit]
+Description=CLIProxyAPI Home (172.31.246.1:8327 on {{ cliproxyapi_home }}) over SSH (platform/cliproxyapi)
+# The address is the edge-cliproxyapi bridge's gateway: it exists once Docker is up.
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=cpa-home
+# Through sh: SELinux does not let systemd exec ssh directly. The key on Home's node only forwards
+# to its 172.31.246.1:8327; the host key is pinned (ansible/, hosts/*.yml).
+ExecStart=/bin/sh -c 'exec /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/cpa_home_key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -L 172.31.246.1:8327:172.31.246.1:8327 cpa-home@{{ hostvars[cliproxyapi_home].edge_ip }}'
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

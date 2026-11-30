@@ -1,6 +1,6 @@
-# platform/cliproxyapi: CLIProxyAPI on the nodes with `cliproxyapi: true` (platform/README.md
-# "CLIProxyAPI"). Its OAuth accounts are this node's own, signed in through its panel: never copied
-# to or from another node, since two holders of one refresh token invalidate each other.
+# platform/cliproxyapi: CLIProxyAPI on the nodes with `cliproxyapi: true`, each a node of the one
+# CLIProxyAPI Home on cliproxyapi_home (platform/README.md "CLIProxyAPI"). Home holds every account
+# (the only holder refreshing its tokens), client key and setting; a node holds its enrollment.
 - name: CLIProxyAPI directories
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -10,61 +10,209 @@
     mode: "{{ item.mode }}"
   loop:
     - {path: /opt/platform/cliproxyapi, mode: "0755"}
-    - {path: /opt/platform/cliproxyapi/panel, mode: "0755"}
-    - {path: /opt/platform/cliproxyapi/plugins, mode: "0755"}
     - {path: /etc/platform/cliproxyapi, mode: "0700"}
     - {path: /var/lib/cliproxyapi, owner: "10010", mode: "0700"}
-  register: cliproxyapi_dirs
 
-# Made here once, never in git or on the workstation (sudo cat /etc/platform/cliproxyapi/.env).
-- name: Management key (made once)
-  ansible.builtin.copy:
-    content: "MANAGEMENT_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}\n"
-    dest: /etc/platform/cliproxyapi/.env
-    owner: root
-    group: root
-    mode: "0600"
-    force: false
-  no_log: true
-  diff: false
+- name: Home (on cliproxyapi_home)
+  when: inventory_hostname == cliproxyapi_home
+  block:
+    - name: Home directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner | default('root') }}"
+        group: "{{ item.owner | default('root') }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/platform/cliproxyapi-home, mode: "0755"}
+        - {path: /var/lib/cliproxyapi-home, owner: "10011", mode: "0700"}
+      register: cliproxyapi_home_dirs
 
-- name: Configuration with a first client key (made once; the panel edits it from then on)
-  ansible.builtin.template:
-    src: "{{ platform_src }}/cliproxyapi/config.yaml.j2"
-    dest: /var/lib/cliproxyapi/config.yaml
-    owner: "10010"
-    group: "10010"
-    mode: "0600"
-    force: false
-  vars:
-    cliproxyapi_seed_key: "sk-{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}"
-  no_log: true
-  diff: false
+    # Made here once, never in git or on the workstation (sudo cat /etc/platform/cliproxyapi/.env).
+    - name: Management key (made once)
+      ansible.builtin.copy:
+        content: "MANAGEMENT_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}\n"
+        dest: /etc/platform/cliproxyapi/.env
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+      no_log: true
+      diff: false
 
-- name: Read the configuration
-  when: not ansible_check_mode
-  ansible.builtin.slurp:
-    src: /var/lib/cliproxyapi/config.yaml
-  register: cliproxyapi_config
-  no_log: true
+    - name: Home Compose file and cluster settings
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/cliproxyapi/home/{{ item }}"
+        dest: /opt/platform/cliproxyapi-home/{{ item }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [compose.yml, cluster.yaml]
 
-- name: The proxy keeps a client key (an empty access.api-keys serves anyone)
-  when: not ansible_check_mode
-  ansible.builtin.assert:
-    that: (((cliproxyapi_config.content | b64decode | from_yaml).access | default({}))['api-keys'] | default([]) | select | list | length) > 0
-    fail_msg: "add a client key on {{ inventory_hostname }} (panel: Config, access.api-keys), then run again"
-    quiet: true
+    - name: Home database present
+      ansible.builtin.stat:
+        path: /var/lib/cliproxyapi-home/home.db
+      register: cliproxyapi_home_db
 
-# Skipped by --check on a first run: its directory does not exist yet.
-- name: Panel (the pinned management.html release)
-  when: not (ansible_check_mode and cliproxyapi_dirs.changed)
-  ansible.builtin.get_url:
-    url: "https://github.com/router-for-me/Cli-Proxy-API-Management-Center/releases/download/{{ cliproxyapi_panel.version }}/management.html"
-    dest: /opt/platform/cliproxyapi/panel/management.html
-    checksum: "sha256:{{ cliproxyapi_panel.sha256 }}"
-    owner: root
-    group: root
-    mode: "0644"
+    # A new database starts from config.yaml.j2: settings, no client key (until one is added in the
+    # panel, every request answers 401).
+    - name: Home database (made once, from the first settings)
+      when: not cliproxyapi_home_db.stat.exists and not ansible_check_mode
+      block:
+        - name: First settings
+          ansible.builtin.template:
+            src: "{{ platform_src }}/cliproxyapi/config.yaml.j2"
+            dest: /var/lib/cliproxyapi-home/seed.yaml
+            owner: "10011"
+            group: "10011"
+            mode: "0600"
+
+        - name: Import them
+          ansible.builtin.command: docker compose run --rm home /CLIProxyAPIHome/CLIProxyAPIHome -import -config /data/seed.yaml
+          args:
+            chdir: /opt/platform/cliproxyapi-home
+          changed_when: true
+
+        - name: Remove the import file
+          ansible.builtin.file:
+            path: /var/lib/cliproxyapi-home/seed.yaml
+            state: absent
+
+    # --wait: until its panel answers. Skipped by --check on a first run: its directory does not exist yet.
+    - name: Home container
+      when: not (ansible_check_mode and cliproxyapi_home_dirs.changed)
+      ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
+      args:
+        chdir: /opt/platform/cliproxyapi-home
+      register: cliproxyapi_home_up
+      changed_when: cliproxyapi_home_up.stderr is search('Creat|Recreat|Start')
+
+# The other nodes reach Home at the same 172.31.246.1:8327 (the address in its certificate) through
+# an SSH forward that Home's node allows to that address only, from their own address only.
+- name: Tunnel to Home (on the other CLIProxyAPI nodes)
+  when: inventory_hostname != cliproxyapi_home
+  block:
+    - name: Forward-only SSH user, here and on Home's node
+      ansible.builtin.user:
+        name: cpa-home
+        system: true
+        create_home: false
+        home: /
+        shell: /sbin/nologin
+      delegate_to: "{{ item }}"
+      loop: ["{{ inventory_hostname }}", "{{ cliproxyapi_home }}"]
+
+    - name: Tunnel key
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C cpa-home@{{ edge_id }} -f /etc/platform/cpa_home_key
+      args:
+        creates: /etc/platform/cpa_home_key
+
+    - name: Tunnel key owner
+      when: not ansible_check_mode  # the key and user exist only after a real run
+      ansible.builtin.file:
+        path: /etc/platform/cpa_home_key
+        owner: cpa-home
+        group: cpa-home
+        mode: "0600"
+
+    - name: Read the tunnel key
+      when: not ansible_check_mode
+      ansible.builtin.slurp:
+        src: /etc/platform/cpa_home_key.pub
+      register: cliproxyapi_tunnel_key
+
+    - name: "Home's node: the key may forward to Home only, from this node's address only"
+      when: not ansible_check_mode
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/cpa-home.keys
+        create: true
+        regexp: ' cpa-home@{{ edge_id }}$'
+        line: restrict,port-forwarding,permitopen="172.31.246.1:8327",from="{{ edge_ip }}" {{ cliproxyapi_tunnel_key.content | b64decode | trim }}
+        owner: root
+        group: root
+        mode: "0644"
+      delegate_to: "{{ cliproxyapi_home }}"
+      register: cliproxyapi_home_keys
+
+    - name: "Home's node: the cpa-home user may only forward to Home"
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/cliproxyapi/61-cpa-home.conf"
+        dest: /etc/ssh/sshd_config.d/61-cpa-home.conf
+        owner: root
+        group: root
+        mode: "0600"
+      delegate_to: "{{ cliproxyapi_home }}"
+      register: cliproxyapi_home_sshd
+
+    - name: "Home's node: reload sshd"
+      when: cliproxyapi_home_keys.changed or cliproxyapi_home_sshd.changed
+      ansible.builtin.shell: restorecon /etc/ssh/cpa-home.keys /etc/ssh/sshd_config.d/61-cpa-home.conf && /usr/sbin/sshd -t && systemctl reload sshd
+      delegate_to: "{{ cliproxyapi_home }}"
+      changed_when: true
+
+    - name: Tunnel unit
+      ansible.builtin.template:
+        src: "{{ platform_src }}/cliproxyapi/cliproxyapi-home-tunnel.service.j2"
+        dest: /etc/systemd/system/cliproxyapi-home-tunnel.service
+        owner: root
+        group: root
+        mode: "0644"
+      register: cliproxyapi_tunnel_unit
+
+    - name: Tunnel running, at boot too
+      ansible.builtin.systemd_service:
+        name: cliproxyapi-home-tunnel.service
+        enabled: true
+        state: "{{ 'restarted' if cliproxyapi_tunnel_unit.changed else 'started' }}"
+        daemon_reload: "{{ cliproxyapi_tunnel_unit.changed }}"
+      ignore_errors: "{{ ansible_check_mode }}"  # the unit file is not written in check mode
+
+    - name: Home answers through the tunnel
+      when: not ansible_check_mode
+      ansible.builtin.wait_for:
+        host: 172.31.246.1
+        port: 8327
+        timeout: 60
+
+# HOME_JWT: Home's address, its CA fingerprint and a one-time secret for this node's client
+# certificate (written to /var/lib/cliproxyapi/.cli-proxy-api/ at the first start). Made once.
+- name: Enrollment present
+  ansible.builtin.stat:
+    path: /etc/platform/cliproxyapi/home.env
+  register: cliproxyapi_enrollment
+
+- name: Enrollment (made once)
+  when: not cliproxyapi_enrollment.stat.exists and not ansible_check_mode
+  block:
+    - name: Home's management key
+      ansible.builtin.slurp:
+        src: /etc/platform/cliproxyapi/.env
+      delegate_to: "{{ cliproxyapi_home }}"
+      register: cliproxyapi_home_env
+      no_log: true
+
+    - name: Enrol this node in Home
+      ansible.builtin.uri:
+        url: http://172.31.246.1:8327/v8/management/certificates/clients
+        method: POST
+        headers:
+          Authorization: "Bearer {{ (cliproxyapi_home_env.content | b64decode).split('MANAGEMENT_PASSWORD=')[1] | trim }}"
+        body_format: json
+        body: {node_name: "{{ edge_id }}"}
+        status_code: [200, 201]
+      delegate_to: "{{ cliproxyapi_home }}"
+      register: cliproxyapi_enrol
+      no_log: true
+
+    - name: Keep the enrollment
+      ansible.builtin.copy:
+        content: "HOME_JWT={{ cliproxyapi_enrol.json.home_jwt }}\n"
+        dest: /etc/platform/cliproxyapi/home.env
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
 
 - name: CLIProxyAPI Compose file
   ansible.builtin.copy:
@@ -74,43 +222,11 @@
     group: root
     mode: "0644"
 
-# The key-scope plugin (platform/cliproxyapi/key-scope): built on the node for its own architecture
-# by the Go image CLIProxyAPI's release is built with, then swapped in whole (renamed in place).
-- name: Key-scope plugin source
-  ansible.builtin.copy:
-    src: "{{ platform_src }}/cliproxyapi/key-scope/"
-    dest: /opt/platform/cliproxyapi/key-scope/
-    owner: root
-    group: root
-    mode: "0644"
-    directory_mode: "0755"
-  register: cliproxyapi_plugin_src
-
-- name: Key-scope plugin present
-  ansible.builtin.stat:
-    path: /opt/platform/cliproxyapi/plugins/tdt-key-scope.so
-  register: cliproxyapi_plugin_so
-
-# Modules come from the Go proxy, checked against go.sum.
-- name: Key-scope plugin build
-  when: cliproxyapi_plugin_src.changed or not cliproxyapi_plugin_so.stat.exists
-  ansible.builtin.command: >-
-    docker run --rm
-    -v /opt/platform/cliproxyapi/key-scope:/src:ro,z -v /opt/platform/cliproxyapi/plugins:/out:z -w /src
-    -e CGO_ENABLED=1 -e GOTOOLCHAIN=local -e GOFLAGS=-mod=readonly
-    {{ cliproxyapi_plugin_builder }}
-    sh -ec 'go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o /tmp/tdt-key-scope.so .;
-    install -m 0644 /tmp/tdt-key-scope.so /out/.tdt-key-scope.new; mv -f /out/.tdt-key-scope.new /out/tdt-key-scope.so'
-  register: cliproxyapi_plugin_build
-  changed_when: true
-
-# Recreated when its service changed (image, compose.yml) or the plugin was rebuilt (loaded only at
-# start): the old container stops before the new one starts. --wait: until /healthz answers.
-# Skipped by --check on a first run, like the panel.
+# Recreated when its service changed (image, compose.yml): the old container stops before the new
+# one starts. --wait: until /healthz answers.
 - name: CLIProxyAPI container
-  when: not (ansible_check_mode and cliproxyapi_dirs.changed)
-  ansible.builtin.command: >-
-    docker compose up -d --wait --wait-timeout 120{{ ' --force-recreate' if cliproxyapi_plugin_build is changed else '' }}
+  when: not ansible_check_mode
+  ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
   args:
     chdir: /opt/platform/cliproxyapi
   register: cliproxyapi_up
@@ -126,17 +242,20 @@
     mode: "0644"
 
 # As the tunnel asks this node's Traefik: the API host answers 401 without a client key and 403 for
-# the management API.
-- name: The API host wants a client key and hides the management API
+# the management API; the panel host serves Home's panel.
+- name: The API host wants a client key and hides the management API; the panel host has Home's
   ansible.builtin.command: >-
     docker run --rm --network container:edge-cloudflared
     -v /opt/platform/edge/cloudflare-ca:/ca:ro,z curlimages/curl:8.23.0
-    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --output /dev/null --write-out '%{http_code} '
-    --resolve cpa-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4 -H 'CF-Connecting-IP: 203.0.113.10'
+    --silent --noproxy '*' --cacert /ca/origin-ca.pem --output /dev/null --output /dev/null --output /dev/null
+    --write-out '%{http_code} ' -H 'CF-Connecting-IP: 203.0.113.10'
+    --resolve cpa-{{ edge_id }}-api.thedemontuan.dev:8080:172.31.250.4
+    --resolve cpa-{{ edge_id }}.thedemontuan.dev:8080:172.31.250.4
     https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v1/models
     https://cpa-{{ edge_id }}-api.thedemontuan.dev:8080/v8/management/config
+    https://cpa-{{ edge_id }}.thedemontuan.dev:8080/management.html
   register: cliproxyapi_probe
-  until: cliproxyapi_probe.stdout.split() == ['401', '403']
+  until: cliproxyapi_probe.stdout.split() == ['401', '403', '200']
   retries: 5
   delay: 3
   changed_when: false

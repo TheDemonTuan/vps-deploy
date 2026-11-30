@@ -2,8 +2,8 @@
 # node's tunnel (cloudflare/tofu cliproxyapi.tf):
 # - cpa-{{ edge_id }}-api: the client API only (a client key on every request); the management API,
 #   the panel and /v1/tunnel (a packet relay nobody here uses) answer 403.
-# - cpa-{{ edge_id }}: the panel and the management API, behind Cloudflare Access (the owner's email),
-#   then CLIProxyAPI's management key.
+# - cpa-{{ edge_id }}: CLIProxyAPI Home's panel and management API (the same Home from every node),
+#   behind Cloudflare Access (the owner's email), then Home's management key.
 http:
   routers:
     cliproxyapi-api:
@@ -22,16 +22,15 @@ http:
       rule: "Host(`cpa-{{ edge_id }}.thedemontuan.dev`)"
       entryPoints: [web]
       priority: 100
-      # Not the shared security-headers: its CSP (no inline scripts) breaks the single-file panel.
+      # Not the shared security-headers: its CSP is not the panel's.
       middlewares: [tunnel-only, cliproxyapi-panel-headers]
-      service: cliproxyapi
+      service: cliproxyapi-home
   middlewares:
     cliproxyapi-panel-headers:
       headers:
         customResponseHeaders:
           X-Content-Type-Options: "nosniff"
-          # SAMEORIGIN: the panel shows plugin pages (/v0/resource/plugins/…) in a frame.
-          X-Frame-Options: "SAMEORIGIN"
+          X-Frame-Options: "DENY"
           Referrer-Policy: "strict-origin-when-cross-origin"
   services:
     cliproxyapi:
@@ -41,3 +40,7 @@ http:
           path: /healthz
           interval: 10s
           timeout: 2s
+    # Home: on this node's edge-cliproxyapi gateway, or the forward to it there.
+    cliproxyapi-home:
+      loadBalancer:
+        servers: [{url: "http://172.31.246.1:8327"}]

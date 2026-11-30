@@ -1,0 +1,46 @@
+# CLIProxyAPI Home (router-for-me/CLIProxyAPIHome) on cliproxyapi_home (group_vars): the accounts,
+# client keys and settings of every CLIProxyAPI node in one SQLite database. It alone refreshes the
+# tokens and picks the account of each request; its panel is every node's panel host. Copied by
+# the cliproxyapi role to /opt/platform/cliproxyapi-home/ (platform/README.md "CLIProxyAPI").
+# Upgrade: the image tag and digest below, with CLIProxyAPI's (../compose.yml).
+name: cliproxyapi-home
+services:
+  home:
+    image: eceasy/cli-proxy-api-home:v1.3.0@sha256:f1ca8e930be763d25488fc98c2ab02c6f63d8bad69bfac0acaf1746331d7fc33
+    container_name: cliproxyapi-home
+    restart: unless-stopped
+    # On the edge-cliproxyapi bridge's gateway only: this node's CLIProxyAPI and Traefik reach it
+    # there, the other nodes' through their cliproxyapi-home-tunnel.service at the same address.
+    network_mode: host
+    command: [/CLIProxyAPIHome/CLIProxyAPIHome, -addr, "172.31.246.1:8327"]
+    working_dir: /data
+    user: "10011:10011"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1
+    tmpfs:
+      - /tmp:rw,nosuid,size=32m
+    # MANAGEMENT_PASSWORD: the panel's key (made by the role, root 0600); it also allows remote management.
+    env_file: /etc/platform/cliproxyapi/.env
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      HOME: /data
+    volumes:
+      # home.db (everything), auths/ (accounts as signed in through the panel), logs/.
+      - /var/lib/cliproxyapi-home:/data:z
+      - ./cluster.yaml:/data/cluster.yaml:ro,z
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/172.31.246.1/8327 && printf "GET /management.html HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
