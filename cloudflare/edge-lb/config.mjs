@@ -35,6 +35,15 @@ export default {
       ],
       "name": "n4-rdd-nj-x86-8c16g",
       "weight": 30
+    },
+    "n5": {
+      "ip": "5.175.164.111",
+      "location": [
+        50.89,
+        6.06
+      ],
+      "name": "n5-nxs-nl-x86-4c12g",
+      "weight": 0
     }
   },
   "rules": {
@@ -117,7 +126,8 @@ export default {
         "n1",
         "n2",
         "n3",
-        "n4"
+        "n4",
+        "n5"
       ],
       "primary": "n1",
       "rules": "mc-hub-api",
@@ -129,7 +139,8 @@ export default {
         "n1",
         "n2",
         "n3",
-        "n4"
+        "n4",
+        "n5"
       ],
       "primary": "n1",
       "rules": "cliproxyapi",
@@ -141,7 +152,8 @@ export default {
         "n1",
         "n2",
         "n3",
-        "n4"
+        "n4",
+        "n5"
       ],
       "primary": "n1",
       "rules": "cliproxyapi",
@@ -153,7 +165,8 @@ export default {
         "n1",
         "n2",
         "n3",
-        "n4"
+        "n4",
+        "n5"
       ],
       "primary": "n1",
       "rules": "mc-hub",

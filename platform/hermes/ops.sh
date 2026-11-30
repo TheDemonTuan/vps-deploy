@@ -7,7 +7,7 @@
 #   ops <node|all> lock
 #   ops <node> root '<command>'                bash -c as root while unlocked; stdin passes
 #   ops ansible <ansible-playbook arguments>   vps-deploy's site.yml as hermes-ops (unlock first)
-# <node>: n1 … n4 or the full name. SSH as hermes-ops, whose ForceCommand (hermes-ops.py on that node)
+# <node>: n1 … n5 or the full name. SSH as hermes-ops, whose ForceCommand (hermes-ops.py on that node)
 # allows only these. /etc/hermes-policy: boss-key, boss-known-hosts, ops-nodes ("<node> <address>").
 set -eu
 dir=/etc/hermes-policy
