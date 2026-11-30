@@ -223,6 +223,7 @@
     owner: root
     group: root
     mode: "0644"
+  ignore_errors: "{{ ansible_check_mode }}"  # the directory is not made in check mode
 
 - name: CLIProxyAPI Compose file
   ansible.builtin.copy:
