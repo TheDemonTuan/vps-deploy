@@ -216,6 +216,9 @@ the nodes' `opc` keys); CI only lints it.
    n3 steps over that password once, then `00-hardening.conf` and `passwd -l root` at once. Its
    sshd refuses an address for minutes after a few `ssh-keyscan` runs (`PerSourcePenalties`): one
    connection per vantage point (n5: through n3 with `-J`, the others' later agreeing).
+   No IPv6 on a node (n5's came with one: `nmcli con mod "System eth0" ipv6.method disabled`):
+   the fleet knows nodes by their IPv4 (`ssh.address` in the WAF's lease rule, the Worker, the R2
+   token filters), and curl preferred IPv6, so the edge refused n5's lease renewals (403).
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
