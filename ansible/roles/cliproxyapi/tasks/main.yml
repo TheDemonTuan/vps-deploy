@@ -36,6 +36,7 @@
     - {name: litestream-primary.yml}
     - {name: litestream-replica.yml}
     - {name: home.sh, mode: "0755"}
+  register: cliproxyapi_home_files
 
 - name: Home guard units
   ansible.builtin.copy:
@@ -168,7 +169,7 @@
       ansible.builtin.shell: |
         set -e
         docker compose -f litestream.yml --profile replica down 2>&1
-        docker compose -f litestream.yml --profile primary up -d 2>&1
+        docker compose -f litestream.yml --profile primary up -d {{ '--force-recreate' if cliproxyapi_home_files.results | selectattr('item.name', 'equalto', 'litestream-primary.yml') | selectattr('changed') | list else '' }} 2>&1
       args:
         chdir: /opt/platform/cliproxyapi-home
       register: cliproxyapi_home_litestream
