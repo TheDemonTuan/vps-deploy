@@ -327,28 +327,29 @@ UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs
 listed in `hermes_agents` in the `host_vars` of the node that runs it (fields:
 `ansible/group_vars/edge.yml`):
 
-| Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
+| Agent | Node | Bot | Who may chat | Default model | Keys (CLIProxyAPI, OmniRoute) |
 |---|---|---|---|---|---|
-| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.8-flash-high` | `hermes-daily` |
-| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.8-flash-high` | `hermes-video` |
-| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.8-flash-high` | `hermes-anhthu` |
+| `hermes` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes`, `hermes-n3` |
+| `hermes-daily` (daily assistant) | n2 | `@tdt_hermes_daily_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-daily`, `hermes-daily` |
+| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `agy/gemini-3.8-flash-high` | `hermes-video`, `hermes-n3-video` |
+| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `agy/gemini-3.8-flash-high` | `hermes-anhthu`, `hermes-anhthu` |
 
-`hermes`, `hermes-daily` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.8-flash-high`;
-`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. Every model goes
+`hermes`, `hermes-daily` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `agy/gemini-3.8-flash-high`;
+`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
+the pinned providers only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5) and GPT (Codex)
 through the nearest CLIProxyAPI (`hermes_cpa_api`: n1's for `hermes-daily` on n2, n3's for the
-agents on n3 and n4; "CLIProxyAPI" below), by its id there, with the agent's own client key:
-fallbacks too, so without CLIProxyAPI Home every agent stops. `/model` lists the pinned providers
-only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and Gemini Flash
-(`hermes_models` in `group_vars/edge.yml`). `/reasoning` picks the level for the chat,
-`/reasoning <level> --global` for the agent (CLIProxyAPI applies `output_config.effort`,
-`reasoning.effort` and `reasoning_effort`); `reasoning: high` in host_vars writes `hermes`' default
-once into its own `config.yaml` (a managed value would win over `--global`), the others keep
-Hermes' `medium`, and Gemini Flash runs at `high`, the level in its id
-(`agent.reasoning_overrides`), unless a chat picks another. OpenCode takes levels as an id suffix
-(`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`; the bare id runs `medium`;
-`agy/gemini-3.8-flash-low`, `-medium`), Claude Code as `--effort` (default `high`). A bot ignores
-everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
+agents on n3 and n4; "CLIProxyAPI" below) by their id there, and Gemini through OmniRoute
+(`hermes_models` in `group_vars/edge.yml`): Antigravity answers CLIProxyAPI with a false
+`429 RESOURCE_EXHAUSTED` for Hermes' own prompt text (its runtime-environment marker, its Google
+directives; upstream #7583, #8521), not OmniRoute. Claude and GPT by their base id: `/reasoning`
+picks the level for the chat, `/reasoning <level> --global` for the agent (CLIProxyAPI applies
+`output_config.effort` and `reasoning.effort`); `reasoning: high` in host_vars writes `hermes`'
+default once into its own `config.yaml` (a managed value would win over `--global`), the others
+keep Hermes' `medium`. Gemini ids carry their level (`-high`, `-medium`, `-low`) and
+`agent.reasoning_overrides` sends it: OmniRoute lets a request's effort win over the id. OpenCode
+takes Claude and GPT levels as an id suffix (`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`;
+the bare id runs `medium`), Claude Code as `--effort` (default `high`). A bot ignores everyone not
+in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_daily`, `hermes_video`, `hermes_anhthu`,
@@ -448,7 +449,7 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` and `hermes-daily` have all but
   computer use, connections, image generation and speech; their subagents run
-  `gemini-3.8-flash-high` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
+  `agy/gemini-3.8-flash-high` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
   them to research, checked rather than trusted: code, edits, reviews and deploys stay with the
   agent itself. Their prompts (`prompt` in
   host_vars) split the work: `hermes` codes and keeps no daily cron jobs or notices, `hermes-daily`
@@ -468,11 +469,11 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
   (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
   OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
   (`platform/hermes/opencode.json.j2`, mounted at `/etc/opencode/opencode.json`, OpenCode's system
-  scope over every user and project config): `hermes_models`, all through its node's CLIProxyAPI
-  (`CPA_CLI_KEY`), each also with its levels as an id suffix, default `cc/claude-opus-5-5-high`
-  (each id sends its CLIProxyAPI id and its level as that API's effort field), titles on Gemini
-  Flash low, its only subagent `explore` (read-only) on
-  `agy/gemini-3.8-flash-high` (`general`, which edits, off), no other provider (no free OpenCode
+  scope over every user and project config): `hermes_models`, Claude and GPT through its node's
+  CLIProxyAPI (`CPA_CLI_KEY`), also with each level as an id suffix (each sends its CLIProxyAPI id
+  and its level as `output_config.effort` or `reasoning.effort`), Gemini through OmniRoute,
+  default `cc/claude-opus-5-5-high`, titles on Gemini Flash low, its only subagent `explore`
+  (read-only) on `agy/gemini-3.8-flash-high` (`general`, which edits, off), no other provider (no free OpenCode
   models), no session sharing or updates, `/etc/hermes-policy` and the force-push globs (`+refspec`
   too, as in Hermes' `deny` and Claude Code's settings) denied. Its prompt runs a larger change as plan then
   build: Claude Code in plan mode explores and writes the plan (`~/.claude/plans`), the owner reads
@@ -566,12 +567,13 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
 - Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_CPA_API_KEY` (a client key of its own in
-  CLIProxyAPI Home's panel, "CLIProxyAPI" below; a name Hermes strips from every shell it spawns),
-  `TELEGRAM_ALLOWED_USERS` (comma-separated ids), `TELEGRAM_HOME_CHANNEL` (the main user's id) and
-  `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
+  CLIProxyAPI Home's panel, "CLIProxyAPI" below) and `HERMES_PROVIDER_OMNIROUTE_API_KEY` (Gemini;
+  names Hermes strips from every shell it spawns), `TELEGRAM_ALLOWED_USERS` (comma-separated ids),
+  `TELEGRAM_HOME_CHANNEL` (the main user's id) and `GATEWAY_ALLOW_ALL_USERS=false`; `hermes` and
   `hermes-daily` also `FLEET_ACCESS_ID` and `FLEET_ACCESS_SECRET` (service token
   `hermes-n3-fleet-read`), `hermes-daily` `OMNIROUTE_QUOTA_KEY`, `hermes` (`claude_code`,
   `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes`
+  (`opencode`) `OMNIROUTE_OPENCODE_KEY` (key `hermes-opencode`: models `cx/*`, `agy/*`, no combos; Gemini only now), `hermes`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
@@ -610,7 +612,7 @@ everyone not in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <
 - `hermes-media-prune.timer` (daily) deletes what the bot-api sidecars received after a day
   (Hermes copies it on arrival) and Hermes' media cache (`cache/{videos,documents,images,audio}`)
   after 30 days; workspaces are never touched.
-- Another agent: a BotFather bot, a CLIProxyAPI client key, its `.env`, then an entry in `hermes_agents`
+- Another agent: a BotFather bot, a CLIProxyAPI client key and an OmniRoute key, its `.env`, then an entry in `hermes_agents`
   with its own bridge name (at most 15 characters, `br-hermes*`) and a free `/28` in
   172.31.248.0/24.
 - Moving an agent to another node (`hermes` went from n3 to n2, then to n4 with `hermes-video`): its `.env` and a

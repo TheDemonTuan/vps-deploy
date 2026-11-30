@@ -84,8 +84,9 @@ balanced_apps: [mc-hub, mc-hub-api]
 # App tdt-hermes (`gh-token`, key github-app.pem next to its .env); claude_code: the Claude Code CLI
 # it installs with bun in its volume runs Claude through CLIProxyAPI, its settings pinned
 # (claude-code-settings.json.j2; CPA_CLI_KEY in its .env, platform/README.md); opencode: the
-# OpenCode CLI it installs the same way runs hermes_models through CLIProxyAPI, its settings pinned
-# (opencode.json.j2; CPA_CLI_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
+# OpenCode CLI it installs the same way runs hermes_models, Claude and GPT through CLIProxyAPI and
+# Gemini through OmniRoute, its settings pinned (opencode.json.j2; CPA_CLI_KEY and
+# OMNIROUTE_OPENCODE_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
 # Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
 # (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
@@ -95,11 +96,12 @@ balanced_apps: [mc-hub, mc-hub-api]
 # mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2).
 hermes_agents: []
 # The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers
-# (opencode.json.j2), all through CLIProxyAPI by their id there (the key without its prefix, which
-# names the account kind: cc Claude, cx Codex, agy Antigravity) with each agent's own client key
-# (HERMES_PROVIDER_CPA_API_KEY in its .env). /reasoning picks the level; OpenCode also takes each
-# level listed here as an id suffix (cc/claude-opus-5-5-high; the bare id runs medium), for Gemini in
-# place of the id's own (agy/gemini-3.8-flash-low).
+# (opencode.json.j2): Claude (cc/) and GPT (cx/) through CLIProxyAPI by their id there (without the
+# prefix), with each agent's own client key (HERMES_PROVIDER_CPA_API_KEY); /reasoning picks the level,
+# and OpenCode also takes each level listed here as an id suffix (cc/claude-opus-5-5-high; the bare id
+# runs medium). Gemini (agy/) through OmniRoute by its id there, which carries its level
+# (HERMES_PROVIDER_OMNIROUTE_API_KEY): Antigravity answers CLIProxyAPI with a false 429 for Hermes'
+# own prompt text.
 hermes_models:
   cc/claude-opus-5-5: [low, high, xhigh, max]
   cc/claude-fable-5-2: [low, high, xhigh, max]
@@ -109,7 +111,9 @@ hermes_models:
   cx/gpt-6.2-astra: [low, high, xhigh, max]
   cx/gpt-6.1-terra: [low, high, xhigh, max]
   cx/gpt-6-luna: [low, high, xhigh, max]
-  agy/gemini-3.8-flash-high: [low, medium]
+  agy/gemini-3.8-flash-high: []
+  agy/gemini-3.8-flash-medium: []
+  agy/gemini-3.8-flash-low: []
 # The agents' CLIProxyAPI, the nearest one (platform/README.md "CLIProxyAPI"): n1's for n1 and n2
 # (Singapore), n3's for n3 and n4 (US); its API host passes /v1/ only.
 hermes_cpa_api: "https://cpa-{{ 'n1' if edge_id in ['n1', 'n2'] else 'n3' }}-api.thedemontuan.dev"

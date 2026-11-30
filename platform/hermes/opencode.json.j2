@@ -1,16 +1,17 @@
 {#- OpenCode's managed settings for opencode agents (host_vars `opencode`), rendered by the hermes
 role to /opt/platform/hermes/opencode.json and mounted read-only at /etc/opencode/opencode.json:
 the system directory, which wins over every user and project config. Keys: https://opencode.ai/docs/config
-Models: hermes_models, every one through CLIProxyAPI (hermes_cpa_api, key CPA_CLI_KEY in the agent's
-.env) by its id there, plus each level listed as an id suffix (cc/claude-opus-5-5-high; for Gemini
-in place of the id's own, agy/gemini-3.8-flash-low), sent as the level field of each API
-(output_config.effort, reasoning.effort, reasoning_effort); a bare Claude or GPT id runs medium.
+Models: hermes_models plus, for Claude and GPT, each level listed as an id suffix
+(cc/claude-opus-5-5-high; the bare id runs medium). Claude and GPT go to CLIProxyAPI (hermes_cpa_api,
+key CPA_CLI_KEY in the agent's .env) by their id there, the level as output_config.effort or
+reasoning.effort; Gemini to OmniRoute (key OMNIROUTE_OPENCODE_KEY, key hermes-opencode), each id
+sending the level in its name (Antigravity answers CLIProxyAPI with a false 429 for agent prompts).
 Subagents only research: explore (read-only) on Gemini Flash high, general (which edits) off.
 Policies only tighten: no provider but these three (no free OpenCode models, which send the code
 elsewhere), no session sharing, and the same floor as Hermes' approvals.deny, since OpenCode's
 commands skip Hermes' approvals. -#}
 {% set cpa = [hermes_cpa_api ~ '/v1', 'CPA_CLI_KEY'] %}
-{% set packages = {'cc': ['Claude', '@opencode/ai/providers/anthropic'] + cpa, 'cx': ['GPT (Codex)', '@opencode/ai/providers/openai-compatible/responses'] + cpa, 'agy': ['Gemini', '@opencode/ai/providers/openai-compatible'] + cpa} %}
+{% set packages = {'cc': ['Claude', '@opencode/ai/providers/anthropic'] + cpa, 'cx': ['GPT (Codex)', '@opencode/ai/providers/openai-compatible/responses'] + cpa, 'agy': ['Gemini', '@opencode/ai/providers/openai-compatible', 'https://omniroute-api.tuannguyenviet.site/v1', 'OMNIROUTE_OPENCODE_KEY']} %}
 {% set effort = {'cc': 'output_config', 'cx': 'reasoning'} %}
 {
   "$schema": "https://opencode.ai/config.json",
@@ -26,13 +27,10 @@ commands skip Hermes' approvals. -#}
 {% for provider, about in packages.items() %}
 {% set ids = [] %}
 {% for base, levels in hermes_models.items() if base.startswith(provider ~ '/') %}
-{% set target = base.split('/', 1)[1] %}
 {% if provider == 'agy' %}
-{% set _ = ids.append([target, target, target.rsplit('-', 1)[-1]]) %}
-{% for level in levels %}
-{% set _ = ids.append([target.rsplit('-', 1)[0] ~ '-' ~ level, target, level]) %}
-{% endfor %}
+{% set _ = ids.append([base.split('/', 1)[1], base, base.rsplit('-', 1)[-1]]) %}
 {% else %}
+{% set target = base.split('/', 1)[1] %}
 {% set _ = ids.append([target, target, 'medium']) %}
 {% for level in levels %}
 {% set _ = ids.append([target ~ '-' ~ level, target, level]) %}

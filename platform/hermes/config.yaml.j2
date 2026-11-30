@@ -6,14 +6,15 @@
 
 timezone: Asia/Ho_Chi_Minh
 
-# Models: all through the node's CLIProxyAPI (hermes_cpa_api) with the agent's own client key in
-# /etc/platform/{{ agent.name }}/.env, HERMES_PROVIDER_CPA_API_KEY: a name Hermes strips from every shell
-# and script it spawns (a key_env named only here, the managed scope, would not be). /model switches a
-# chat; the default and the fallbacks stay here. /model lists exactly these models (discover_models:
-# false; hermes_models in group_vars, by their CLIProxyAPI id). /reasoning picks the level
-# (output_config.effort, reasoning.effort, reasoning_effort); the default is the agent's own
-# agent.reasoning_effort, which `/reasoning <level> --global` changes, and for Gemini the level in
-# its id (agent.reasoning_overrides below).
+# Models: Claude and GPT through the node's CLIProxyAPI (hermes_cpa_api, by their id there), Gemini
+# through OmniRoute (Antigravity answers CLIProxyAPI with a false 429 for Hermes' own prompt text), each
+# with the agent's own key in /etc/platform/{{ agent.name }}/.env: HERMES_PROVIDER_*_API_KEY, names Hermes
+# strips from every shell and script it spawns (a key_env named only here, the managed scope, would not
+# be). /model switches a chat; the default and the fallbacks stay here. /model lists exactly these
+# models (discover_models: false; hermes_models in group_vars). Claude and GPT by base id: /reasoning
+# picks the level (output_config.effort, reasoning.effort); the default is the agent's own
+# agent.reasoning_effort, which `/reasoning <level> --global` changes. Gemini ids carry their level,
+# which agent.reasoning_overrides below sends: OmniRoute lets a request's effort win over the id.
 providers:
   cpa-claude:
     name: Claude
@@ -35,15 +36,15 @@ providers:
 {% for base in hermes_models if base.startswith('cx/') %}
       {{ base.split('/', 1)[1] }}: {context_length: 500000}
 {% endfor %}
-  cpa-gemini:
+  omniroute:
     name: Gemini
-    api: {{ hermes_cpa_api }}/v1
-    key_env: HERMES_PROVIDER_CPA_API_KEY
+    api: https://omniroute-api.tuannguyenviet.site/v1
+    key_env: HERMES_PROVIDER_OMNIROUTE_API_KEY
     transport: chat_completions
     discover_models: false
     models:
 {% for base in hermes_models if base.startswith('agy/') %}
-      {{ base.split('/', 1)[1] }}: {}
+      {{ base }}: {}
 {% endfor %}
 model:
   provider: custom:{{ agent.provider }}
@@ -52,27 +53,26 @@ model:
 fallback_providers:
   - provider: custom:cpa-gpt
     model: gpt-6.2-sol
-{% if agent.model != 'gemini-3.8-flash-high' %}
-  - provider: custom:cpa-gemini
-    model: gemini-3.8-flash-high
+{% if agent.model != 'agy/gemini-3.8-flash-high' %}
+  - provider: custom:omniroute
+    model: agy/gemini-3.8-flash-high
 {% endif %}
 {% else %}
 # No automatic fallback: other models only through /model.
 fallback_providers: []
 {% endif %}
-# Side tasks (summaries, titles, images) on Gemini Flash, each at its own level.
+# Side tasks (summaries, titles, images) on Gemini Flash, at the level in its id.
 auxiliary:
   compression:
-    provider: cpa-gemini
-    model: gemini-3.8-flash-high
+    provider: omniroute
+    model: agy/gemini-3.8-flash-{{ 'high' if agent.compress_at is defined else 'medium' }}
     reasoning_effort: {{ 'high' if agent.compress_at is defined else 'medium' }}
   title_generation:
-    provider: cpa-gemini
-    model: gemini-3.8-flash-high
-    reasoning_effort: low
+    provider: omniroute
+    model: agy/gemini-3.8-flash-low
   vision:
-    provider: cpa-gemini
-    model: gemini-3.8-flash-high
+    provider: omniroute
+    model: agy/gemini-3.8-flash-medium
     reasoning_effort: medium
 {% if not agent.bare | default(false) %}
 # Hermes takes the lower of the window fraction and the token cap. Leave 20% headroom
@@ -84,10 +84,10 @@ compression:
 {% endif %}
   threshold_tokens: {{ agent.compress_at | default(200000) }}
 # Subagents (delegate_task) only research, which the prompt says to check, not trust: Gemini Flash
-# high. A child pinned to a model gets no fallback unless it is listed here.
+# high, its level in the id. A child pinned to a model gets no fallback unless it is listed here.
 delegation:
-  provider: custom:cpa-gemini
-  model: gemini-3.8-flash-high
+  provider: custom:omniroute
+  model: agy/gemini-3.8-flash-high
   reasoning_effort: high
 {% if agent.fallback | default(true) %}
   fallback_providers:
@@ -208,10 +208,10 @@ agent:
 {% else %}
   disabled_toolsets: [computer_use, connections, image_gen, tts]
 {% endif %}
-  # Gemini Flash at the level in its id; a chat's /reasoning still comes first.
+  # Each Gemini id at the level in its name; a chat's /reasoning still comes first.
   reasoning_overrides:
 {% for base in hermes_models if base.startswith('agy/') and base.rsplit('-', 1)[-1] in ['low', 'medium', 'high'] %}
-    {{ base.split('/', 1)[1] }}: {{ base.rsplit('-', 1)[-1] }}
+    {{ base }}: {{ base.rsplit('-', 1)[-1] }}
 {% endfor %}
   system_prompt: |
     Luôn trả lời bằng tiếng Việt có dấu, kể cả khi người dùng viết không dấu hoặc bằng tiếng Anh.
@@ -243,7 +243,7 @@ agent:
     Claude Code CLI (`claude`; bun và claude cài trong ~/.bun, lệnh ở /opt/data/.local/bin; cập nhật bằng `bun add -g --trust @anthropic-ai/claude-code@latest`, không dùng npm): cấu hình ghim ở /etc/claude-code/managed-settings.json (vps-deploy, chỉ đọc, thắng mọi settings khác) chạy Claude qua CLIProxyAPI bằng `$CPA_CLI_KEY` (client key riêng của Claude Code và OpenCode). Model Claude như /model ({{ hermes_models | select('match', 'cc/') | map('regex_replace', '^cc/', '') | join(', ') }}), id gốc không đuôi mức; mức suy nghĩ chọn bằng `--effort low|medium|high|xhigh|max`; mặc định claude-opus-5-5 mức high; mọi subagent của nó (Explore, Plan…) chạy claude-haiku-5-5 và chỉ để tìm hiểu. Không in, ghi ra file hay chuyển key này đi. Lệnh Claude Code chạy không qua approvals của Hermes: chạy trong thư mục repo, luôn có `--max-turns`, và `--allowedTools` vừa đủ cho việc trừ khi chạy `--permission-mode plan` (chỉ đọc); không dùng `--dangerously-skip-permissions` trừ khi chủ bảo.
 {% endif %}
 {% if agent.opencode | default(false) %}
-    OpenCode CLI (`opencode`; cài trong ~/.bun như claude, cập nhật bằng `bun add -g --trust @opencode/cli@latest`): cấu hình ghim ở /etc/opencode/opencode.json (vps-deploy, chỉ đọc, thắng mọi config khác) chạy mọi model qua CLIProxyAPI bằng `$CPA_CLI_KEY` (không in, ghi ra file hay chuyển key này đi), chỉ có các model của /model, mang tiền tố cc/ (Claude), cx/ (GPT), agy/ (Gemini) ({{ hermes_models | join(', ') }}); mức suy nghĩ ghi ở đuôi id: Claude và GPT -low, -high, -xhigh, -max (vd cc/claude-opus-5-5-high; id không đuôi chạy medium), Gemini đổi đuôi -high thành -medium hay -low (agy/gemini-3.8-flash-low); `opencode models --standalone` liệt kê đủ; mặc định cc/claude-opus-5-5-high. Subagent duy nhất của nó là explore (chỉ đọc, agy/gemini-3.8-flash-high). Một việc: `opencode run --standalone --auto -m <id> [-f <file>] "<việc>"` trong thư mục repo (`--auto` tự duyệt mọi thứ không bị cấm, lệnh của nó không qua approvals của Hermes; `-c` hay `-s <session>` làm tiếp phiên trước).
+    OpenCode CLI (`opencode`; cài trong ~/.bun như claude, cập nhật bằng `bun add -g --trust @opencode/cli@latest`): cấu hình ghim ở /etc/opencode/opencode.json (vps-deploy, chỉ đọc, thắng mọi config khác) chạy Claude và GPT qua CLIProxyAPI bằng `$CPA_CLI_KEY`, Gemini qua OmniRoute bằng `$OMNIROUTE_OPENCODE_KEY` (key `hermes-opencode`; không in, ghi ra file hay chuyển hai key này đi), chỉ có các model của /model, mang tiền tố cc/ (Claude), cx/ (GPT), agy/ (Gemini) ({{ hermes_models | join(', ') }}); với Claude và GPT, mức suy nghĩ ghi ở đuôi id: -low, -high, -xhigh, -max (vd cc/claude-opus-5-5-high; id không đuôi chạy medium), Gemini mang sẵn mức trong id; `opencode models --standalone` liệt kê đủ; mặc định cc/claude-opus-5-5-high. Subagent duy nhất của nó là explore (chỉ đọc, agy/gemini-3.8-flash-high). Một việc: `opencode run --standalone --auto -m <id> [-f <file>] "<việc>"` trong thư mục repo (`--auto` tự duyệt mọi thứ không bị cấm, lệnh của nó không qua approvals của Hermes; `-c` hay `-s <session>` làm tiếp phiên trước).
     Việc code lớn, hoặc khi chủ bảo "plan rồi làm": (1) Claude Code khám phá kiến trúc và lập plan, không sửa code: `claude -p --permission-mode plan --model <id> --max-turns 40 "<việc>. Khám phá phần kiến trúc liên quan rồi viết plan: file nào, đổi gì, kiểm tra thế nào"` trong thư mục repo; plan là file mới nhất trong ~/.claude/plans: chép nó sang /opt/data/workspace/plans/<repo>-<việc>.md, gửi chủ tóm tắt (kèm file nếu dài) và chờ chủ đồng ý hay sửa. (2) Trên một nhánh mới, OpenCode làm theo plan: `opencode run --standalone --auto -m <id> -f <file plan> "Làm đúng theo plan đính kèm, chạy các kiểm tra plan nêu, báo file đã sửa và kết quả"`. (3) Tự đọc diff, chạy test, rồi commit và mở pull request. Cả hai bước mặc định Opus 5-5 mức high; chủ nêu model và mức cho bước nào thì dùng đúng như vậy (vd "plan bằng fable xhigh, làm bằng gpt 6.2 sol high": `claude … --model claude-fable-5-2 --effort xhigh`, rồi `opencode run … -m cx/gpt-6.2-sol-high`).
 {% endif %}
 {% if agent.boss | default(false) %}
