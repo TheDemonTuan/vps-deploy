@@ -63,6 +63,11 @@ services:
       # ~/.bun/install/cache and ~/.npm, would go into every nightly backup).
       BUN_INSTALL_CACHE_DIR: /opt/data/home/.cache/bun
       npm_config_cache: /opt/data/home/.cache/npm
+{% if agent.web is defined %}
+      # The managed notify-telegram hook (config.yaml.j2) runs in every profile without a TTY consent
+      # prompt. Not `gateway run --accept-hooks`: s6 starts the gateway itself, without the CMD's flags.
+      HERMES_ACCEPT_HOOKS: "1"
+{% endif %}
 {% if agent.github | default(false) %}
       # git over HTTPS to GitHub as the App tdt-hermes (installation on the owner's repos except
       # OmniRoute): `gh-token` (gh-token.py) mints its hour-long token from github-app.pem in the
@@ -126,8 +131,6 @@ services:
     depends_on: [{{ agent.name }}-bot-api]
 {% endif %}
 {% if agent.web is defined %}
-    # --accept-hooks: the managed notify-telegram hook runs without a TTY consent prompt.
-    command: [gateway, run, --accept-hooks]
     # Its own network keeps the default route; the internal <agent>-web is Traefik's way in.
     networks:
       {{ agent.name }}: {gw_priority: 1}

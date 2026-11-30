@@ -371,8 +371,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
   agent's own network keeps its default route and the egress guard. When a Webapp session waits
   for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
-  (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted by
-  `gateway run --accept-hooks`) says so in the bot's Telegram chat with the redacted prompt; the
+  (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted in
+  every profile by `HERMES_ACCEPT_HOOKS=1`) says so in the bot's Telegram chat with the redacted prompt; the
   answer is given in the Webapp. A conversation listed under TELEGRAM in the Webapp is the
   Telegram chat itself: what is typed there runs in it, and its questions and approvals show in
   both places, with buttons in Telegram, answerable from either (`/handoff telegram` moves a
