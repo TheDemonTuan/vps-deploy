@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Key scope</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+  body { margin: 0; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; opacity: .8; }
+  code, .key { font-family: ui-monospace, monospace; }
+  button { font: inherit; padding: 4px 10px; cursor: pointer; }
+  input[type=text], input[type=search], input[type=password] { font: inherit; padding: 4px 6px; box-sizing: border-box; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; position: sticky; top: 0; padding: 6px 0; background: Canvas; z-index: 1; }
+  #status { margin-left: 4px; }
+  #status.ok { color: #1a7f37; } #status.warn { color: #9a6700; } #status.err { color: #cf222e; white-space: pre-line; }
+  .card { border: 1px solid #8884; border-radius: 8px; padding: 12px; margin: 0 0 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .row .grow { flex: 1; min-width: 260px; }
+  fieldset { border: 1px solid #8883; border-radius: 6px; margin: 8px 0 0; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 12px; max-height: 240px; overflow: auto; margin: 6px 0; }
+  .opts label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .off { opacity: .45; }
+  .danger { margin-left: auto; }
+  #login label { display: block; margin-bottom: 8px; }
+  #login-error { color: #cf222e; }
+</style>
+</head>
+<body>
+<h1>Key scope</h1>
+<p>Mỗi key ở đây chỉ dùng được các model và tài khoản đã chọn. Client gọi <code id="base"></code> với key trong header
+  <code>Authorization: Bearer …</code>. Đừng thêm key này vào <code>access.api-keys</code>: ở đó nó dùng được mọi thứ.</p>
+
+<form id="login" hidden>
+  <label>Management key (mật khẩu đăng nhập panel)
+    <input type="password" id="mkey" autocomplete="current-password" required></label>
+  <button>Mở</button> <span id="login-error" role="alert"></span>
+</form>
+
+<main id="app" hidden>
+  <div class="bar">
+    <button type="button" id="add">+ Thêm key</button>
+    <button type="button" id="save"><b>Lưu</b></button>
+    <button type="button" id="reload">Tải lại</button>
+    <button type="button" id="lock">Khóa</button>
+    <span id="status" role="status"></span>
+  </div>
+  <div id="keys"></div>
+</main>
+
+<template id="card">
+  <section class="card">
+    <div class="row">
+      <label>Tên <input type="text" data-f="name" placeholder="vd: friend" required></label>
+      <label class="grow">Key <input type="text" class="key grow" data-f="key" spellcheck="false" autocomplete="off" style="width:100%"></label>
+      <button type="button" data-f="new">Tạo key mới</button>
+      <button type="button" data-f="copy">Copy</button>
+      <button type="button" class="danger" data-f="remove">Xóa key</button>
+    </div>
+    <fieldset data-f="models"><legend>Model được dùng</legend>
+      <label><input type="checkbox" data-all> Tất cả model (*)</label>
+      <input type="search" data-filter placeholder="Lọc…">
+      <div class="opts" data-opts></div>
+      <label>Mẫu khác, cách nhau bởi dấu phẩy (* và ?) <input type="text" data-extra placeholder="vd: gpt-5*, claude-*" size="40"></label>
+    </fieldset>
+    <fieldset data-f="auths"><legend>Tài khoản được dùng</legend>
+      <label><input type="checkbox" data-all> Tất cả tài khoản (*)</label>
+      <input type="search" data-filter placeholder="Lọc…">
+      <div class="opts" data-opts></div>
+      <label>Mẫu khác, cách nhau bởi dấu phẩy (* và ?) <input type="text" data-extra placeholder="vd: codex-*" size="40"></label>
+    </fieldset>
+  </section>
+</template>
+
+<script>
+'use strict';
+const API = '/v8/management', PLUGIN = 'tdt-key-scope', STORE = PLUGIN + ':management-key';
+const $ = (id) => document.getElementById(id);
+let token = sessionStorage.getItem(STORE) || '';
+let etag = '', current = {}, accounts = [], models = [];
+
+// The API host of this panel host (cpa-n3.… -> cpa-n3-api.…), else this origin.
+$('base').textContent = (/^cpa-[^.]+\./.test(location.host)
+  ? location.protocol + '//' + location.host.replace(/^(cpa-[^.]+)\./, '$1-api.') : location.origin) + '/v1';
+
+function status(text, kind = '') { const s = $('status'); s.textContent = text; s.className = kind; }
+
+async function api(path, init = {}) {
+  const res = await fetch(API + path, { ...init, headers: { ...init.headers, Authorization: 'Bearer ' + token } });
+  if (res.status === 401) { forget(); throw new Error('Management key sai.'); }
+  if (res.status === 409 || res.status === 412) throw new Error('Cấu hình vừa bị sửa ở nơi khác: bấm “Tải lại” rồi sửa lại.');
+  if (!res.ok) throw new Error(`${init.method || 'GET'} ${path}: ${res.status} ${(await res.text()).slice(0, 300)}`);
+  return res;
+}
+
+function forget() {
+  token = ''; sessionStorage.removeItem(STORE);
+  $('app').hidden = true; $('login').hidden = false; $('mkey').focus();
+}
+
+async function load() {
+  status('Đang tải…');
+  const res = await api(`/config/plugins/configs/${PLUGIN}`);
+  etag = res.headers.get('ETag') || '';
+  current = (await res.json()) || {};
+  const files = (await (await api('/credentials')).json()).files || [];
+  // Never shown: `account`, which holds the secret of an API-key credential.
+  accounts = files.filter((f) => f.id).map((f) => ({
+    id: f.id, disabled: !!f.disabled,
+    text: [f.provider || f.type, f.email || f.label || f.name || f.id].filter(Boolean).join(' · '),
+  })).sort((a, b) => a.text.localeCompare(b.text));
+  const lists = await Promise.all(accounts.map((a) =>
+    api(`/credentials/models?name=${encodeURIComponent(a.id)}`).then((r) => r.json()).catch(() => ({}))));
+  models = [...new Set(lists.flatMap((l) => (l.models || []).map((m) => m.id).filter(Boolean)))].sort();
+  $('keys').replaceChildren(...(Array.isArray(current.keys) ? current.keys : []).map(card));
+  $('login').hidden = true; $('app').hidden = false;
+  status($('keys').children.length ? '' : 'Chưa có key nào: bấm “+ Thêm key”.');
+}
+
+function newKey() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = 'sk-';
+  while (out.length < 51) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(64))) {
+      if (byte < 248 && out.length < 51) out += chars[byte % 62]; // 248 = 4*62: no modulo bias
+    }
+  }
+  return out;
+}
+
+function picker(box, options, patterns, noun) {
+  const all = box.querySelector('[data-all]'), opts = box.querySelector('[data-opts]');
+  const extra = box.querySelector('[data-extra]'), filter = box.querySelector('[data-filter]');
+  const known = new Set(options.map((o) => o.value));
+  all.checked = patterns.includes('*');
+  extra.value = patterns.filter((p) => p !== '*' && !known.has(p)).join(', ');
+  opts.replaceChildren(...options.map((o) => {
+    const label = document.createElement('label'), input = document.createElement('input');
+    input.type = 'checkbox'; input.value = o.value; input.checked = patterns.includes(o.value);
+    label.title = o.title || o.text;
+    label.append(input, ' ' + o.text);
+    return label;
+  }));
+  if (!options.length) opts.textContent = `Chưa thấy ${noun} nào trong CPA: dùng ô “Mẫu khác”.`;
+  filter.hidden = options.length < 8;
+  filter.oninput = () => {
+    const word = filter.value.trim().toLowerCase();
+    for (const label of opts.querySelectorAll('label')) label.hidden = !label.title.toLowerCase().includes(word);
+  };
+  const sync = () => {
+    opts.classList.toggle('off', all.checked); extra.disabled = all.checked;
+    for (const input of opts.querySelectorAll('input')) input.disabled = all.checked;
+  };
+  all.onchange = sync; sync();
+}
+
+function patterns(box) {
+  if (box.querySelector('[data-all]').checked) return ['*'];
+  const picked = [...box.querySelectorAll('[data-opts] input:checked')].map((i) => i.value);
+  const extra = box.querySelector('[data-extra]').value.split(',').map((s) => s.trim()).filter(Boolean);
+  return [...new Set([...picked, ...extra])];
+}
+
+function card(policy) {
+  const node = $('card').content.firstElementChild.cloneNode(true);
+  const q = (name) => node.querySelector(`[data-f="${name}"]`);
+  q('name').value = policy.name || '';
+  q('key').value = policy.key || '';
+  picker(q('models'), models.map((m) => ({ value: m, text: m })), policy.models || [], 'model');
+  picker(q('auths'), accounts.map((a) => ({ value: a.id, text: a.text + (a.disabled ? ' (đang tắt)' : ''), title: a.text + ' — ' + a.id })),
+    policy.auths || [], 'tài khoản');
+  q('new').onclick = () => { q('key').value = newKey(); changed(); };
+  q('copy').onclick = () => navigator.clipboard.writeText(q('key').value)
+    .then(() => status('Đã copy key.', 'ok'), () => { q('key').select(); status('Bấm Ctrl+C để copy.'); });
+  q('remove').onclick = () => { if (confirm(`Xóa key “${q('name').value || 'chưa đặt tên'}”? Client đang dùng nó sẽ bị chặn sau khi Lưu.`)) { node.remove(); changed(); } };
+  return node;
+}
+
+function changed() { status('Chưa lưu.', 'warn'); }
+
+// Every value a config subtree holds, at any depth (access.api-keys entries are strings or objects).
+const values = (v) => Array.isArray(v) ? v.flatMap(values) : v && typeof v === 'object' ? Object.values(v).flatMap(values) : [v];
+
+// The plugin's own rules (scope.go parsePolicies): one broken entry stops every restricted key.
+async function save() {
+  const open = new Set(values(await api('/config/access/api-keys').then((r) => r.json()).catch(() => [])));
+  const keys = [], seen = new Set(), problems = [];
+  for (const node of $('keys').children) {
+    const q = (name) => node.querySelector(`[data-f="${name}"]`);
+    const policy = { name: q('name').value.trim(), key: q('key').value.trim(), models: patterns(q('models')), auths: patterns(q('auths')) };
+    const label = policy.name || `Key thứ ${keys.length + 1}`;
+    if (!policy.name) problems.push(`${label}: cần tên.`);
+    if (policy.key.length < 32 || /\s/.test(policy.key)) problems.push(`${label}: key cần ít nhất 32 ký tự, không có khoảng trắng.`);
+    else if (seen.has(policy.key)) problems.push(`${label}: trùng key với một key khác.`);
+    else if (open.has(policy.key)) problems.push(`${label}: key này đang ở access.api-keys (không bị giới hạn): tạo key mới.`);
+    seen.add(policy.key);
+    if (!policy.models.length) problems.push(`${label}: chọn ít nhất một model.`);
+    if (!policy.auths.length) problems.push(`${label}: chọn ít nhất một tài khoản.`);
+    for (const p of [...policy.models, ...policy.auths]) if (/[[\]\\]/.test(p)) problems.push(`${label}: “${p}”: chỉ dùng được * và ?.`);
+    keys.push(policy);
+  }
+  if (problems.length) { status(problems.join('\n'), 'err'); return; }
+  status('Đang lưu…');
+  await api(`/config/plugins/configs/${PLUGIN}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...(etag && { 'If-Match': etag }) },
+    body: JSON.stringify({ ...current, keys }),
+  });
+  await load();
+  status('Đã lưu: CPA áp dụng sau vài giây.', 'ok');
+}
+
+const guard = (fn) => () => fn().catch((err) => status(err.message, 'err'));
+$('add').onclick = () => {
+  $('keys').append(card({ key: newKey(), models: [], auths: [] }));
+  $('keys').lastElementChild.querySelector('[data-f="name"]').focus();
+  changed();
+};
+$('save').onclick = guard(save);
+$('reload').onclick = guard(load);
+$('lock').onclick = forget;
+$('keys').addEventListener('input', changed);
+$('keys').addEventListener('change', changed);
+$('login').addEventListener('submit', (event) => {
+  event.preventDefault();
+  token = $('mkey').value.trim(); $('mkey').value = ''; $('login-error').textContent = '';
+  load().then(() => sessionStorage.setItem(STORE, token), (err) => { $('login-error').textContent = err.message; });
+});
+if (token) load().catch((err) => { forget(); $('login-error').textContent = err.message; }); else forget();
+</script>
+</body>
+</html>

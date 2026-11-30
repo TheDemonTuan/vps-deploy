@@ -654,13 +654,15 @@ agents on n2, n3 for those on n3 and n4. Each node has its own accounts, keys an
   `hermes`, `hermes-video`, `hermes-anhthu`), `hermes`' CLIs another on n3 (`CPA_CLI_KEY`);
   deleting one cuts that agent off.
 - **Restricted keys** (plugin `tdt-key-scope`, `platform/cliproxyapi/key-scope`, built on the
-  node by the role): in the panel's Config, one entry per key under
-  `plugins.configs.tdt-key-scope.keys`:
+  node by the role): the panel's **Key scope** page (plugin menu; it asks for the panel's key
+  once per tab) adds, removes and edits them: name, key ("Tạo key mới" makes one), the models
+  and the accounts it may use, picked from what CPA serves, or `*`/`?` patterns. It stores them in
+  `plugins.configs.tdt-key-scope.keys`, the same list the panel's Config shows:
   ```yaml
   - name: friend
     key: sk-…                                   # 32+ characters, never also in access.api-keys
     models: [claude-sonnet-5-5, "gpt-5*"]       # as /v1/models names them; "*": all
-    auths: [claude-…@gmail.com.json, "codex-*"] # auth file names in the panel; "*": all
+    auths: [claude-…@gmail.com.json, "codex-*"] # credential IDs (auth file names); "*": all
   ```
   Its `/v1/models` and `/v1beta/models` list only those models, other models answer 403, and
   CPA picks only among those accounts (403 when none of them serves the model). It reaches the
