@@ -84,7 +84,7 @@ case ${1:-} in
     (( now > newest )) || { echo "clock behind the newest epoch ($newest)" >&2; exit 1; }
     systemctl disable --now cliproxyapi-home-tunnel.service 2>/dev/null || true
     copy --profile replica down
-    install -d -o 10011 -g 10011 -m 0700 "$data"
+    install -d -o 10011 -g 10011 -m 0750 "$data"  # 0750: see the cliproxyapi role (its copy's ACL)
     if [ -n "$(find "$data" -maxdepth 1 -name 'home.db*' -print -quit)" ]; then
       aside=$(mktemp -d "$data/fenced-$(date -u +%Y%m%dT%H%M%SZ)-XXXX")
       find "$data" -maxdepth 1 -name 'home.db*' -exec mv -t "$aside" {} +

@@ -684,7 +684,7 @@ the client API itself, with every account; nothing is signed in twice.
   release lets compaction through itself.
 - **Usage and quotas**: the panel (Usage & Requests, Upstream quotas); logs are the containers'
   (`cliproxyapi`, `cliproxyapi-home`, in VictoriaLogs).
-- **Files**: n1 `/var/lib/cliproxyapi-home/` (uid 10011, 0700): `home.db` (everything), `auths/`,
+- **Files**: n1 `/var/lib/cliproxyapi-home/` (uid 10011, 0750): `home.db` (everything), `auths/`,
   `logs/`; each node's `/var/lib/cliproxyapi/` (uid 10010, 0700): its client certificate, `logs/`.
 - **Home's copy**: Litestream (`home/litestream.yml`, profile `primary`, container
   `litestream-cliproxyapi-home`) writes every change of `home.db` within about a second to
