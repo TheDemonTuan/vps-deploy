@@ -497,6 +497,12 @@
 # directory already shows the new config.yaml. A changed single-file mount (UI strings, patches, render,
 # notify, gh-token, boss, ops, Claude Code and OpenCode settings) needs the container restarted: drain.sh stop holds the gateway down once
 # idle first (30 minutes at most).
+# The agent this run comes from (ops ansible: its boss key logs in as hermes-ops) is not drained here: its
+# turn waits for this run. It is only marked ("later") and restarts at the end of the role (drain.sh later).
+- name: The agent running this deploy, if it runs here
+  ansible.builtin.set_fact:
+    hermes_self: "{{ hermes_boss_agent if ansible_user | default('') == 'hermes-ops' and inventory_hostname == hermes_boss_host else '' }}"
+
 - name: Restart agents, once idle, whose managed settings, UI strings or commands changed
   vars:
     hermes_recreate: >-
@@ -510,7 +516,9 @@
       or (hermes_claude_settings.changed and item.agent.claude_code | default(false))
       or (hermes_opencode_settings.changed and item.agent.opencode | default(false)) }}
   ansible.builtin.shell: |
-    {% if hermes_recreate | bool %}
+    {% if item.agent.name == hermes_self %}
+    echo later
+    {% elif hermes_recreate | bool %}
     ./drain.sh stop {{ item.agent.name }}
     docker restart {{ item.agent.name }}
     {% else %}
@@ -565,26 +573,36 @@
   changed_when: "'created' in hermes_bare.stdout"
 
 # compose up recreates an agent whose service changed (compose.yml.j2, its image): it finishes its
-# work first, like a restart above.
+# work first, like a restart above. The agent running this deploy: at the end of the role instead.
 - name: Agents about to be recreated stop once idle
   ansible.builtin.shell: |
     want=$(docker compose config --hash {{ item.name }}) && want=${want#* }
     have=$(docker container inspect -f '{% raw %}{{index .Config.Labels "com.docker.compose.config-hash"}}{% endraw %}' {{ item.name }} 2>/dev/null) || exit 0
     [ "$want" = "$have" ] && exit 0
+    {% if item.name == hermes_self %}
+    echo later
+    {% else %}
     ./drain.sh stop {{ item.name }} && echo drained
+    {% endif %}
   args:
     chdir: /opt/platform/hermes
   loop: "{{ hermes_agents }}"
   loop_control:
     label: "{{ item.name }}"
   register: hermes_drain
-  changed_when: "'drained' in hermes_drain.stdout"
+  changed_when: hermes_drain.stdout | length > 0
 
-# An agent moved to another node is removed here; its volume stays until removed by hand.
+# An agent moved to another node is removed here; its volume stays until removed by hand. Every
+# service but the agent running this deploy (Compose keeps an unselected service, not an orphan).
 - name: Hermes containers
-  ansible.builtin.command: docker compose up -d --remove-orphans
+  ansible.builtin.shell: |
+    set -euo pipefail
+    services={% if hermes_self %}$(docker compose config --services | grep -vxF {{ hermes_self }}){% endif %}
+
+    docker compose up -d --remove-orphans $services
   args:
     chdir: /opt/platform/hermes
+    executable: /bin/bash
   register: hermes_up
   changed_when: hermes_up.stderr is search('Creat|Recreat|Start')
 
@@ -688,13 +706,6 @@
   register: hermes_menu
   changed_when: "'set' in hermes_menu.stdout"
 
-- name: Restart agents, once idle, whose menu, reasoning level, model, profiles or profile secrets were just written
-  ansible.builtin.command: ./drain.sh restart {{ item }}
-  args:
-    chdir: /opt/platform/hermes
-  loop: "{{ (hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results) | selectattr('changed') | map(attribute='item.0.name') | unique }}"
-  changed_when: true
-
 # The chat's menu button opens the Webapp inside Telegram (a Mini App: the same sign-in), for what has
 # no command there (cron, config, files, logs, plugins); commands still list on "/".
 - name: Telegram menu button opens the Webapp (web agents)
@@ -714,3 +725,16 @@
   register: hermes_menu_button
   changed_when: "'set' in hermes_menu_button.stdout"
   no_log: true
+
+# Last: the agent running this deploy ("later" above) restarts or is recreated by a systemd unit once
+# this run has returned and its turn has ended (drain.sh later), not mid-run.
+- name: Restart agents, once idle, whose menu, reasoning level, model, profiles or profile secrets were just written, and the agent running this deploy
+  ansible.builtin.command: ./drain.sh {{ 'later' if item == hermes_self else 'restart' }} {{ item }}
+  args:
+    chdir: /opt/platform/hermes
+  loop: >-
+    {{ ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results)
+    | selectattr('changed') | map(attribute='item.0.name') | list
+    + hermes_restart.results | selectattr('changed') | map(attribute='item.agent.name') | select('equalto', hermes_self) | list
+    + hermes_drain.results | selectattr('changed') | map(attribute='item.name') | select('equalto', hermes_self) | list) | unique }}
+  changed_when: true

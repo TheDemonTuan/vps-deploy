@@ -574,7 +574,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   its home chat only reads "restarting to apply an update". A changed script, UI strings file or
   compose service needs the container restarted or recreated: its gateway is held down once idle
   first (`drain.sh stop`, s6 run-once; 30 minutes at most, then the work is cut off). A plain
-  `docker restart` or a reboot still cuts off running work.
+  `docker restart` or a reboot still cuts off running work. The agent running the deploy itself
+  (`ops ansible` from the boss) is neither drained nor recreated mid-run: its turn waits for the
+  run. The role ends with `drain.sh later`, a systemd unit (`hermes-drain-<agent>`, in the journal)
+  that does it once the run has returned and that turn has ended.
 - Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_CPA_API_KEY` (a client key of its own in
