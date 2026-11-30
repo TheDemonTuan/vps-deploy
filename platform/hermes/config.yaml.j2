@@ -197,9 +197,11 @@ display:
   platforms:
     telegram:
       tool_progress: all
-      # Every agent: each tool call (not "new": one line per run of the same tool) in its own message
-      # below the notices, its command's first 200 characters (40 by default); deleted once the reply lands.
-      tool_progress_grouping: separate
+      # Every agent: each tool call (not "new": one line per run of the same tool), its command's first
+      # 200 characters (40 by default), as a line in ONE message edited in place; a new one starts below
+      # each mid-turn reply, approval or clarify question (patches/gateway/run_turn_runner.py); all
+      # deleted once the reply lands.
+      tool_progress_grouping: accumulate
       tool_preview_length: 200
       cleanup_progress: true
       busy_ack_detail: true

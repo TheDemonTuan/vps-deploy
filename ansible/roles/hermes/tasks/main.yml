@@ -380,7 +380,7 @@
   ansible.builtin.command:
     argv: [docker, run, --rm, --network, none, --entrypoint, sha256sum, "{{ hermes_image }}",
            /opt/hermes/agent/side_question.py, /opt/hermes/gateway/session_tui_side.py,
-           /opt/hermes/gateway/session_commands.py]
+           /opt/hermes/gateway/session_commands.py, /opt/hermes/gateway/run_turn_runner.py]
   vars:
     hermes_image: "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/compose.yml.j2') | regex_search('nousresearch/hermes-agent:\\S+') }}"
   register: hermes_upstream
@@ -390,7 +390,8 @@
     hermes_upstream.rc != 0 or hermes_upstream.stdout_lines | map('split') | map('first') | list
     != ['e66889426d150161190dc83a2f25ee556f8ff5bbe22386cd5a487f6789405bd7',
         '3d55318097212038fcf18306edcbef0263f9b9bfb7c54c940b2cfbdcf530ba50',
-        'dbba646d4a23da07aef41dfe1c1c45599b4351153bf913bf3718d99f09388eed']
+        'dbba646d4a23da07aef41dfe1c1c45599b4351153bf913bf3718d99f09388eed',
+        '3843440af2cd02c925e6adebd093090d35dbec5df79d8bb627d4f60960da2c97']
 
 - name: Hermes patches
   ansible.builtin.copy:
