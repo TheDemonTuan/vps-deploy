@@ -4,7 +4,7 @@ This directory declares the Cloudflare infrastructure for `vps-deploy` using Ope
 
 ## What OpenTofu Owns
 
-- **DNS Records**: All 28 authoritative DNS records across `thedemontuan.dev` and `tuannguyenviet.site` (apex CNAMEs, per-node origin CNAMEs `<id>-origin.<zone>`, app CNAMEs, MX email routing, verification TXT, DKIM, SPF, and status and office AAAA).
+- **DNS Records**: All 27 authoritative DNS records across `thedemontuan.dev` and `tuannguyenviet.site` (apex CNAMEs, per-node origin CNAMEs `<id>-origin.<zone>`, app CNAMEs, MX email routing, verification TXT, DKIM, SPF, and status AAAA).
 - **Zero Trust Cloudflared Tunnels**: Tunnels (`shared-edge-vps` for n1, `shared-edge-vps-n2` for n2, and `shared-edge-<host>` for any new nodes) and their complete ingress configurations.
 - **Zero Trust Access Applications**: 4 production Access applications and their attached policies:
   - `Fleet Monitor (Grafana)`
@@ -20,7 +20,7 @@ This directory declares the Cloudflare infrastructure for `vps-deploy` using Ope
 ### What is Left Unmanaged
 
 - **Foreign Resources**: External tunnels (`tern-local-8377`), Warp applications (`Warp Login App`), and desktop session apps (`Tern Remote`, `Messenger AI ...`) belonging to other workstations.
-- **Worker Scripts and Dynamic Routes**: Worker source code and bindings for `edge-lb`, `acb-web`, `uptimeflare` and `ai-office` stay managed by their CI deployment scripts (`edge_lb.py`, `deploy.py`, `release-frontend.py`, `ai_office.py`). `edge_lb.py` adds Worker routes dynamically only after origin health responds.
+- **Worker Scripts and Dynamic Routes**: Worker source code and bindings for `edge-lb`, `acb-web`, and `uptimeflare` stay managed by their CI deployment scripts (`edge_lb.py`, `deploy.py`, `release-frontend.py`). `edge_lb.py` adds Worker routes dynamically only after origin health responds.
 - **Cache Rulesets**: `http_request_cache_settings` phase entrypoints require `Zone -> Cache Rules -> Edit` permission which was not included in the existing local `edge-waf` token.
 
 ---
