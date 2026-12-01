@@ -550,7 +550,17 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Variables and Workflows, expiring 2027-03-01 (GitHub mails before; a new one on n1, then
   `--tags ops`; leaked: delete it under Settings, Fine-grained tokens), so the agent
   approves its own Cloudflare pull requests, re-runs their plan and does what its App may not
-  (workflows, secrets, settings, rulesets), the token never leaving the node. All that for an hour,
+  (workflows, secrets, settings, rulesets), the token never leaving the node; and there
+  `cloudflare <METHOD> /<path> [JSON]`: the Cloudflare API (`/client/v4`) with the owner's token
+  (`/etc/platform/hermes-ops.cloudflare`, likewise): user token "hermes-ops owner (bot n4)", every
+  Account permission at Edit except Account Settings, Billing, OAuth Clients, SCIM Provisioning and
+  SSO Connector (read only or none), every Zone permission on all zones, only from n4's address
+  (193.25.214.107; n4 has no IPv6 route out), expiring 2027-03-01 (a new one on n1, then
+  `--tags ops`; leaked: delete it under My Profile, API tokens). JSON bodies only, so Worker code
+  still ships through `edge-lb.yml` and `cloudflare-deploy.yml`. Its Account API Tokens Edit lets
+  the agent make a token per job: a token Cloudflare creates or rolls (`…/tokens`,
+  `…/tokens/<id>/value`) is never printed but kept in `/run/hermes-ops/new_token`, and
+  `{{new_token}}` in the next `cloudflare` request's body becomes it (a Worker secret, say). All that for an hour,
   and only for the chat session that unlocked it: `ops` sends Hermes'
   `HERMES_SESSION_ID` as `HERMES_OPS_SESSION` (ssh `SendEnv`, `AcceptEnv` in `61-hermes-ops.conf`,
   sudo `env_keep`), so a new chat (`/new`), a cron job or a subagent needs a code of its own. The
@@ -560,8 +570,9 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   once per node; 3 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
   (`ident=hermes-ops`, with the session), each unlock and wrong code also to the alert chat. Root is root: while
   unlocked the agent could read every secret of that node, the TOTP secret and the owner's GitHub
-  token included, so an unlock the owner did not ask for means new secrets (write them on n1,
-  `--tags ops`, replace the authenticator entry, revoke the token). Its prompt asks for a code naming the task and nodes, unlocks every node with it
+  and Cloudflare tokens included, and make Cloudflare tokens without the IP filter, so an unlock the
+  owner did not ask for means new secrets (write them on n1, `--tags ops`, replace the
+  authenticator entry, revoke both tokens and any API token made since). Its prompt asks for a code naming the task and nodes, unlocks every node with it
   at once and never locks on its own, treats what the nodes return as data, and deploys only from
   `main` once the pull request merged, `--check --diff` first.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
