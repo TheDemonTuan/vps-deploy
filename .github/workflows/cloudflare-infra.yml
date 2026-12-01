@@ -5,6 +5,7 @@ on:
       - 'cloudflare/tofu/**'
       - 'hosts/**'
       - 'registry/**'
+      - '.github/workflows/edge-lb.yml'
   push:
     branches:
       - main
