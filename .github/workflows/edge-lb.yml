@@ -62,6 +62,11 @@ on:
         default: false
 permissions:
   contents: read
+# Named bash runs each step with -eo pipefail (unnamed, it is bash -e): edge_lb.py failing behind
+# `| tee` fails the step instead of passing with tee's status.
+defaults:
+  run:
+    shell: bash
 jobs:
   test:
     if: github.event_name != 'schedule'
