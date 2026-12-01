@@ -1,9 +1,11 @@
 [Unit]
-Description=Hold or follow the fleet's CrowdSec LAPI as the edge lease says (platform/crowdsec/lapi.sh)
-After=docker.service crowdsec.service
-Requires=docker.service
+Description=Hold the fleet's CrowdSec LAPI on the PostgreSQL leader, or reach it from here (platform/crowdsec/lapi.sh)
+After=docker.service
 
 [Service]
 Type=oneshot
 ExecStart=/opt/platform/crowdsec/lapi.sh reconcile
 TimeoutStartSec=300
+# Every 5 s: the journal keeps what lapi.sh says (a move, a failure), not each run's start and end.
+SyslogLevel=notice
+LogLevelMax=notice

@@ -1,0 +1,14 @@
+# /etc/ssh/sshd_config.d/61-cpa-home.conf on each of cliproxyapi_homes (root 0600, ansible/).
+# The CLIProxyAPI nodes' cliproxyapi-home-tunnel-{{ edge_id }}.service (and the other Homes' fallbacks)
+# forward to this node's Home here: nothing else.
+Match User cpa-home
+    AuthorizedKeysFile /etc/ssh/cpa-home.keys
+    AllowTcpForwarding local
+    PermitOpen 172.31.246.1:{{ 8327 + cliproxyapi_homes.index(inventory_hostname) }}
+    PermitListen none
+    ForceCommand /sbin/nologin
+    AllowAgentForwarding no
+    AllowStreamLocalForwarding no
+    PermitTunnel no
+    PermitTTY no
+    X11Forwarding no

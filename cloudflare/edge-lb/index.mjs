@@ -614,7 +614,6 @@ export class Lease {
         return Response.json({ error: "WRITER_ALIVE", writer: s.writer, seconds: Math.round(age / 1000) }, { status: 409 });
       }
       alerts.push(`🔁 <b>Writer moved</b>: ${named(node)} is now the writer (was ${named(s.writer)}${force ? ", forced" : ""}); ${named(s.writer)} steps down to replica when it is back.`);
-      s.lapiAfter = Math.max(s.lapiAfter || 0, (s.beats[s.writer] || 0) + LEASE_MS);
       s.writer = node;
       s.epoch++;
       s.version++;
@@ -672,7 +671,6 @@ export class Lease {
         if (next) {
           const lag = s.floor || floor === null ? "" : `, ${floor > at(next) ? floor - at(next) : 0n} transactions behind its last report`;
           alerts.push(`🔁 <b>Writer moved</b>: ${named(next)} is now the writer (was ${named(s.writer)}, ${why}${lag}); ${named(s.writer)} steps down to replica when it is back.`);
-          s.lapiAfter = Math.max(s.lapiAfter || 0, (s.beats[s.writer] || 0) + LEASE_MS);
           s.writer = next;
           s.epoch++;
           s.version++;
@@ -689,7 +687,7 @@ export class Lease {
     }
     await tx.put("lease", s);
     return { alerts, response: Response.json({ writer: s.writer, epoch: s.epoch, version: s.version, down: downNodes(s, now), load: loadFactors(s, now),
-      ...(s.floor && { floor: s.floor }), lapiGrant: op === "beat" && node === s.writer && now >= (s.lapiAfter || 0) }) };
+      ...(s.floor && { floor: s.floor }) }) };
   }
 }
 

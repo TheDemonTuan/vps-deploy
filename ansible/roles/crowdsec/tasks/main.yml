@@ -1,10 +1,10 @@
-# One LAPI for the fleet (CrowdSec's multi-server setup), on the edge lease's writer: it holds every
-# decision, the allowlists, the profiles, the console/CAPI link and the Telegram notifications, and
-# platform/crowdsec/lapi.sh moves it with the lease (its crowdsec.db is replicated to every other
-# node with Litestream). Every node runs the agent (its own logs and AppSec on 172.31.254.1:7422),
-# the nftables firewall bouncer and Traefik's bouncer; on the other nodes they reach the LAPI
-# through crowdsec-lapi.service, an SSH forward to the LAPI node's 172.31.254.1:8080. The endpoint
-# guard keeps 8080/7422 off every interface but lo and the edge-crowdsec bridge on every node.
+# One LAPI for the fleet (CrowdSec's multi-server setup), on the PostgreSQL leader (platform/postgres),
+# which holds its database: every decision, the allowlists, the profiles, the console/CAPI link and
+# the Telegram notifications. platform/crowdsec/lapi.sh moves it with the leader. Every node runs the
+# agent (its own logs and AppSec on 172.31.254.1:7422), the nftables firewall bouncer and Traefik's
+# bouncer; on the other nodes they reach the LAPI through crowdsec-lapi.service, an SSH forward to a
+# database node's 172.31.254.1:8080. The endpoint guard keeps 8080/7422 off every interface but lo
+# and the edge-crowdsec bridge on every node.
 - name: CrowdSec repository
   ansible.builtin.copy:
     src: "{{ platform_src }}/crowdsec/crowdsec.repo"
@@ -20,7 +20,7 @@
       - "crowdsec-{{ crowdsec_version }}"
       - "crowdsec-firewall-bouncer-nftables-{{ crowdsec_firewall_bouncer_version }}"
     state: present
-    # Never downgrade: the LAPI's crowdsec.db may already carry a newer schema. A revert is lowered by hand.
+    # Never downgrade: the LAPI's database (PostgreSQL crowdsec) may already carry a newer schema. A revert is lowered by hand.
     allow_downgrade: false
 
 - name: CrowdSec unit drop-in directories
@@ -131,39 +131,28 @@
     mode: "0644"
   notify: Reload crowdsec
 
-# The LAPI node: the writer every node last saw named (peer/ writes it each minute), before peer/
-# ever ran initial_writer. Registrations go there; lapi.sh settles each node below.
-- name: The lease writer as each node last saw it
-  ansible.builtin.slurp:
-    src: /var/lib/platform-peer/writer
+# The LAPI node: the PostgreSQL leader (lapi.sh serves the LAPI there). Registrations go there;
+# lapi.sh settles each node below.
+- name: The PostgreSQL leader
+  ansible.builtin.uri:
+    url: http://{{ postgres_mesh[item] }}:8008/primary
+    status_code: [200, 503]
   delegate_to: "{{ item }}"
-  loop: "{{ groups['edge'] }}"
-  register: crowdsec_writers
+  loop: "{{ postgres_nodes }}"
+  register: crowdsec_leaders
   run_once: true
   failed_when: false
-  ignore_unreachable: true  # a dead node (the writer, before the edge moved the lease) names none
+  ignore_unreachable: true  # a dead database node leads nothing
   check_mode: false
 
-- name: The writers they name
-  ansible.builtin.set_fact:
-    crowdsec_writers_seen: "{{ crowdsec_writers.results | selectattr('content', 'defined') | map(attribute='content') | map('b64decode') | map('trim') | unique | list }}"
-  run_once: true
-
-- name: One writer (otherwise the lease is switching; run again in a minute)
-  ansible.builtin.assert:
-    that: crowdsec_writers_seen | length <= 1
-    fail_msg: "the nodes name different writers: {{ crowdsec_writers_seen }}"
-  run_once: true
-
 - name: The LAPI node
-  vars:
-    node: "{{ crowdsec_writers_seen | first | default(initial_writer) }}"
   ansible.builtin.set_fact:
-    crowdsec_lapi_node: "{{ node }}"
-    crowdsec_lapi_host: "{{ dict(groups['edge'] | map('extract', hostvars, 'edge_id') | zip(groups['edge']))[node] }}"
+    crowdsec_lapi_host: >-
+      {{ crowdsec_leaders.results | selectattr('status', 'defined') | selectattr('status', 'equalto', 200)
+         | map(attribute='item') | first | default(postgres_nodes[0]) }}
   run_once: true
 
-- name: Directories for the LAPI move
+- name: Directories for the LAPI's configurations
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -173,19 +162,30 @@
   loop:
     - {path: /etc/platform/crowdsec, mode: "0755"}
     - {path: /opt/platform/crowdsec, mode: "0755"}
-    - {path: /var/lib/crowdsec/follow, mode: "0700"}
     - {path: /var/lib/platform-peer, mode: "0700"}
 
-- name: Both configurations (lapi.sh installs the one this node runs as config.yaml.local)
+- name: The LAPI's database password (from platform/postgres's credentials)
+  when: inventory_hostname in postgres_nodes
+  ansible.builtin.slurp:
+    src: /etc/platform/postgres/patroni.env
+  register: crowdsec_db_env
+  no_log: true
+
+# Only a database node may serve the LAPI.
+- name: Configurations (lapi.sh installs the one this node runs as config.yaml.local)
   ansible.builtin.template:
     src: "{{ platform_src }}/crowdsec/config.yaml.local.j2"
     dest: "/etc/platform/crowdsec/{{ item }}.yaml.local"
     owner: root
     group: root
     mode: "0600"
-  loop: [lapi, agent]
+  loop: "{{ ['lapi', 'agent'] if inventory_hostname in postgres_nodes else ['agent'] }}"
   vars:
     crowdsec_mode: "{{ item }}"
+    crowdsec_db_password: >-
+      {{ crowdsec_db_env.content | b64decode | regex_findall('(?m)^CROWDSEC_DB_PASSWORD=(\S+)$') | first
+         if inventory_hostname in postgres_nodes else '' }}
+  diff: false
 
 - name: The agent and cscli use the LAPI on 172.31.254.1:8080 (local, or the forward)
   ansible.builtin.lineinfile:
@@ -194,7 +194,6 @@
     line: "url: http://172.31.254.1:8080"
   notify: Restart crowdsec
 
-# Every node may hold the LAPI, so every node lets the others forward to it.
 - name: Forward-only SSH user
   ansible.builtin.user:
     name: crowdsec-lapi
@@ -203,7 +202,7 @@
     home: /
     shell: /sbin/nologin
 
-- name: Tunnel key (the other nodes allow it to forward to their 172.31.254.1:8080 only)
+- name: Tunnel key (the database nodes allow it to forward to their 172.31.254.1:8080 only)
   ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C crowdsec-lapi@{{ edge_id }} -f /etc/platform/lapi_key
   args:
     creates: /etc/platform/lapi_key
@@ -216,41 +215,56 @@
     group: crowdsec-lapi
     mode: "0600"
 
-- name: The other nodes' tunnel keys
-  ansible.builtin.slurp:
-    src: /etc/platform/lapi_key.pub
-  delegate_to: "{{ item }}"
-  loop: "{{ groups['edge'] | difference([inventory_hostname]) | sort }}"
-  register: crowdsec_tunnel_keys
-  failed_when: not ansible_check_mode and crowdsec_tunnel_keys.content is not defined
-
-- name: Keys allowed to forward, each only from its node's address
+# The database nodes, in order (reject keeps it; difference is a set); a node that is one tries the others.
+- name: Where the tunnel goes
   ansible.builtin.copy:
-    dest: /etc/ssh/crowdsec-lapi.keys
+    dest: /etc/platform/crowdsec-lapi.env
     content: |
-      # ansible/roles/crowdsec: the other nodes' crowdsec-lapi.service keys.
-      {% for r in crowdsec_tunnel_keys.results if r.content is defined %}
-      restrict,port-forwarding,permitopen="172.31.254.1:8080",from="{{ hostvars[r.item].edge_ip }}" {{ r.content | b64decode | trim }}
-      {% endfor %}
+      LAPI_SSH={{ postgres_nodes | reject('eq', inventory_hostname) | map('extract', hostvars, 'edge_ip') | join(' ') }}
     owner: root
     group: root
     mode: "0644"
-  register: crowdsec_lapi_keys
+  notify: Restart LAPI tunnel
 
-- name: "Sshd: the crowdsec-lapi user may only forward to the LAPI"
-  ansible.builtin.copy:
-    src: "{{ platform_src }}/crowdsec/60-crowdsec-lapi.conf"
-    dest: /etc/ssh/sshd_config.d/60-crowdsec-lapi.conf
-    owner: root
-    group: root
-    mode: "0600"
-  register: crowdsec_lapi_sshd
+# A database node lets every other node forward to it: the LAPI, or its own forward there.
+- name: Tunnel ends (database nodes)
+  when: inventory_hostname in postgres_nodes
+  block:
+    - name: The other nodes' tunnel keys
+      ansible.builtin.slurp:
+        src: /etc/platform/lapi_key.pub
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['edge'] | difference([inventory_hostname]) | sort }}"
+      register: crowdsec_tunnel_keys
+      failed_when: not ansible_check_mode and crowdsec_tunnel_keys.content is not defined
 
-# Now, not as a handler: the other nodes connect a few tasks later.
-- name: Reload sshd for them
-  when: crowdsec_lapi_keys.changed or crowdsec_lapi_sshd.changed
-  ansible.builtin.shell: restorecon /etc/ssh/crowdsec-lapi.keys /etc/ssh/sshd_config.d/60-crowdsec-lapi.conf && /usr/sbin/sshd -t && systemctl reload sshd
-  changed_when: true
+    - name: Keys allowed to forward, each only from its node's address
+      ansible.builtin.copy:
+        dest: /etc/ssh/crowdsec-lapi.keys
+        content: |
+          # ansible/roles/crowdsec: the other nodes' crowdsec-lapi.service keys.
+          {% for r in crowdsec_tunnel_keys.results if r.content is defined %}
+          restrict,port-forwarding,permitopen="172.31.254.1:8080",from="{{ hostvars[r.item].edge_ip }}" {{ r.content | b64decode | trim }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0644"
+      register: crowdsec_lapi_keys
+
+    - name: "Sshd: the crowdsec-lapi user may only forward to the LAPI"
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/crowdsec/60-crowdsec-lapi.conf"
+        dest: /etc/ssh/sshd_config.d/60-crowdsec-lapi.conf
+        owner: root
+        group: root
+        mode: "0600"
+      register: crowdsec_lapi_sshd
+
+    # Now, not as a handler: the other nodes connect a few tasks later.
+    - name: Reload sshd for them
+      when: crowdsec_lapi_keys.changed or crowdsec_lapi_sshd.changed
+      ansible.builtin.shell: restorecon /etc/ssh/crowdsec-lapi.keys /etc/ssh/sshd_config.d/60-crowdsec-lapi.conf && /usr/sbin/sshd -t && systemctl reload sshd
+      changed_when: true
 
 # profiles.yaml notifies http_telegram (the controller on the LAPI node, its bearer key inside).
 # Kept as on secrets_source: a LAPI node loads it at its next start (lapi.sh restarts it on taking over).
@@ -286,7 +300,7 @@
   no_log: true
   notify: Reload crowdsec
 
-- name: LAPI move (lapi.sh, its units, the tunnel unit, Litestream for crowdsec.db)
+- name: LAPI placement (lapi.sh, its units, the tunnel unit)
   ansible.builtin.copy:
     src: "{{ platform_src }}/crowdsec/{{ item.src }}"
     dest: "{{ item.dest }}"
@@ -295,18 +309,13 @@
     mode: "{{ item.mode | default('0644') }}"
   loop:
     - {src: lapi.sh, dest: /opt/platform/crowdsec/lapi.sh, mode: "0755"}
-    - {src: litestream.yml, dest: /opt/platform/crowdsec/litestream.yml}
-    - {src: litestream-primary.yml, dest: /opt/platform/crowdsec/litestream-primary.yml}
-    - {src: litestream-replica.yml, dest: /opt/platform/crowdsec/litestream-replica.yml}
     - {src: platform-lapi.service, dest: /etc/systemd/system/platform-lapi.service}
+    - {src: platform-lapi.timer, dest: /etc/systemd/system/platform-lapi.timer}
     - {src: crowdsec-lapi.service, dest: /etc/systemd/system/crowdsec-lapi.service}
-    - {src: platform-lapi-guard.timer, dest: /etc/systemd/system/platform-lapi-guard.timer}
-    - {src: platform-lapi-guard.service, dest: /etc/systemd/system/platform-lapi-guard.service}
-    - {src: crowdsec-follow-position.service, dest: /etc/systemd/system/crowdsec-follow-position.service}
     - {src: lapi-grant.conf, dest: /etc/systemd/system/crowdsec.service.d/30-lapi-grant.conf}
-  notify: [Reload systemd, Restart copy publisher]
+  notify: Reload systemd
 
-- name: Agent and firewall bouncer start after the tunnel (a condition skips it on the LAPI node)
+- name: Agent and firewall bouncer start after the tunnel (its condition skips it on the LAPI node)
   ansible.builtin.copy:
     dest: "/etc/systemd/system/{{ item }}.service.d/20-lapi.conf"
     content: |
@@ -319,7 +328,7 @@
   loop: [crowdsec, crowdsec-firewall-bouncer]
   notify: Reload systemd
 
-- name: Flush systemd reload before the move
+- name: Flush systemd reload before the LAPI settles
   ansible.builtin.meta: flush_handlers
 
 - name: Tunnel at boot (lapi.sh starts and stops it)
@@ -328,16 +337,9 @@
     enabled: true
   ignore_errors: "{{ ansible_check_mode }}"  # the unit file is not written in check mode
 
-- name: This node's copy published for the LAPI node's write confirmations (lapi.sh publish)
-  ansible.builtin.systemd_service:
-    name: crowdsec-follow-position.service
-    enabled: true
-    state: started
-  ignore_errors: "{{ ansible_check_mode }}"
-
-- name: Hold or follow the LAPI as the lease says
+- name: Hold or reach the LAPI as the PostgreSQL leader says
   when: not ansible_check_mode
-  ansible.builtin.command: /opt/platform/crowdsec/lapi.sh reconcile {{ crowdsec_lapi_node }}
+  ansible.builtin.command: /opt/platform/crowdsec/lapi.sh reconcile
   environment:
     NODE: "{{ edge_id }}"
   register: crowdsec_lapi_move
@@ -398,8 +400,9 @@
 - name: The controller
   ansible.builtin.import_tasks: controller.yml
 
-- name: Fence expired LAPI grants independently of the peer timer
+- name: The LAPI follows the PostgreSQL leader within seconds
   ansible.builtin.systemd_service:
-    name: platform-lapi-guard.timer
+    name: platform-lapi.timer
     state: started
     enabled: true
+  ignore_errors: "{{ ansible_check_mode }}"

@@ -16,7 +16,7 @@ routines: 1
 # that does not hold the LAPI that goes through crowdsec-lapi.service (SSH, about two round trips,
 # ~0.5 s between the US and Singapore): at 200ms it always timed out, no key was ever cached and
 # AppSec answered 401 to every request, which Traefik passed uninspected (n3, n4, 2026-11). One
-# value for every node: the LAPI follows the lease writer (platform/crowdsec/lapi.sh). A failed
+# value for every node: the LAPI follows the PostgreSQL leader (platform/crowdsec/lapi.sh). A failed
 # check keeps an already cached key (CrowdSec extends it), so 10m only bounds how long a deleted
 # bouncer key still works.
 auth_cache_duration: 10m

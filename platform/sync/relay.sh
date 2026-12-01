@@ -1,7 +1,6 @@
 #!/bin/sh
 # relay.sh <db>: the reading side of platform/sync, run in the rclone container `relay` of
-# platform/litestream/compose.yml (mc-hub-api), platform/crowdsec/litestream.yml (crowdsec) and
-# platform/cliproxyapi/home/litestream.yml (cliproxyapi-home).
+# platform/litestream/compose.yml (mc-hub-api).
 # Keeps /relay/copy a mirror of the writer's Litestream copy of <db> (/litestream/<db><LTX_SUFFIX>
 # on its read-only SFTP), which this node's follower reads as a local replica (type file).
 # Litestream's own SFTP client waits one round trip per small read (about 1 KB) and lists every
@@ -10,9 +9,9 @@
 # Level 0 (each new transaction, kept there at least 5 minutes) every second, the other levels (a
 # restore's base, the follower's gap fill) every minute. /relay/at: when a pass last reached the
 # writer (unix seconds), first written after a complete copy; the follower starts on it and
-# peer.sh checks its age. role.sh, lapi.sh and the cliproxyapi role empty /relay on every switch.
+# peer.sh checks its age. role.sh empties /relay on every switch.
 # Env: PRIMARY_SSH (<ip>:22), PRIMARY_HOST_KEY (pinned) and LTX_SUFFIX, from role.sh's
-# litestream-primary.env, lapi.sh's crowdsec-lapi.env or cliproxyapi-home-follow.env.
+# litestream-primary.env.
 set -eu
 host=${PRIMARY_SSH%:22}
 printf '%s %s\n' "$host" "$PRIMARY_HOST_KEY" >/tmp/known_hosts

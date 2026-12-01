@@ -123,27 +123,25 @@ flowchart LR
   node; Telegram after two bad runs and on recovery. The fleet is `/etc/platform/nodes`
   (`<id> <ip> <ECDSA host key>`, written by `ansible/`). Each alert names the node and the check
   in plain words, what it means for bans, reads and writes, the command to start with, and the
-  fleet's writer and LAPI node; the recovery is a reply to it, with how long it lasted. A LAPI
-  switch alerts only after 5 minutes (it waits out the old writer's lease). The same problem from
+  fleet's writer; the recovery is a reply to it, with how long it lasted. A LAPI that has not
+  followed the PostgreSQL leader alerts only after 5 minutes. The same problem from
   every follower points at the node they follow. Every node also checks that its CrowdSec AppSec
   accepts Traefik's bouncer key (a 401 there lets every request through uninspected; metric
-  `platform_appsec_ok`). The edge's messages use the same marks (🔴 problem,
-  ✅ resolved, 🔁 writer moved, 🆘 needs a person). `bash platform/peer/peer.test.sh` exercises the
-  follower checks and alerts without any node.
-- **One CrowdSec LAPI**, on the lease writer. Every node runs its own agent, AppSec, nftables and
-  Traefik bouncers. On followers `crowdsec-lapi.service` forwards `172.31.254.1:8080` to the LAPI
-  via SSH with a host-pinned, source-restricted key; no public LAPI port. Litestream follows
-  `crowdsec.db` separately into `/var/lib/crowdsec/follow` so machine and bouncer registrations
-  move with decisions. `platform-lapi.service` switches roles independently of the app DB. Peer
-  checks the LAPI follower TXID; a missing restore cannot promote. Replication is asynchronous:
-  the newest decisions or unbans might not yet have reached the promoted node. The Telegram bot
-  therefore shows a ban or unban as ⏳ until every other node's copy has it, then ✅ (or ⚠️
-  naming the node still behind after 55 s): each node publishes its copy's position
-  (`crowdsec-follow-position.service`, `lapi.sh publish`) on its read-only SFTP, and the
-  controller's `crowdsec-telegram-replica.service` (root, on request) compares them.
-- **Controller fencing**: only a writer heartbeat gets a local grant; the next writer waits out
-  its predecessor's last 180 s lease. A separate systemd timer stops the old LAPI and controller
-  when the 120 s boot-local grant expires, even if peer stops. Agents do not require this grant.
+  `platform_appsec_ok`), and the database nodes check PostgreSQL (below). The edge's messages use
+  the same marks (🔴 problem, ✅ resolved, 🔁 writer moved, 🆘 needs a person).
+  `bash platform/peer/peer.test.sh` exercises the checks and alerts without any node.
+- **One CrowdSec LAPI**, on the PostgreSQL leader (its database is `crowdsec` there, below).
+  Every node runs its own agent, AppSec, nftables and Traefik bouncers. On the other nodes
+  `crowdsec-lapi.service` forwards `172.31.254.1:8080` to the LAPI via SSH with a host-pinned,
+  source-restricted key, trying the database nodes in turn (`/etc/platform/crowdsec-lapi.env`);
+  no public LAPI port. `platform-lapi.timer` (`lapi.sh reconcile`, every 5 s) serves the LAPI
+  on the node whose Patroni answers `/primary` and turns it into an agent everywhere else, so
+  the LAPI moves with the leader within seconds of a failover, with every decision, machine and
+  bouncer the leader's standby confirmed.
+- **Controller**: runs only where `/var/lib/platform-peer/lapi` says `here` (peer starts it,
+  `lapi.sh` stops it when the LAPI leaves). Its ban and unban messages show ⏳ until the
+  PostgreSQL standby confirms them, then ✅ (`crowdsec-telegram-replica.service` reads
+  Patroni's `/cluster`).
 - **Unban once**: `cscli decisions delete -i <ip>` on the current LAPI, or the Telegram bot's unban; every
   node drops it within a minute and the controller takes the IP off Cloudflare.
 - **No self-renewing bans**: the LAPI's first profile (`crowdsec/config/profiles.yaml`,
@@ -237,9 +235,10 @@ the nodes' `opc` keys); CI only lints it.
    ```
 
    Run it on every node at once (not `--limit` the new one first): the new node's SSH tunnels
-   to the LAPI node fail until that node lists its keys, and CrowdSec bans it there for
-   `ssh-slow-bf` (n4: every node's port 22 timed out). Lift that with `cscli decisions delete -i
-   <its address>` on the LAPI node; its fleet whitelist then keeps it from coming back.
+   to the database nodes (LAPI, CLIProxyAPI Home) fail until they list its keys, and CrowdSec
+   bans it there for `ssh-slow-bf` (n4: every node's port 22 timed out). Lift that with
+   `cscli decisions delete -i <its address>` on the LAPI node; its fleet whitelist then keeps it
+   from coming back.
 
    Shared secrets (alert bot, the Worker's `NODE_KEY`, R2 keys, origin certificates, the
    monitoring service token, GHCR login, app runtime env) are copied from `secrets_source`
@@ -765,11 +764,11 @@ renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shade
 ## CLIProxyAPI (n1, n2, n3, n4, n5)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all five. All are nodes of one
-[CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0 on n1
-(`cliproxyapi_home`), which holds every account, client key and setting in one SQLite database,
-refreshes the tokens (the only holder) and picks the account of each request. Each node serves
-the client API itself, with every account; nothing is signed in twice.
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all five. All are nodes of
+[CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0, which runs on both
+database nodes (`cliproxyapi_homes`: n1, n2) over one PostgreSQL database `home` (below): every
+account, client key and setting. Home refreshes the tokens and picks the account of each
+request. Each node serves the client API itself, with every account; nothing is signed in twice.
 
 | Host | What | Guard |
 |---|---|---|
@@ -784,7 +783,7 @@ the client API itself, with every account; nothing is signed in twice.
   does a request, body and all, go to the next, nearest first, and the node is tried last for
   30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. The
   account, and with it the provider's prompt cache, is Home's choice either way (session affinity in
-  `home.db`). The hosts' DNS records (n1's tunnel) serve only if the Worker cannot run.
+  Home's database). The hosts' DNS records (n1's tunnel) serve only if the Worker cannot run.
   `edge_lb.py --operation render` after a node joins or leaves, then `apply` ("Change weights,
   rules or nodes").
 - **Panel**: Home's panel (the same Home from every node) at `/management.html`, and the
@@ -792,20 +791,28 @@ the client API itself, with every account; nothing is signed in twice.
   of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
   the same Home: use it for quotas and auth files; Home's for access keys, users, nodes, usage and
   settings (the standalone Config Panel writes the standalone format). Both ask for the management
-  key, `MANAGEMENT_PASSWORD` in `/etc/platform/cliproxyapi/.env` (made by the role on Home's node,
+  key, `MANAGEMENT_PASSWORD` in `/etc/platform/cliproxyapi/.env` (made by the role on n1,
   copied to the others; root 0600). Quota Management loads nothing by itself: "Refresh all quotas"
   (or a card's "Check quota") asks every account upstream through Home, about a minute and a half
   for all. A Codex card then shows "Manual resets" and, when it is above 0, "Reset quota" (spends
   one of the account's reset credits); a Claude card shows "Resets remaining" and "Reset limits"
   (redeems a reset grant when one is usable). Anthropic answers 429 to a burst of quota reads:
   wait a minute and check that card again.
-- **Home** (`platform/cliproxyapi/home`, container `cliproxyapi-home` on n1, host network) listens on
-  `172.31.246.1:8327`, the `edge-cliproxyapi` gateway: n1's CLIProxyAPI and Traefik reach it there,
-  the other nodes' through `cliproxyapi-home-tunnel.service`, an SSH forward to that address on n1 (user
-  `cpa-home`, a key that may forward there only, from that node's address only). Each node dials it with
-  `HOME_JWT` (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role from Home's
-  enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`). Without Home,
-  the nodes answer 503 until Home moves (below).
+- **Home** (`platform/cliproxyapi/home`, container `cliproxyapi-home`, host network) listens on
+  the `edge-cliproxyapi` gateway: n1's on `172.31.246.1:8327`, n2's on `172.31.246.1:8328`. Every
+  node reaches both at those addresses: a Home node its own directly, the rest through
+  `cliproxyapi-home-tunnel-<id>.service`, an SSH forward to that Home (user `cpa-home`, a key
+  that may forward there only, from that node's address only); while that Home's node cannot be
+  reached, the forward goes to the other Home and tries the first again every 10 minutes. Each
+  node dials `HOME_JWT` (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role
+  from an enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`),
+  which names 8327; Home then gives it both Homes, and a running node moves to the other one by
+  itself about a minute and a half after its Home stops answering (503 meanwhile; measured with
+  n1's Home stopped). A node that starts while n1 answers SSH but its Home does not keeps
+  restarting until that Home is back: it starts from 8327 only. Traefik serves the panel from
+  either (health check `/management.html`). Both Homes write the one database, so either takes
+  every request. A PostgreSQL switchover restarts both Homes (they exit without their database):
+  about 20 s of 503.
 - **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
   too (a second CLIProxyAPI or another gateway) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The
@@ -836,29 +843,12 @@ the client API itself, with every account; nothing is signed in twice.
   release lets compaction through itself.
 - **Usage and quotas**: the panel (Usage & Requests, Upstream quotas); logs are the containers'
   (`cliproxyapi`, `cliproxyapi-home`, in VictoriaLogs).
-- **Files**: n1 `/var/lib/cliproxyapi-home/` (uid 10011, 0750): `home.db` (everything), `auths/`,
+- **Files**: the database (`home`, PostgreSQL, below); each Home node's `/var/lib/cliproxyapi-home/`
+  (uid 10011, 0750): `cluster.yaml` (the database's address and password, 0400), `auths/`,
   `logs/`; each node's `/var/lib/cliproxyapi/` (uid 10010, 0700): its client certificate, `logs/`.
-- **Home's copy**: Litestream (`home/litestream.yml`, profile `primary`, container
-  `litestream-cliproxyapi-home`) writes every change of `home.db` within about a second to
-  `/srv/platform-sync/litestream/cliproxyapi-home`; every other node mirrors it over the fleet's
-  read-only SFTP (`litestream-cliproxyapi-home-relay`, `platform/sync/relay.sh`) and follows it
-  into `/var/lib/cliproxyapi-home-follow/home.db` (profile `replica`), which nothing opens. A
-  refresh rotates the tokens, so an old backup would be stale; this copy trails by about a second
-  (an account whose refresh landed in that second before a loss needs signing in again).
-  `platform/peer` alerts on Telegram ("CLIProxyAPI Home copy is behind") after five bad minutes
-  in a row.
-- **Home failover** (n1 lost, by hand, like every writer move): on the node to take Home over
-  (any CLIProxyAPI node; n2 is the nearest), `sudo /opt/platform/cliproxyapi-home/home.sh promote`.
-  It refuses while Home still answers through the tunnel (stop it on its node first, or
-  `promote --force`), checks the copy (`quick_check`, accounts present), makes it this node's
-  `home.db`, starts Home and its Litestream there and publishes a newer epoch
-  (`/srv/platform-sync/cliproxyapi-home.epoch`). That node's CLIProxyAPI uses it at once. Then set
-  `cliproxyapi_home` to that node in `group_vars/edge.yml` (PR) and run `--tags cliproxyapi` on
-  every node: their tunnels and copies follow the new Home. An old Home node never runs Home
-  beside the new one: `cliproxyapi-home-guard` (at boot, before Docker, and every minute) moves
-  its data aside to `/var/lib/cliproxyapi-home.fenced-<time>` once another node publishes a newer
-  epoch, and the role then makes it a follower. Move Home back the same way. `bash
-  platform/cliproxyapi/home/home.test.sh` exercises both commands without a node.
+- **Home failover**: none to do. A lost Home node leaves the other Home on the same data; a lost
+  PostgreSQL leader is replaced by its synchronous standby within half a minute (below), and Home
+  reconnects (`target_session_attrs=read-write` over both database nodes).
 - **Exposure**: on the API hosts Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
   except `/v1/tunnel` (a packet relay); everything else, the management API included, answers 403.
   AppSec skips prompt bodies there and the panel's bodies (`local-body-scope.yaml`); the panel is
@@ -867,12 +857,46 @@ the client API itself, with every account; nothing is signed in twice.
 - **Upgrade**: the image tags and digests in `platform/cliproxyapi/compose.yml` and
   `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports), and
   the standalone panel's `cliproxyapi_panel_version` and `cliproxyapi_panel_sha256`, n1 first, then
-  `ansible-playbook site.yml --limit <node> --tags cliproxyapi`, one node at a time.
+  `ansible-playbook site.yml --limit <node> --tags cliproxyapi`, one node at a time (the other
+  Home serves meanwhile).
   Compose stops the old container (streams get 30 s) before the new one starts.
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
   `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home. Then
   `edge_lb.py --operation render` (commit) and `apply`: the Worker sends it clients.
+
+## PostgreSQL (n1, n2; etcd also on n5)
+
+One PostgreSQL 17 cluster (`platform/postgres`, role `postgres`) holds CLIProxyAPI Home's
+database (`home`) and the CrowdSec LAPI's (`crowdsec`). [Patroni](https://patroni.readthedocs.io)
+4.1 runs it in container `postgres` (`platform-postgres:17.12-patroni4.1.5-3`, built on the node
+from the pinned official image and PGDG's patroni) on `postgres_nodes` (n1, n2), with etcd 3.6
+(container `etcd`) on those and n5 (`postgres_etcd_nodes`) as the three votes.
+
+- **Writes**: one leader takes them; `synchronous_mode` acknowledges a commit once the standby
+  holds it too, so a confirmed write survives the loss of either node. While the standby is down
+  the leader writes alone (Patroni drops it from `synchronous_standby_names`): peer alerts ("no
+  synchronous standby") after three minutes.
+- **Failover**: automatic. etcd's majority (two of three) holds the leader key (`ttl` 20 s);
+  a leader that loses it demotes itself, and only the synchronous standby may take over, so a
+  confirmed write is never lost. Without an etcd majority nobody is promoted; `failsafe_mode`
+  keeps the leader while it still reaches the standby. `docker exec postgres patronictl list`
+  shows the members; `patronictl switchover` moves the leader by hand (the LAPI follows it).
+- **Network**: nodes reach each other over SSH only. Each node has its own loopback address
+  `127.0.45.<n>` (`postgres_mesh`; the rest of 127/8 is local, Docker's bridges cannot reach it)
+  and `pg-mesh-<id>.service` forwards the other nodes' addresses (5432, 8008 on database nodes,
+  2379/2380 everywhere) to them (user `pg-mesh`, a key that may forward those ports only).
+  Clients name both database nodes with `target_session_attrs=read-write` and land on the leader.
+- **Credentials**: `/etc/platform/postgres/patroni.env` (root 0600, made once on n1 and copied):
+  the superuser, replication and REST API passwords and each app's.
+- **Backups**: `postgres-backup.timer` (hourly) on the leader dumps each database once a UTC day
+  (`pg_dump -Fc`) to `/var/lib/platform-postgres-backups/<db>-<day>.dump` and to OCI Object
+  Storage (`postgres-<db>-<day>.dump`), 14 days each; peer alerts after 26 h without one.
+  Restore one into an existing database, on the leader: `docker exec -i postgres pg_restore -d
+  <db> --clean --if-exists < <file>` (the container's own socket, as `postgres`).
+- **Data**: `/var/lib/platform-postgres` (the data directory, checksums on) and
+  `/var/lib/platform-etcd`. A rebuilt node rejoins as standby by itself (Patroni clones the
+  leader with `pg_basebackup`, `pg_rewind` for an old leader).
 
 ## Publish content (mc-hub `import`)
 
@@ -939,10 +963,10 @@ it from the peer role (Add a node, step 4).
 While the lease itself cannot be reached (the Worker down, every renewal failing), no node may
 write: the writer fences itself after 150 s and nobody can take over until renewals work.
 
-Inspect `writer` and `lapi` in `/var/lib/platform-peer` on every surviving node. Exactly one
-should say `lapi=here` and run `crowdsec-telegram-controller`; others name that node and their
-`cscli lapi status` must authenticate. Check both add and delete with a short TEST-NET decision,
-not a real visitor. Never enable a second controller to work around a missing grant.
+Inspect `lapi` in `/var/lib/platform-peer` on the database nodes: the PostgreSQL leader
+(`docker exec postgres patronictl list`) says `here` and runs `crowdsec-telegram-controller`,
+the other says `agent`; every node's `cscli lapi status` must authenticate. Check both add and
+delete with a short TEST-NET decision, not a real visitor. Never start a second controller.
 
 The deploy engine still follows the registry: until `host` and `replica_hosts` are swapped in
 the balanced apps' registries (render, release, `edge_lb.py --operation apply`), mc-hub-api's

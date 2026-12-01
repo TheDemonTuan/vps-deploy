@@ -1,0 +1,11 @@
+# CLIProxyAPI Home's cluster settings on {{ edge_id }}: /data/cluster.yaml, read-only (compose.yml;
+# rendered by the cliproxyapi role, uid 10011 0400: the database password).
+# Every Home uses the one database in PostgreSQL (platform/postgres), on whichever node leads.
+pgsql:
+  postgres_uri: postgres://home:{{ cliproxyapi_db_password }}@{{ postgres_nodes | map('extract', postgres_mesh) | map('regex_replace', '$', ':5432') | join(',') }}/home?sslmode=disable&target_session_attrs=read-write
+  max-open-conns: 30
+node:
+  # The address every CLIProxyAPI node dials for this Home and its certificate names: the
+  # edge-cliproxyapi gateway here, the end of a tunnel to this node on the others.
+  external-ip: 172.31.246.1
+  port: {{ cliproxyapi_home_port }}

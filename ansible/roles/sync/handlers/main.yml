@@ -2,11 +2,9 @@
   ansible.builtin.command: restorecon -R /etc/ssh /srv/platform-sync /etc/platform
   changed_when: true
 
-# The relays read relay.sh once, at start. Only followers run them.
+# The relay reads relay.sh once, at start. Only followers run it.
 - name: Restart relays
   ansible.builtin.shell: |
-    for c in litestream-relay litestream-crowdsec-relay; do
-      docker inspect "$c" >/dev/null 2>&1 && docker restart "$c" >/dev/null && echo "$c"
-    done
+    docker inspect litestream-relay >/dev/null 2>&1 && docker restart litestream-relay >/dev/null && echo litestream-relay
     true
   changed_when: true

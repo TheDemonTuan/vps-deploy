@@ -1,7 +1,0 @@
-# Every other CLIProxyAPI node: follow Home's node's copy from the relay's local mirror of it
-# (platform/sync/relay.sh).
-dbs:
-  - path: /follow/home.db
-    replica:
-      type: file
-      path: /relay/copy

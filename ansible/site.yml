@@ -3,7 +3,8 @@
 #   ansible-playbook site.yml                    apply (one node: --limit n3-vhs-buf-x86-4c16g; a part: --tags sync)
 # Apps are enrolled by the installer and deployed by their CI; app routes in
 # /opt/platform/edge/dynamic/<app>.yml belong to the deploy engine and are never touched here.
-# sync before crowdsec: the LAPI tunnel pins the LAPI node's host key from /etc/platform/known_hosts.
+# sync before postgres and crowdsec: their SSH forwards pin the other nodes' host keys from
+# /etc/platform/known_hosts. postgres before crowdsec and cliproxyapi: it holds their databases.
 # monitor before edge: the hub's Compose project creates edge-monitor, which Traefik joins.
 # Run without --limit when a node joins or leaves: every node's fleet files list all of them.
 # ops after hermes: the boss agent's key (made by hermes on hermes_boss_host) opens hermes-ops everywhere.
@@ -13,6 +14,7 @@
     - {role: base, tags: base}
     - {role: docker, tags: docker}
     - {role: sync, tags: sync}
+    - {role: postgres, tags: postgres, when: inventory_hostname in postgres_etcd_nodes}
     - {role: crowdsec, tags: crowdsec}
     - {role: monitor, tags: monitor}
     - {role: edge, tags: edge}

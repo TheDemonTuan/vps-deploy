@@ -279,14 +279,14 @@ test('public images come from the bucket with the API headers; others fall throu
 test('a node takes the lease only with its key from its own address, and only once the writer stopped renewing', async () => {
   assert.equal((await leaseCall('n2', { op: 'promote' }, 'guess')).status, 404);
   assert.equal((await call('/__edge/lease/mc-hub-api', { method: 'POST', body: '{"op":"promote"}', headers: { authorization: 'Bearer node-key' } })).status, 404);
-  assert.deepEqual(await (await leaseCall('n1', { op: 'beat' })).json(), { writer: 'n1', epoch: 0, version: 0, down: [], load: {}, lapiGrant: true });
+  assert.deepEqual(await (await leaseCall('n1', { op: 'beat' })).json(), { writer: 'n1', epoch: 0, version: 0, down: [], load: {} });
   const refused = await leaseCall('n2', { op: 'promote' });
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).writer, 'n1');
   assert.equal(telegrams.length, 0);
 
   const forced = await leaseCall('n2', { op: 'promote', force: true });
-  assert.deepEqual(await forced.json(), { writer: 'n2', epoch: 1, version: 1, down: [], load: {}, lapiGrant: false });
+  assert.deepEqual(await forced.json(), { writer: 'n2', epoch: 1, version: 1, down: [], load: {} });
   assert.match(telegrams[0], /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, forced\)/);
   _test.leases.clear();
   await call('/api/comments', { method: 'POST', body: '{}' });
@@ -508,7 +508,6 @@ test('a writer failing three checks in a row hands the lease to a replica that w
   await worker.scheduled({}, env);
   const state = await (await leaseCall('n2', { op: 'beat', synced: now })).json();
   assert.deepEqual([state.writer, state.epoch, state.down], ['n2', 1, ['n1']]);
-  assert.equal(state.lapiGrant, false); // old writer renewed moments before its health checks failed
   assert.ok(telegrams.some((t) => /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, failing 4 checks in a row\)/.test(t)));
   _test.leases.clear();
   calls = [];
@@ -536,7 +535,6 @@ test('a writer that stops renewing hands the lease to the replica holding its da
     await worker.scheduled({}, env);
     const state = await beat('n2', '00000000000000fc');
     assert.deepEqual([state.writer, state.epoch], ['n2', 1]);
-    assert.equal(state.lapiGrant, true); // old writer's last grant has expired
     assert.ok(telegrams.some((t) => /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, no lease renewal for 3 min, 4 transactions behind its last report\)/.test(t)));
   } finally {
     Date.now = real;
