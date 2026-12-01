@@ -55,11 +55,7 @@ export default {
   },
   "rules": {
     "cliproxyapi": {
-      "any_node": true,
-      "last": [
-        "n1",
-        "n2"
-      ]
+      "any_node": true
     },
     "mc-hub": {
       "edge_cache": {

@@ -619,18 +619,14 @@ test('CLIProxyAPI: a slow answer (a model thinking) is waited for past the heade
   assert.deepEqual(calls.map((c) => c.node), ['n2']);
 });
 
-test('CLIProxyAPI: the database nodes (rules.last) take a client only while the others fail', async () => {
-  const { last } = config.rules.cliproxyapi;
-  config.rules.cliproxyapi.last = ['n1'];
-  try {
-    for (const client of [clientOn('n1'), clientOn('n2')]) assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, client)).text(), 'n2');
-    replies = { n2: 502 };
-    assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n2'))).text(), 'n1');
-    assert.deepEqual(calls.map((c) => c.node), ['n2', 'n2', 'n2', 'n1']);
-  } finally {
-    config.rules.cliproxyapi.last = last;
-  }
-});
+test("CLIProxyAPI: a client goes to the nodes nearest it, whatever its key's weight elsewhere", () =>
+  located(async () => {
+    let key = 0;
+    while (pickOrder(['n1', 'n2'], `Bearer k${key}`)[0] !== 'n2') key++;
+    const request = new Request('https://cpa-api.thedemontuan.dev/v1/messages', { method: 'POST', body: '{}', headers: { authorization: `Bearer k${key}`, 'cf-connecting-ip': clientOn('n2') } });
+    Object.defineProperty(request, 'cf', { value: { latitude: String(HANOI[0]), longitude: String(HANOI[1]) } });
+    assert.equal(await (await worker.fetch(request, env, ctx)).text(), 'n1');
+  }));
 
 test('CLIProxyAPI: while every node fails before answering (a database failover), the call waits and goes round again, body and all, and the client gets the answer', async () => {
   _test.timing.holdMs = 5_000;
