@@ -54,7 +54,10 @@ const STORED = "x-edge-stored";
 // last node gets no limit). Origins answer reads in under 0.5 s (p99.9), while one Cloudflare
 // location's path to a tunnel can stall a request for 10 s or more (EWR, 2026-11-26).
 // The lease (writer, cache version) is re-read from its Durable Object at most leaseMs apart.
-const timing = { ttfbMs: 1_000, leaseMs: 30_000 };
+// A CLIProxyAPI request every node fails before answering waits holdStepMs and goes round again,
+// for up to holdMs after it came (anyNode). Each round asks every node: 5 s apart keeps a client's
+// waiting requests under Traefik's 10 requests/s per address and node (public-api-rate-limit).
+const timing = { ttfbMs: 1_000, leaseMs: 30_000, holdMs: 120_000, holdStepMs: 5_000 };
 // Load-aware weights: each check's highest "busy" per node (its /healthz: the larger of load per
 // CPU and in-flight requests over their cap) feeds an EWMA; above LOAD_HOT the node's weight
 // factor steps down by a quarter (to 0.25 at least), below LOAD_COOL it climbs back an eighth per
@@ -148,7 +151,7 @@ export default {
 async function route(request, url, site, env, ctx, meta) {
   const rules = config.rules[site.rules];
   const client = request.headers.get("cf-connecting-ip") || "";
-  if (rules.any_node) return anyNode(request, site, client, meta);
+  if (rules.any_node) return anyNode(request, site, rules, client, meta);
   const leaseCall = LEASE_PATH.exec(url.pathname);
   if (leaseCall) return nodeLease(request, leaseCall[1], client, env);
   if (url.pathname === "/api/_replication") return new Response("Not Found", { status: 404 });
@@ -313,25 +316,45 @@ async function route(request, url, site, env, ctx, meta) {
 // only while that node fails before answering (no connection, a gateway's 502/503/504/52x), its
 // body sent again; the account (and the provider's prompt cache) stays Home's choice either way. No
 // header deadline: a model may think for minutes. A 524 is never resent: that node took the request.
-async function anyNode(request, site, client, meta) {
+// The nodes in rules.last (the database nodes) take clients only while the others fail, so losing
+// one cuts no stream. Location is left out: the hop that counts is the node's to the providers.
+// While every node fails before answering (a PostgreSQL failover leaves both Homes without their
+// database for about a minute: CLIProxyAPI then answers 503 with no body, Traefik and the tunnel their own pages),
+// the request waits and goes round again: the client sees a slow answer, not an error. An error
+// in JSON is CLIProxyAPI's own answer (no account for that model, say): the client gets it at once.
+async function anyNode(request, site, rules, client, meta) {
   const body = SAFE.has(request.method) ? null : await request.arrayBuffer();
-  const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
   const who = request.headers.get("authorization") || request.headers.get("x-api-key") || request.headers.get("x-goog-api-key") || client;
-  const order = pickOrder(site.nodes, who, Date.now(), [], {}, at.every(Number.isFinite) ? at : null);
-  let last;
-  for (const [i, node] of order.entries()) {
-    try {
-      const response = await send(body === null ? request : new Request(request, { body }), node, site);
-      meta.node = node;
-      if (!RETRY_STATUS.has(response.status) || response.status === 524 || i === order.length - 1) return response;
-      last = response;
-    } catch (error) {
-      last = error;
+  const until = Date.now() + timing.holdMs;
+  for (;;) {
+    let failed, answer;
+    for (const node of pickOrder(site.nodes, who, Date.now(), [], {}, null, rules.last)) {
+      if (failed instanceof Response && failed !== answer) await failed.body?.cancel();
+      try {
+        const response = await send(body === null ? request : new Request(request, { body }), node, site);
+        meta.node = node;
+        if (!RETRY_STATUS.has(response.status) || response.status === 524) {
+          await answer?.body?.cancel();
+          return response;
+        }
+        if (!answer && response.headers.get("content-type")?.includes("json")) answer = response;
+        failed = response;
+      } catch (error) {
+        failed = error;
+      }
+      downUntil.set(node, Date.now() + DOWN_MS);
     }
-    downUntil.set(node, Date.now() + DOWN_MS);
+    if (answer) {
+      if (failed !== answer) await failed?.body?.cancel();
+      return answer;
+    }
+    if (Date.now() + timing.holdStepMs > until || request.signal?.aborted) {
+      if (failed instanceof Response) return failed;
+      throw failed;
+    }
+    await failed?.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, timing.holdStepMs));
   }
-  if (last instanceof Response) return last;
-  throw last;
 }
 
 async function send(request, node, site, ttfbMs = 0, cf = {}) {
@@ -363,16 +386,17 @@ function needsPrimary(request, url, rules) {
 // requests (not a share) and its reads come from one replica; nodes get clients in proportion to
 // weight (times the lease's load factor, so a busy node sheds only part of its clients), and a
 // node leaving moves only its own clients. Nodes marked down (here, or by the cron's checks) go
-// last; weight 0 is a fallback too (retries only).
+// last, after the `last` ones (taken only while the others fail); weight 0 is a fallback too
+// (retries only).
 const NEAR_KM = 2_000;
-export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null) {
+export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null, last = []) {
   const isDown = (n) => downUntil.get(n) > now || down.includes(n);
   const km = (n) => (where && config.nodes[n].location ? distance(where, config.nodes[n].location) : 0);
   const nearest = Math.min(...nodes.filter((n) => config.nodes[n].weight > 0 && !isDown(n)).map(km));
   const score = (n) => (config.nodes[n].weight > 0 && !(km(n) > nearest + NEAR_KM) ? (-config.nodes[n].weight * (load?.[n] ?? 1)) / Math.log(unit(n + "|" + client)) : 0);
   return nodes
-    .map((n) => [n, score(n), isDown(n), km(n)])
-    .sort((a, b) => a[2] - b[2] || b[1] - a[1] || a[3] - b[3])
+    .map((n) => [n, score(n), isDown(n), km(n), last.includes(n)])
+    .sort((a, b) => a[2] - b[2] || a[4] - b[4] || b[1] - a[1] || a[3] - b[3])
     .map(([n]) => n);
 }
 

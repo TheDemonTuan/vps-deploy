@@ -70,6 +70,8 @@ beforeEach(() => {
   _test.downUntil.clear();
   _test.leases.clear();
   _test.timing.ttfbMs = 3_000;
+  _test.timing.holdMs = 50;
+  _test.timing.holdStepMs = 5;
   env = {
     LEASE: durableObjects(),
     WRITES: { send: async (message) => void queued.push(structuredClone(message)) },
@@ -615,4 +617,51 @@ test('CLIProxyAPI: a slow answer (a model thinking) is waited for past the heade
   replies = { n2: () => new Promise((resolve) => setTimeout(() => resolve(new Response('n2')), 60)) };
   assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n2'))).text(), 'n2');
   assert.deepEqual(calls.map((c) => c.node), ['n2']);
+});
+
+test('CLIProxyAPI: the database nodes (rules.last) take a client only while the others fail', async () => {
+  const { last } = config.rules.cliproxyapi;
+  config.rules.cliproxyapi.last = ['n1'];
+  try {
+    for (const client of [clientOn('n1'), clientOn('n2')]) assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, client)).text(), 'n2');
+    replies = { n2: 502 };
+    assert.equal(await (await cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n2'))).text(), 'n1');
+    assert.deepEqual(calls.map((c) => c.node), ['n2', 'n2', 'n2', 'n1']);
+  } finally {
+    config.rules.cliproxyapi.last = last;
+  }
+});
+
+test('CLIProxyAPI: while every node fails before answering (a database failover), the call waits and goes round again, body and all, and the client gets the answer', async () => {
+  _test.timing.holdMs = 5_000;
+  let round = 0;
+  const seen = [];
+  replies = {
+    n1: async (request) => (seen.push(await request.text()), new Response('down', { status: 503 })),
+    n2: async (request) => (seen.push(await request.text()), ++round < 3 ? new Response('down', { status: 503 }) : new Response('n2')),
+  };
+  const response = await cpa('/v1/messages', { method: 'POST', body: '{"prompt":"hi"}' }, clientOn('n2'));
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'n2');
+  assert.equal(round, 3);
+  assert.ok(seen.length >= 5 && seen.every((b) => b === '{"prompt":"hi"}'));
+});
+
+test('CLIProxyAPI: a call every node keeps failing gets the last failure once holdMs is up; an answer, even an error, is never held', async () => {
+  replies = { n1: 503, n2: new Error('no tunnel') };
+  const started = Date.now();
+  await assert.rejects(cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n1')), /no tunnel/);
+  assert.ok(Date.now() - started >= 45 && calls.length > 4);
+  calls = [];
+  replies = { n1: 429, n2: 429 };
+  assert.equal((await cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n1'))).status, 429);
+  assert.equal(calls.length, 1);
+  // CLIProxyAPI's own 503 (JSON: no account for the model) still tries the other node, then reaches the client.
+  calls = [];
+  const own = () => Response.json({ type: 'error', error: { type: 'api_error', message: 'auth_not_found: no auth available' } }, { status: 503 });
+  replies = { n1: own, n2: 503 };
+  const response = await cpa('/v1/messages', { method: 'POST', body: '{}' }, clientOn('n1'));
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /auth_not_found/);
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2']);
 });

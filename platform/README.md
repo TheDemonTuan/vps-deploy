@@ -776,16 +776,22 @@ request. Each node serves the client API itself, with every account; nothing is 
 | <https://cpa.thedemontuan.dev/management.html> | Home's panel (and `/cpamc.html`) | Access (the owner's email), then the management key |
 
 - **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb`
-  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: the client's nearest ones, then
-  always the same one of those for the same client key (rendezvous hashing; the address without a
-  key), so a client stays on one node, even on two lines. Only while that node fails before
-  answering (no connection, a gateway's 502/503/504/52x)
-  does a request, body and all, go to the next, nearest first, and the node is tried last for
-  30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. The
-  account, and with it the provider's prompt cache, is Home's choice either way (session affinity in
-  Home's database). The hosts' DNS records (n1's tunnel) serve only if the Worker cannot run.
-  `edge_lb.py --operation render` after a node joins or leaves, then `apply` ("Change weights,
-  rules or nodes").
+  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: always the same one for the same
+  client key, by weight (rendezvous hashing; the address without a key), so a client stays on one
+  node, even on two lines. Location is left out (the hop that counts is the node's to the
+  providers), and the database nodes (`postgres_nodes`: n1, n2, the rule's `last`) take clients
+  only while n3–n5 fail: a stream dies with the node serving it, so losing a database node cuts
+  no client's stream. Only while that node fails before answering (no connection, a gateway's
+  502/503/504/52x) does a request, body and all, go to the next, and the node is tried last for
+  30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. While
+  every node fails before answering (both Homes without their database, say), the request waits
+  5 s and goes round again, for up to 2 min: the client sees a slow answer, not an error (5 s
+  apart keeps a client's waiting requests under Traefik's `public-api-rate-limit`). A 5xx in JSON
+  is CLIProxyAPI's own answer (`auth_not_found` for a model no account serves, say) and is never
+  held. The account, and with it the provider's prompt cache, is Home's choice either way
+  (session affinity in Home's database). The hosts' DNS records (n1's tunnel) serve only if the
+  Worker cannot run. `edge_lb.py --operation render` after a node joins or leaves, then `apply`
+  ("Change weights, rules or nodes").
 - **Panel**: Home's panel (the same Home from every node) at `/management.html`, and the
   standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
   of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
@@ -814,6 +820,23 @@ request. Each node serves the client API itself, with every account; nothing is 
   Home directly, does not start while that Home is down. Traefik serves the panel from either
   (health check `/management.html`). Both Homes write the one database, so either takes every
   request.
+- **Database failover**: Home answers a node's heartbeat only once it is in the database, and a
+  node that goes `cpa-heartbeat-timeout` without one loses its membership: reconnecting, it gets
+  `membership_takeover_unavailable` and cancels every request it is serving. Upstream's 3 s cut
+  every stream at each failover, so Home's `credentials.concurrency` (in its database, lifecycle
+  revision 2 since 2026-12-01) has `cpa-heartbeat-timeout: 120s` and `reclaim-grace: 120s` (the
+  nodes' 20 s plus the grace must exceed the timeout plus `cpa-cancel-bound`, 5 s). Home changes
+  them only while no CLIProxyAPI is a member: `docker stop cliproxyapi` on all five, wait until
+  `cpa_node_membership` has no `active` or `canceling` row, `PATCH
+  /v8/management/config/credentials/concurrency`, start them again (48 s; edge-lb held the
+  clients' requests meanwhile). Measured 2026-12-01 through the edge, PostgreSQL leader n2
+  killed: a stream started before it (1,500 lines, 68 s) finished whole, requests that came
+  during the 50 s without a database answered after up to 59 s, none failed (70 keyless probes:
+  all 401), and their usage was recorded. With 3 s the same test cut the stream at 61 s. The cost:
+  a restarted CLIProxyAPI joins Home only once its previous membership times out (135 s measured;
+  `CPA certificate is already owned by an active membership` until then): its health check
+  allows 4 min, the role recreates one node at a time (`throttle: 1`), and edge-lb sends clients
+  to the other nodes meanwhile.
 - **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
   too (a second CLIProxyAPI or another gateway) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The
