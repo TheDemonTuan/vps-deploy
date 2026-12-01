@@ -8,6 +8,7 @@
 #   ops <node|all> lock
 #   ops <node> root '<command>'                bash -c as root while unlocked; stdin passes
 #   ops <boss node> github <METHOD> /<path> ['<JSON>']  the GitHub API as the owner while unlocked
+#   ops <boss node> cloudflare <METHOD> /<path> ['<JSON>']  the Cloudflare API (/client/v4) as the owner while unlocked
 #   ops ansible <ansible-playbook arguments>   vps-deploy's site.yml as hermes-ops (unlock first)
 # <node>: n1 … n5 or the full name. SSH as hermes-ops, whose ForceCommand (hermes-ops.py on that node)
 # allows only these. /etc/hermes-policy: boss-key, boss-known-hosts, ops-nodes ("<node> <address>").
@@ -29,7 +30,7 @@ run() {
   "$@"
 }
 if [ $# -lt 2 ] && [ "${1:-}" != nodes ] || [ "$1" = -h ] || [ "$1" = --help ]; then
-  sed -n '2,13p' "$0"
+  sed -n '2,14p' "$0"
   exit 2
 fi
 case $1 in
