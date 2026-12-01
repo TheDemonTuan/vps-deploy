@@ -1,0 +1,215 @@
+Local security patch to maxlerebourg/crowdsec-bouncer-traefik-plugin (the tag in ansible/group_vars/edge.yml):
+excludedHosts (an HTTP Host the bouncer leaves to the application, never a forwarding header),
+pkg/ip GetRemoteIP fails closed on a missing, repeated, invalid or self-referencing forwarded IP,
+and the test for both. platform/edge/bouncer-plugin.sh applies it with git apply -p1 (no fuzz).
+
+diff -ruN plug-a/bouncer.go plug-b/bouncer.go
+--- plug-a/bouncer.go	2026-12-01 10:24:37.169887275 +0700
++++ plug-b/bouncer.go	2026-12-01 10:24:40.720886172 +0700
+@@ -11,6 +11,7 @@
+ 	"fmt"
+ 	"io"
+ 	"log/slog"
++	"net"
+ 	"net/http"
+ 	"net/url"
+ 	"strconv"
+@@ -94,6 +95,7 @@
+ 	template *template.Template
+ 
+ 	enabled                   bool
++	excludedHosts             []string
+ 	appsecEnabled             bool
+ 	appsecScheme              string
+ 	appsecHost                string
+@@ -226,6 +228,7 @@
+ 		template: template.New("CrowdsecBouncer").Delims("[[", "]]"),
+ 
+ 		enabled:                   config.Enabled,
++		excludedHosts:             config.ExcludedHosts,
+ 		crowdsecMode:              config.CrowdsecMode,
+ 		appsecEnabled:             config.CrowdsecAppsecEnabled,
+ 		appsecScheme:              config.CrowdsecAppsecScheme,
+@@ -352,11 +355,29 @@
+ 	return bouncer, nil
+ }
+ 
++// excludesHost matches the HTTP authority, never a client-supplied forwarding header.
++func (bouncer *Bouncer) excludesHost(host string) bool {
++	if strings.IndexByte(host, ':') >= 0 {
++		var err error
++		host, _, err = net.SplitHostPort(host)
++		if err != nil {
++			return false
++		}
++	}
++	host = strings.TrimSuffix(host, ".")
++	for _, excluded := range bouncer.excludedHosts {
++		if strings.EqualFold(host, excluded) {
++			return true
++		}
++	}
++	return false
++}
++
+ // ServeHTTP principal function of plugin.
+ //
+ //nolint:nestif
+ func (bouncer *Bouncer) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
+-	if !bouncer.enabled {
++	if !bouncer.enabled || bouncer.excludesHost(req.Host) {
+ 		bouncer.next.ServeHTTP(rw, req)
+ 		return
+ 	}
+diff -ruN plug-a/bouncer_host_bypass_test.go plug-b/bouncer_host_bypass_test.go
+--- plug-a/bouncer_host_bypass_test.go	1970-01-01 08:00:00.000000000 +0800
++++ plug-b/bouncer_host_bypass_test.go	2026-12-01 10:24:50.626883095 +0700
+@@ -0,0 +1,96 @@
++package crowdsec_bouncer_traefik_plugin //nolint:revive,stylecheck
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"sync/atomic"
++	"testing"
++
++	configuration "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/pkg/configuration"
++)
++
++func TestExcludedHostPreservesApplicationAuthAndOtherHostsProtection(t *testing.T) {
++	const admin = "admin.example.test"
++	for _, protection := range []string{"ip-ban", "appsec"} {
++		t.Run(protection, func(t *testing.T) {
++			var securityCalls int64
++			security := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++				atomic.AddInt64(&securityCalls, 1)
++				if protection == "ip-ban" {
++					_, _ = io.WriteString(w, `[{"type":"ban","scope":"Ip","value":"192.0.2.229","duration":"1h"}]`)
++					return
++				}
++				w.WriteHeader(http.StatusForbidden)
++			}))
++			defer security.Close()
++			securityURL, err := url.Parse(security.URL)
++			if err != nil {
++				t.Fatal(err)
++			}
++			cfg := CreateConfig()
++			cfg.Enabled = true
++			cfg.ExcludedHosts = []string{admin}
++			cfg.CrowdsecLapiKey = "test"
++			cfg.CrowdsecLapiHost = securityURL.Host
++			cfg.MetricsUpdateIntervalSeconds = 0
++			cfg.CrowdsecMode = configuration.LiveMode
++			if protection == "appsec" {
++				cfg.CrowdsecMode = configuration.AppsecMode
++				cfg.CrowdsecAppsecEnabled = true
++				cfg.CrowdsecAppsecScheme = securityURL.Scheme
++				cfg.CrowdsecAppsecHost = securityURL.Host
++			}
++			const body = "application payload must remain unread until authentication"
++			handler, err := New(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++				got, readErr := io.ReadAll(r.Body)
++				if readErr != nil || string(got) != body {
++					t.Errorf("request body changed: %q, %v", got, readErr)
++				}
++				http.Error(w, "application authentication required", http.StatusUnauthorized)
++			}), cfg, "host-bypass-test")
++			if err != nil {
++				t.Fatal(err)
++			}
++			cases := []struct {
++				host   string
++				bypass bool
++			}{
++				{admin, true},
++				{"ADMIN.EXAMPLE.TEST:443", true},
++				{admin + ".:8080", true},
++				{"api.example.test", false},
++				{"example.test", false},
++				{"evil-" + admin, false},
++				{admin + ".evil.invalid", false},
++				{admin + ":443:invalid", false},
++			}
++			for _, tc := range cases {
++				t.Run(tc.host, func(t *testing.T) {
++					before := atomic.LoadInt64(&securityCalls)
++					req := httptest.NewRequest(http.MethodPost, "https://example.invalid/api/settings", strings.NewReader(body))
++					req.Host = tc.host
++					req.RemoteAddr = "192.0.2.229:12345"
++					// Forwarding headers must never grant a host exemption.
++					req.Header.Set("X-Forwarded-Host", admin)
++					req.Header.Set("X-Crowdsec-Appsec-Host", admin)
++					recorder := httptest.NewRecorder()
++					handler.ServeHTTP(recorder, req)
++					want := http.StatusForbidden
++					if tc.bypass {
++						want = http.StatusUnauthorized
++						if atomic.LoadInt64(&securityCalls) != before {
++							t.Fatal("excluded hostname reached CrowdSec")
++						}
++					}
++					if recorder.Code != want {
++						t.Fatalf("status = %d, want %d; body = %q", recorder.Code, want, recorder.Body.String())
++					}
++				})
++			}
++		})
++	}
++}
+diff -ruN plug-a/pkg/configuration/configuration.go plug-b/pkg/configuration/configuration.go
+--- plug-a/pkg/configuration/configuration.go	2026-12-01 10:24:37.183921157 +0700
++++ plug-b/pkg/configuration/configuration.go	2026-12-01 10:24:44.195885092 +0700
+@@ -45,6 +45,7 @@
+ // Config the plugin configuration.
+ type Config struct {
+ 	Enabled                                    bool     `json:"enabled,omitempty"`
++	ExcludedHosts                              []string `json:"excludedHosts,omitempty"`
+ 	LogLevel                                   string   `json:"logLevel,omitempty"`
+ 	LogFormat                                  string   `json:"logFormat,omitempty"`
+ 	LogFilePath                                string   `json:"logFilePath,omitempty"`
+diff -ruN plug-a/pkg/ip/ip.go plug-b/pkg/ip/ip.go
+--- plug-a/pkg/ip/ip.go	2026-12-01 10:24:37.184107907 +0700
++++ plug-b/pkg/ip/ip.go	2026-12-01 10:24:47.292884131 +0700
+@@ -126,20 +126,29 @@
+ 	return trusted
+ }
+ 
+-// GetRemoteIP returns the first IP of the custom header that is not in the pool when the peer is trusted, or the peer IP otherwise.
++// GetRemoteIP returns the single custom-header IP when the peer is a configured proxy, or the peer IP otherwise.
++// Local patch: fail closed on a missing, repeated, invalid or self-referencing forwarded IP instead of falling back to the proxy IP.
+ func GetRemoteIP(req *http.Request, strategy *PoolStrategy, customHeader string) (string, error) {
+-	peerIP, _, err := net.SplitHostPort(req.RemoteAddr)
++	remoteIP, _, err := net.SplitHostPort(req.RemoteAddr)
+ 	if err != nil {
+ 		return "", fmt.Errorf("GetRemoteIP:extractIP: %w", err)
+ 	}
+-	peerIP = removeIPv6Zone(peerIP)
+-	if !strategy.trustsPeer(peerIP) {
+-		return peerIP, nil
++	peer := net.ParseIP(removeIPv6Zone(remoteIP))
++	if peer == nil {
++		return "", errors.New("GetRemoteIP:invalidPeer")
+ 	}
+-	if remoteIP := strategy.getIP(req, customHeader); len(remoteIP) != 0 {
+-		return remoteIP, nil
++	if strategy.Checker != nil && strategy.Checker.ContainsIP(peer) {
++		values := req.Header.Values(customHeader)
++		if len(values) != 1 {
++			return "", errors.New("GetRemoteIP:invalidForwardedIP")
++		}
++		client := net.ParseIP(removeIPv6Zone(strings.TrimSpace(values[0])))
++		if client == nil || client.Equal(peer) {
++			return "", errors.New("GetRemoteIP:invalidForwardedIP")
++		}
++		return client.String(), nil
+ 	}
+-	return peerIP, nil
++	return peer.String(), nil
+ }
+ 
+ func removeIPv6Zone(addr string) string {

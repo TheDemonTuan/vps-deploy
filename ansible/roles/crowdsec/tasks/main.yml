@@ -13,10 +13,15 @@
     group: root
     mode: "0644"
 
-- name: CrowdSec and the nftables firewall bouncer
+# Their RPMs restart their own service on an upgrade (%postun).
+- name: CrowdSec and the nftables firewall bouncer, at the versions group_vars/edge.yml pins
   ansible.builtin.dnf:
-    name: [crowdsec, crowdsec-firewall-bouncer-nftables]
+    name:
+      - "crowdsec-{{ crowdsec_version }}"
+      - "crowdsec-firewall-bouncer-nftables-{{ crowdsec_firewall_bouncer_version }}"
     state: present
+    # Never downgrade: the LAPI's crowdsec.db may already carry a newer schema. A revert is lowered by hand.
+    allow_downgrade: false
 
 - name: CrowdSec unit drop-in directories
   ansible.builtin.file:
