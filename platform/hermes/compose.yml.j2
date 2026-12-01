@@ -59,6 +59,9 @@ services:
     # Bot Screen (host_vars `desktop`): the same release built with TigerVNC, Xfce and a distro
     # Chromium (its -desktop tag). Bump it together with x-agent's image.
     image: nousresearch/hermes-agent:v0.23.4-desktop@sha256:d7f13dd62ea8fd9b231687f144717ba6f6e39f5dd5af5850e4c19f3bf618d746
+    # Stable across recreations: Chromium's profile lock names its host, and Hermes refuses a profile
+    # locked from another host (the old container's id) instead of clearing the stale lock.
+    hostname: {{ agent.name }}
 {% endif %}
     environment:
       # Set here, not in a .env the agent can write: it selects the pinned policy.
