@@ -6,7 +6,7 @@
 name: ai-office
 services:
   collector:
-    image: ghcr.io/thedemontuan/ai-office:fcb28c175bd9102f23ad996776235c1fb1b85743@sha256:ff1ce6934e81432f02a0885eec007ad5ca1e18079ba526815d1a89539144616a
+    image: ghcr.io/thedemontuan/ai-office:15caa227941246f4986d18a8d203bf625d4d192c@sha256:a1f25c01a26578ee1f90f22ab3fe85231b6e100c589748b198af1b76b84cc341
     container_name: ai-office-collector
     restart: unless-stopped
     entrypoint: [/collector]
