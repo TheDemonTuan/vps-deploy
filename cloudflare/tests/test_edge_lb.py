@@ -26,14 +26,16 @@ class EdgeLb(unittest.TestCase):
             with self.assertRaisesRegex(Failure, 'EDGE_NODE_REQUIRED'):
                 edge_lb.plan(root)
 
-    def test_the_lease_object_migrates_once_and_secrets_survive_uploads(self):
+    def test_each_durable_object_class_migrates_once_and_secrets_survive_uploads(self):
         edge = edge_lb.plan()
         first = edge_lb.bindings(edge, None)
-        self.assertEqual(first['migrations'], {'new_tag': 'v1', 'new_sqlite_classes': ['Lease']})
+        self.assertEqual(first['migrations'], {'new_tag': 'v2', 'steps': [{'new_sqlite_classes': ['Lease']}, {'new_sqlite_classes': ['Live']}]})
         self.assertEqual(first['keep_bindings'], ['secret_text'])
         self.assertIn({'type': 'queue', 'name': 'WRITES', 'queue_name': 'edge-lb-writes'}, first['bindings'])
         self.assertIn(edge_lb.WRITE_LIMIT, first['bindings'])
-        self.assertNotIn('migrations', edge_lb.bindings(edge, 'v1'))
+        # The deployed Worker has Lease (v1): only Live is created, nothing is recreated.
+        self.assertEqual(edge_lb.bindings(edge, 'v1')['migrations'], {'new_tag': 'v2', 'old_tag': 'v1', 'steps': [{'new_sqlite_classes': ['Live']}]})
+        self.assertNotIn('migrations', edge_lb.bindings(edge, 'v2'))
 
     def test_narrower_routes_on_a_balanced_host_are_removed_but_not_other_workers(self):
         class Routes:

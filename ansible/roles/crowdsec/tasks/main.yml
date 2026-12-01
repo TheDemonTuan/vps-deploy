@@ -262,6 +262,30 @@
       dest: /etc/crowdsec/notifications/http_telegram.yaml
       sync: true
 
+# profiles.yaml also notifies http_livemap: edge-lb's live map (platform/README.md "Live map"). Its
+# Bearer is sha256("live:" + NODE_KEY), as the Worker derives it, from secrets_source's NODE_KEY
+# (/etc/platform/edge-node-key, the same on every node).
+- name: NODE_KEY for the live map's key
+  ansible.builtin.slurp:
+    src: /etc/platform/edge-node-key
+  delegate_to: "{{ secrets_source }}"
+  run_once: true
+  register: crowdsec_node_key
+  no_log: true
+
+- name: Live map notifications plugin config
+  ansible.builtin.template:
+    src: "{{ platform_src }}/crowdsec/http_livemap.yaml.j2"
+    dest: /etc/crowdsec/notifications/http_livemap.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    live_key: "{{ ('live:' ~ (crowdsec_node_key.content | b64decode | trim)) | hash('sha256') }}"
+  diff: false
+  no_log: true
+  notify: Reload crowdsec
+
 - name: LAPI move (lapi.sh, its units, the tunnel unit, Litestream for crowdsec.db)
   ansible.builtin.copy:
     src: "{{ platform_src }}/crowdsec/{{ item.src }}"

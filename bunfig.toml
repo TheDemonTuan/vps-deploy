@@ -1,0 +1,3 @@
+# edge-lb uploads live.html as a Text module (a string); bun test imports it the same way.
+[loader]
+".html" = "text"

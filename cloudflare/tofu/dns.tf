@@ -1,6 +1,6 @@
 locals {
   static_dns_records = {
-    # thedemontuan.dev (12 records)
+    # thedemontuan.dev (13 records)
     "tdt_cname_api" = {
       zone_id  = var.zones["thedemontuan.dev"]
       id       = "e175381251d70c2945b3c563894f622a"
@@ -54,6 +54,19 @@ locals {
       proxied  = true
       ttl      = 1
       comment  = null
+      priority = null
+    }
+    # Live map (platform/README.md "Live map"): edge-lb's route answers; the address only puts the
+    # host behind Cloudflare. Made here, so no id to import.
+    "tdt_aaaa_live" = {
+      zone_id  = var.zones["thedemontuan.dev"]
+      id       = null
+      name     = "live.thedemontuan.dev"
+      type     = "AAAA"
+      content  = "100::"
+      proxied  = true
+      ttl      = 1
+      comment  = "edge-lb live map"
       priority = null
     }
     "tdt_txt_dkim" = {
@@ -330,7 +343,7 @@ resource "cloudflare_dns_record" "records" {
 }
 
 import {
-  for_each = local.static_dns_records
+  for_each = { for k, v in local.static_dns_records : k => v if v.id != null }
   to       = cloudflare_dns_record.records[each.key]
   id       = "${each.value.zone_id}/${each.value.id}"
 }

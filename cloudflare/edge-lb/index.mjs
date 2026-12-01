@@ -17,6 +17,9 @@
 // is at most PROMOTE_LAG_TXIDS behind the writer's last report (its peer.sh then makes it the
 // primary). The old writer stops taking writes by itself (mc-hub-api's writer-lease, platform/peer).
 import config from "./config.mjs";
+import { live, poll, visit } from "./live.mjs";
+
+export { Live } from "./live.mjs";
 
 const RETRY_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -68,6 +71,7 @@ const leases = new Map();
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.hostname === config.live?.host) return live(request, env, url);
     const site = config.sites[url.hostname];
     if (!site) return fetch(request);
     const started = Date.now();
@@ -84,6 +88,7 @@ export default {
         blobs: [url.hostname, named(meta.node || "edge"), request.method, meta.outcome],
         doubles: [status, Date.now() - started],
       });
+      visit(request, url, site, env, ctx, meta, status);
     }
   },
 
@@ -113,6 +118,7 @@ export default {
 
   // Every minute: each leased site's /healthz on every node, reported to the lease's object.
   async scheduled(event, env) {
+    const map = poll(env);
     const checks = {};
     for (const [host, site] of Object.entries(config.sites)) {
       if (!site.lease) continue;
@@ -135,6 +141,7 @@ export default {
       );
     }
     await Promise.all(Object.values(checks).map(({ site, results, loads }) => lease(env, site, { op: "check", results, loads })));
+    await map;
   },
 };
 

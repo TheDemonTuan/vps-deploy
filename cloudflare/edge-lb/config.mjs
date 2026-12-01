@@ -1,4 +1,11 @@
 export default {
+  "live": {
+    "access": {
+      "aud": "88100c28b58f8b6ca6ac8b0b1985fbf7ba3808fbf42b85c97a70ea93084102fa",
+      "team": "thedemontuan.cloudflareaccess.com"
+    },
+    "host": "live.thedemontuan.dev"
+  },
   "nodes": {
     "n1": {
       "ip": "134.185.89.192",
