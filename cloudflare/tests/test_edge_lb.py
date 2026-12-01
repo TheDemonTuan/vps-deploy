@@ -424,6 +424,18 @@ class EdgeLb(unittest.TestCase):
         self.assertEqual(cf.routes['cpa-api.thedemontuan.dev/*'], 'edge-lb')
         self.assertFalse(any(t.startswith('version edge-lb') or t == 'put edge-lb' for t in trace(cf)))
 
+    def test_a_failed_check_after_the_live_move_also_removes_the_new_ingest_route(self):
+        cf = before_rollout()
+        self.apply(cf, worker='edge-lb-cpa')
+        with self.assertRaisesRegex(Failure, 'EDGE_SECRETS_MISSING'):
+            self.apply(cf, worker='edge-lb-live')
+        self.owner_sets_secret(cf, 'edge-lb-live', 'LIVE_ANALYTICS_TOKEN')
+        # The ingest route did not win (edge-lb-live answered /ingest/ with 404): everything as before.
+        with self.assertRaisesRegex(Failure, r'EDGE_SMOKE_FAILED:edge-lb.*routes restored'):
+            self.apply(cf, failing={'edge-lb'}, worker='edge-lb-live')
+        self.assertNotIn('live.thedemontuan.dev/ingest/*', cf.routes)
+        self.assertEqual(cf.routes['live.thedemontuan.dev/*'], 'edge-lb')
+
     def test_nothing_changed_writes_nothing(self):
         cf = settled()
         summary = self.apply(cf)
