@@ -18,10 +18,13 @@
 // primary). The old writer stops taking writes by itself (mc-hub-api's writer-lease, platform/peer).
 import config from "./config.mjs";
 import { DOWN_MS, RETRY_STATUS, SAFE, downUntil, metric, named, pickOrder, send, timing } from "./balance.mjs";
-import { live, poll, visit } from "./live.mjs";
+import { ingest, visit } from "./feed.mjs";
 import { stamp } from "./version.mjs";
 
-export { Live } from "./live.mjs";
+// shortcut: the live map moved to edge-lb-live; this empty class keeps edge-lb's old Live namespace
+// (migration v2) valid without a migration. Delete it with a v3 deleted_classes upload only if that
+// storage (24 h of old map events) ever matters.
+export class Live {}
 
 const STICKY = "__Host-edge-primary";
 // Deploy probes check one node: "X-Edge-Node: <id>", honoured only from a node's own address, so
@@ -63,7 +66,11 @@ const leases = new Map();
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.hostname === config.live?.host) return live(request, env, url);
+    // Only the route live.<zone>/ingest/* leads here on the live map's host (edge-lb-live has the rest).
+    if (url.hostname === config.live?.host) {
+      const answer = url.pathname === "/ingest/crowdsec" && request.method === "POST" ? await ingest(request, env) : new Response("Not Found", { status: 404 });
+      return stamp(request, env, answer);
+    }
     const site = config.sites[url.hostname];
     if (!site) return fetch(request);
     const started = Date.now();
@@ -105,7 +112,6 @@ export default {
 
   // Every minute: each leased site's /healthz on every node, reported to the lease's object.
   async scheduled(event, env) {
-    const map = poll(env);
     const checks = {};
     for (const [host, site] of Object.entries(config.sites)) {
       if (!site.lease) continue;
@@ -128,7 +134,6 @@ export default {
       );
     }
     await Promise.all(Object.values(checks).map(({ site, results, loads }) => lease(env, site, { op: "check", results, loads })));
-    await map;
   },
 };
 

@@ -1,74 +1,48 @@
-// Live map on config.live.host (platform/README.md "Live map"). Page views seen by this Worker,
-// CrowdSec's bans and AppSec blocks (the LAPI's http_livemap notification) and Cloudflare's WAF
-// blocks (GraphQL, each cron minute) go to one Durable Object, which keeps 24 hours in SQLite and
+// edge-lb-live: the live map on config.live.host (platform/README.md "Live map"). Page views seen by
+// edge-lb, CrowdSec's bans and AppSec blocks (the LAPI's http_livemap notification, which edge-lb
+// checks on its route live.<zone>/ingest/*: feed.mjs) and Cloudflare's WAF blocks (GraphQL, this
+// Worker's cron each minute) go to one Durable Object, which keeps 24 hours in SQLite and
 // pushes every event to the open pages over hibernating WebSockets. /full/ (Access; its JWT is
 // checked here too) sees addresses, hosts and user agents. The public page never sees a reader's
 // address or network, and an attacker's address only as its /24 (IPv6 /48).
 import config from "./config.mjs";
 import page from "./live.html";
+import { clean } from "./clean.mjs";
+import { stamp } from "./version.mjs";
 
 const DAY = 86_400_000;
 const SOCKETS = { public: 300, full: 20 };
 const PER_ADDRESS = 4;
 const RECENT = 120;
-// Page views: each isolate posts once a second, the first VISITS_PER_SECOND in full and the rest
-// merged into one counted event (n) per country, node and outcome: a flood of page loads stays one
-// Durable Object request a second per isolate and every view is still counted.
-const VISITS_PER_SECOND = 20;
 // Viewers get one message per FLUSH_MS; past FLUSH_MAX events the rest go out merged, with counts.
 const FLUSH_MS = 250;
 const FLUSH_MAX = 300;
-const BOT = /bot|crawl|spider|slurp|preview|externalhit|headless|lighthouse|curl|wget|python|go-http|java\//i;
-const NODE_IPS = new Set(Object.values(config.nodes).map((node) => node.ip));
 // Blocks only: whoever passes a challenge gets through, so a challenge is not a blocked attack.
 const ACTIONS = ["block"];
-// Crawlers (BOT) still show on the map, but are not readers: no page view, visitor or online count.
+// Crawlers (feed.mjs BOT) still show on the map, but are not readers: no page view, visitor or online count.
 const PEOPLE = "json_extract(j, '$.bot') IS NULL";
 const WAF_QUERY = `query ($zones: [string!], $since: Time!, $hour: Time!) { viewer { zones(filter: { zoneTag_in: $zones }) {
   firewallEventsAdaptive(filter: { datetime_geq: $since, action_in: ${JSON.stringify(ACTIONS)} }, limit: 500, orderBy: [datetime_ASC]) {
     datetime action source description sampleInterval rayName clientIP clientCountryName clientAsn clientASNDescription clientRequestHTTPHost clientRequestPath userAgent }
   httpRequestsAdaptiveGroups(filter: { datetime_geq: $hour }, limit: 100, orderBy: [datetimeMinute_ASC]) { count dimensions { datetimeMinute } } } } }`;
 
-let visits = null;
 let accessKeys = { at: 0, keys: new Map() };
 let pageHashes;
 
-// A reader's page load on a balanced site: a document GET that worked (2xx, or 304 from a revalidation;
-// a redirect is not a page), not an admin's or a writer-bound page.
-export function visit(request, url, site, env, ctx, meta, status) {
-  const rules = config.rules[site.rules];
-  if (!env.LIVE || request.method !== "GET" || !status || (status >= 300 && status !== 304) || rules.any_node) return;
-  const dest = request.headers.get("sec-fetch-dest");
-  if (dest ? dest !== "document" : !(request.headers.get("accept") || "").includes("text/html")) return;
-  const cookie = request.headers.get("cookie") || "";
-  if (url.pathname.startsWith("/api/") || rules.primary_paths.some((p) => new RegExp(p).test(url.pathname)) ||
-    rules.primary_cookies.some((name) => cookie.includes(name + "="))) return;
-  const cf = request.cf ?? {};
-  const ua = request.headers.get("user-agent") || "";
-  // A Worker's fetch() (CF-Worker: its zone) is a machine, and its cf.country is the Cloudflare
-  // location it ran in, not a reader's.
-  const event = clean({ t: Date.now(), k: "v", ip: request.headers.get("cf-connecting-ip"), cc: cf.country, city: cf.city, la: cf.latitude, lo: cf.longitude,
-    asn: cf.asn, org: cf.asOrganization, node: meta.node, out: meta.outcome, host: url.hostname, path: url.pathname, ua,
-    bot: BOT.test(ua) || !ua || request.headers.has("cf-worker") });
-  if (!visits) {
-    const batch = (visits = { list: [], merged: new Map() });
-    ctx.waitUntil(new Promise((done) => setTimeout(done, 1000)).then(() => {
-      visits = null;
-      return hub(env, "/event", [...batch.list, ...batch.merged.values()]);
-    }).catch(() => {}));
-  }
-  if (visits.list.length < VISITS_PER_SECOND) return void visits.list.push(event);
-  const key = `${event.cc}|${event.node}|${event.out}|${event.bot}`, same = visits.merged.get(key);
-  if (same) same.n = (same.n ?? 1) + 1;
-  else visits.merged.set(key, event);
-}
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.hostname !== config.live.host) return fetch(request);
+    return stamp(request, env, await live(request, env, url));
+  },
 
-// Each cron minute: Cloudflare's WAF blocks and request counts, old events out, fresh totals to every page.
-export function poll(env) {
-  return env.LIVE ? hub(env, "/poll", {}).catch(() => {}) : null;
-}
+  // Each cron minute: Cloudflare's WAF blocks and request counts, old events out, fresh totals to every page.
+  async scheduled(event, env) {
+    await hub(env, "/poll", {}).catch(() => {});
+  },
+};
 
-export async function live(request, env, url) {
+async function live(request, env, url) {
   const full = url.pathname === "/full" || url.pathname.startsWith("/full/");
   if (full && !(await accessGranted(request))) return new Response("Forbidden", { status: 403 });
   const path = full ? url.pathname.slice(5) || "/" : url.pathname;
@@ -79,31 +53,8 @@ export async function live(request, env, url) {
     const ip = request.headers.get("cf-connecting-ip") || "";
     return hubStub(env).fetch(new Request(`https://live/ws?tag=${full ? "full" : "public"}&ip=${encodeURIComponent(ip)}`, request));
   }
-  if (!full && path === "/ingest/crowdsec" && request.method === "POST") return ingest(request, env);
+  // /ingest/* is edge-lb's route (feed.mjs): a request for it here means that route is missing.
   return new Response("Not Found", { status: 404 });
-}
-
-// The LAPI node's http_livemap notification: a node's own address and the key derived from NODE_KEY.
-async function ingest(request, env) {
-  const key = env.NODE_KEY && (await liveKey(env));
-  if (!key || !NODE_IPS.has(request.headers.get("cf-connecting-ip")) || !same(request.headers.get("authorization") || "", `Bearer ${key}`)) {
-    return new Response("Forbidden", { status: 403 });
-  }
-  const text = await request.text();
-  if (text.length > 262_144) return new Response("Too large", { status: 413 });
-  let alerts;
-  try {
-    alerts = JSON.parse(text);
-  } catch {
-    alerts = null;
-  }
-  if (!Array.isArray(alerts)) return new Response("Expected a JSON array of alerts", { status: 400 });
-  const now = Date.now();
-  const events = alerts.slice(0, 500).filter((a) => a && typeof a.scenario === "string" && a.scenario).map((a) =>
-    clean({ t: now, k: a.scenario.startsWith("crowdsecurity/appsec-") ? "a" : "b", ip: a.ip, cc: a.cc, la: a.la, lo: a.lo, asn: a.asn,
-      org: a.org, node: a.machine, what: a.scenario, dur: a.ban }));
-  if (events.length) await hub(env, "/event", events);
-  return new Response(null, { status: 204 });
 }
 
 export class Live {
@@ -268,24 +219,6 @@ function mask(ip) {
   return `${[...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t].slice(0, 3).join(":")}::/48`;
 }
 
-// Every event goes through here: bounded strings, real coordinates, known nodes.
-export function clean(e) {
-  const out = { t: e.t, k: e.k };
-  const limits = { ip: 45, cc: 2, city: 48, org: 64, node: 8, out: 8, host: 80, path: 160, ua: 200, what: 96, act: 24, dur: 16, rid: 40 };
-  for (const [key, max] of Object.entries(limits)) if (typeof e[key] === "string" && e[key]) out[key] = e[key].slice(0, max);
-  const [la, lo] = [Number(e.la), Number(e.lo)];
-  if (Number.isFinite(la) && Number.isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (la || lo)) [out.la, out.lo] = [la, lo];
-  const asn = Number(e.asn);
-  if (Number.isSafeInteger(asn) && asn > 0) out.asn = asn;
-  const n = Math.floor(Number(e.n));
-  if (n > 1) out.n = Math.min(n, 1_000_000);
-  if (e.bot) out.bot = 1;
-  if (out.cc && !/^[A-Z]{2}$/.test(out.cc)) delete out.cc;
-  if (out.ip && !/^[0-9a-fA-F:.]+$/.test(out.ip)) delete out.ip;
-  if (out.node && !Object.hasOwn(config.nodes, out.node)) delete out.node;
-  return out;
-}
-
 async function pageResponse(url) {
   pageHashes ??= Promise.all([/<style>([\s\S]*?)<\/style>/, /<script>([\s\S]*?)<\/script>/].map(async (re) =>
     `'sha256-${btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(page.match(re)[1])))))}'`));
@@ -334,19 +267,6 @@ async function accessKey(team, kid) {
 const bytes64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (ch) => ch.charCodeAt(0));
 const text64 = (s) => new TextDecoder().decode(bytes64(s));
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
-
-// What the nodes send as Bearer: derived, so NODE_KEY itself (which can take the lease) never sits in CrowdSec's config.
-async function liveKey(env) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`live:${env.NODE_KEY}`));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function same(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
 
 const hubStub = (env) => env.LIVE.get(env.LIVE.idFromName("live"));
 const hub = (env, path, body) => hubStub(env).fetch(`https://live${path}`, { method: "POST", body: JSON.stringify(body) });

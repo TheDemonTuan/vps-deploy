@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, test } from 'node:test';
-import worker from '../edge-lb/index.mjs';
-import { Live, clean, redact, visit } from '../edge-lb/live.mjs';
+import edgeWorker from '../edge-lb/index.mjs';
+import worker, { Live, redact } from '../edge-lb/live.mjs';
+import { clean } from '../edge-lb/clean.mjs';
+import { visit } from '../edge-lb/feed.mjs';
 import config from '../edge-lb/config.mjs';
 
 const HOST = config.live.host;
@@ -112,7 +114,8 @@ test('a flood of page loads is one request a second per isolate, and every view 
 });
 
 test('CrowdSec alerts come only from a node with the derived key, and arrive cleaned', async () => {
-  const send = (ip, key, body) => worker.fetch(new Request(`https://${HOST}/ingest/crowdsec`, {
+  // edge-lb (route live.<zone>/ingest/*) holds NODE_KEY and checks the key; edge-lb-live has neither.
+  const send = (ip, key, body) => edgeWorker.fetch(new Request(`https://${HOST}/ingest/crowdsec`, {
     method: 'POST', body: JSON.stringify(body), headers: { 'cf-connecting-ip': ip, authorization: `Bearer ${key}` } }), env, ctx());
   const alert = { scenario: 'crowdsecurity/ssh-bf', ip: '203.0.113.5', cc: 'CN', la: 39.9, lo: 116.4, asn: '4134', org: 'Chinanet', machine: NODE, ban: '4h' };
   assert.equal((await send('203.0.113.99', liveKey, [alert])).status, 403);
@@ -125,6 +128,18 @@ test('CrowdSec alerts come only from a node with the derived key, and arrive cle
   // Not an address, not a country, no coordinates (CrowdSec's 0,0), an unknown machine: dropped, the rest kept and bounded.
   assert.deepEqual({ ...block, t: 0 }, { t: 0, k: 'a', org: 'x'.repeat(64), what: 'crowdsecurity/appsec-vpatch' });
   assert.equal(posted.at(-1).body.length, 2);
+  // The live Worker never takes alerts: a 404 there (not edge-lb's 403) means the ingest route is missing.
+  const direct = await worker.fetch(new Request(`https://${HOST}/ingest/crowdsec`, { method: 'POST', body: '[]', headers: { 'cf-connecting-ip': NODE_IP, authorization: `Bearer ${liveKey}` } }), env, ctx());
+  assert.equal(direct.status, 404);
+});
+
+test('the live Worker polls its object each cron minute and stamps smoke checks', async () => {
+  await worker.scheduled({}, env);
+  assert.equal(posted.at(-1).path, '/poll');
+  env.VERSION = { id: 'v-live' };
+  const html = await worker.fetch(new Request(`https://${HOST}/`, { headers: { 'x-edge-smoke': '1' } }), env, ctx());
+  assert.equal(html.headers.get('x-edge-version'), 'v-live');
+  assert.equal((await worker.fetch(new Request(`https://${HOST}/`), env, ctx())).headers.get('x-edge-version'), null);
 });
 
 test('the public stream hides readers and cuts attackers to their network; the full one keeps everything', () => {
