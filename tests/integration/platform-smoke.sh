@@ -217,7 +217,10 @@ providers:
 log:
   level: ERROR
 YAML
-docker run -d --name edge-traefik --network edge-fixture-app -p 127.0.0.1:18080:80 -v "$fixture/dynamic:/etc/traefik/dynamic:ro" -v "$fixture/traefik.yml:/etc/traefik/traefik.yml:ro" traefik:v3.7.13 >/dev/null
+# The edge's own Traefik, pinned only in platform/edge/compose.yml.j2 (kept current by Renovate).
+traefik_image=$(sed -n 's/^ *image: \(traefik:[^ ]*\)$/\1/p' "$root/platform/edge/compose.yml.j2")
+[[ $traefik_image =~ ^traefik:v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'One traefik:vX.Y.Z image expected in platform/edge/compose.yml.j2' >&2; exit 1; }
+docker run -d --name edge-traefik --network edge-fixture-app -p 127.0.0.1:18080:80 -v "$fixture/dynamic:/etc/traefik/dynamic:ro" -v "$fixture/traefik.yml:/etc/traefik/traefik.yml:ro" "$traefik_image" >/dev/null
 for _ in {1..40}; do if curl -fsS --cacert "$ca" "https://$api/api/health" | python3 -c 'import json,sys;assert json.load(sys.stdin)["deployment_slot"]=="blue"' 2>/dev/null; then break; fi; sleep .5; done
 curl -fsS --cacert "$ca" "https://$api/api/health" | assert_json '{"deployment_slot":"blue"}'
 install -d -m 0700 "$fixture/source/.deploy"
