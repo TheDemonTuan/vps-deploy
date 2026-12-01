@@ -182,22 +182,44 @@ Production changes go through the workflow `.github/workflows/edge-lb.yml` (`CLO
 in the `production` environment; Workers Scripts Edit, Workers Routes Edit, Queues Edit, Zone Read
 on every zone):
 
-- **Pull request**: tests, `config.mjs` equals its rendering, and `--operation plan`: which Workers
-  the change uploads (each Worker's digest at the base and the head; no Cloudflare access).
+- **Pull request**: edge-lb's own tests (`test_edge_lb.py`, `test_edge_lb.mjs`, `test_live.mjs`),
+  `config.mjs` equals its rendering, and `--operation plan`: which Workers the change uploads (each
+  Worker's digest at the base and the head; no Cloudflare access).
 - **Push to main**: `--operation apply --steady`. A Worker whose contents changed goes out as a
   version at 0% beside the serving one, is checked on its real hosts through
   `Cloudflare-Workers-Version-Overrides` (each answer must carry that version in `X-Edge-Version`
   and the expected status: `SMOKE` in `edge_lb.py`), then takes all traffic; a failed check leaves
   the old version serving. A Worker that did not change is not uploaded (its `DEPLOY_DIGEST`
   binding matches). Anything a rollout does (a new Worker, a route, a secret, a Durable Object
-  migration, a cron, the queue) fails the job instead: run it by hand.
-- **By hand** (Actions → edge-lb → Run workflow, from main): `survey`; `apply` with a `worker`
-  (that Worker and its hosts: routes move to it, and only after their check does the Worker that
-  gave them up change; it refuses to deliver a Worker that still serves hosts another Worker should
-  take); `force` delivers that Worker unchanged; `rollback` with a `worker` (and a `version`, by
-  default the one it served before): all its traffic back at once, then its hosts checked by
-  status. Then revert the change on main, or the next push delivers it again.
-- **Hourly**: `survey --strict`; fails on any drift (an upload due, a route, a secret, a cron).
+  migration, a cron, the queue) fails the job instead (`EDGE_NEEDS_ROLLOUT`, which names the
+  dispatch to run next).
+- **By hand** (Actions → edge-lb → Run workflow, from main; `gh workflow run edge-lb.yml --ref main
+  -f operation=… -f worker=…`):
+  - `survey`;
+  - `apply` with a `worker`: that Worker and its hosts. Routes move to it, and only after their
+    check does the Worker that gave them up change; it refuses to deliver a Worker that still
+    serves hosts another Worker should take. `force=true` delivers that Worker unchanged;
+  - `rollback` with a `worker` (and a `version`, by default the one it served before): all its
+    traffic back at once, then its hosts checked by status. Then revert the change on main, or the
+    next push delivers it again;
+  - `unroute` with `worker` edge-lb-cpa or edge-lb-live: that Worker's hosts back on edge-lb, then
+    checked by status (a failed check puts them back). Only while edge-lb serves its version from
+    before the split (bindings with `LIVE_ZONES`, without `DEPLOY_DIGEST`), the only one that still
+    serves those hosts; otherwise refused: `rollback` edge-lb to that version first. A push or
+    `apply` moves them again, so fix the Worker before.
+- **Hourly**: `survey --strict` in `production` without a deployment record; fails on any drift
+  (an upload due, a route, a secret, a cron).
+
+First rollout of the split (each step a Run workflow on main, after its check passes):
+
+| Step | Inputs | Expect | If it goes wrong |
+|---|---|---|---|
+| R0 | `operation=survey` | uploads edge-lb-cpa, edge-lb-live, edge-lb; 4 route changes; LIVE_ANALYTICS_TOKEN missing on edge-lb-live | nothing changed |
+| R1 | `operation=apply worker=edge-lb-cpa` | edge-lb-cpa created, `cpa.`/`cpa-api.` routes moved, check passed; R0 again no longer lists edge-lb-cpa | a failed check puts the routes back by itself; later: `operation=unroute worker=edge-lb-cpa` |
+| R1b | `operation=apply worker=edge-lb-cpa force=true`, then `operation=rollback worker=edge-lb-cpa`, then `operation=apply worker=edge-lb-cpa` | the Versions path (0%, check, 100%) and a rollback work on the least critical Worker | refused 0%: `SMOKE_PERCENT = 0.01` |
+| R2 | `operation=apply worker=edge-lb-live`; set LIVE_ANALYTICS_TOKEN on edge-lb-live in the dashboard; the same again | first run stops at `EDGE_SECRETS_MISSING`; second: `live.…/ingest/*` to edge-lb, `live.…/*` to edge-lb-live, checks passed (edge-lb's 403 on the ingest proves the specific route wins) | a failed check puts the routes back by itself; later: `operation=unroute worker=edge-lb-live` |
+| R3 | `operation=apply worker=edge-lb` | a version at 0%, checked on `/`, `/api/posts`, `api.…/healthz`, the ingest; then 100% | a failed check keeps the old one; later: `operation=rollback worker=edge-lb` |
+| R4 | `operation=apply`, then `operation=survey` | nothing written, `uploads` and `route_changes` empty | |
 
 `apply` checks its write permissions first with writes that change nothing (edge-lb's cron triggers,
 one route), and moves no route to a Worker that lacks its secrets: set them in the dashboard and run
