@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -33,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'lib'))
 from core import Failure as CoreFailure, app_hosts, app_registration, host_registration, parse_yaml  # noqa: E402
-from tunnel_api import Client, Failure, inventory_list  # noqa: E402
+from tunnel_api import Client, Failure, inventory_list, permission  # noqa: E402
 
 WORKER = Path(__file__).with_name('edge-lb')
 SCRIPT = 'edge-lb'            # mc-hub, mc-hub-api, and the live map's CrowdSec ingest (Lease, queue, cron)
@@ -58,6 +59,10 @@ METRICS = {'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}
 VERSION = {'type': 'version_metadata', 'name': 'VERSION'}
 # The digest of what apply uploaded rides along as a binding of that version (apply's read-back: deployed()).
 DIGEST = 'DEPLOY_DIGEST'
+# A new version's share while it is smoke-checked: the version-overrides docs deploy it at 0%; the
+# API reference lists 0.01 as the least share. If the API refuses 0, 0.01 (1 request in 10,000).
+SMOKE_PERCENT = 0
+SMOKE_SECONDS = 30
 
 
 # CLIProxyAPI's two hosts (platform/README.md "CLIProxyAPI"): every node whose ansible host_vars set
@@ -251,28 +256,120 @@ def digest(metadata, files):
     return content.hexdigest()
 
 
-def upload(client, edge, metadata):
-    """Multipart script upload (Workers API); routes stay as they are."""
-    parts = [('metadata', 'metadata.json', 'application/json', json.dumps(metadata).encode()),
-             ('index.mjs', 'index.mjs', 'application/javascript+module', (WORKER / 'index.mjs').read_bytes()),
-             ('config.mjs', 'config.mjs', 'application/javascript+module', module(edge['worker']).encode()),
-             ('live.mjs', 'live.mjs', 'application/javascript+module', (WORKER / 'live.mjs').read_bytes()),
-             # text/plain: a Text module, imported as a string
-             ('live.html', 'live.html', 'text/plain', (WORKER / 'live.html').read_bytes())]
+def script_path(client, script):
+    return '/accounts/' + client.account + '/workers/scripts/' + script
+
+
+def deployed(client, script):
+    """The version serving the Worker, and the digest apply uploaded with it.
+
+    Documented reads only: the first deployment serves traffic, the first version is the newest.
+    /settings does not say which version it describes, so its DEPLOY_DIGEST counts only while
+    the newest version is the one serving all traffic; otherwise digest is None (apply uploads)."""
+    path = script_path(client, script)
+    deployments = result(client, 'GET', path + '/deployments')['deployments']
+    serving = deployments[0]['versions'] if deployments else []
+    items = result(client, 'GET', path + '/versions')['items']
+    state = {'version': max(serving, key=lambda v: v['percentage'])['version_id'] if serving else None,
+             'latest': items[0]['id'] if items else None, 'digest': None, 'source': None, 'split': len(serving) > 1}
+    if state['version'] and state['latest'] == state['version'] and not state['split']:
+        state['source'] = items[0].get('metadata', {}).get('source')
+        state['digest'] = next((b.get('text') for b in result(client, 'GET', path + '/settings').get('bindings', [])
+                                if b.get('type') == 'plain_text' and b.get('name') == DIGEST), None)
+    return state
+
+
+def send_worker(client, method, path, metadata, files):
+    """Multipart Worker upload: PUT a script (deployed at once) or POST one of its versions (no traffic)."""
+    parts = [('metadata', 'metadata.json', 'application/json', json.dumps(metadata).encode())] + [(n, n, k, d) for n, k, d in files]
     boundary = uuid.uuid4().hex
     body = b''.join(b'--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n%s\r\n'
                     % (boundary.encode(), name.encode(), filename.encode(), kind.encode(), data)
                     for name, filename, kind, data in parts) + b'--%s--\r\n' % boundary.encode()
-    request = urllib.request.Request(
-        'https://api.cloudflare.com/client/v4/accounts/' + client.account + '/workers/scripts/' + SCRIPT, data=body, method='PUT',
-        headers={'Authorization': 'Bearer ' + client.token, 'Content-Type': 'multipart/form-data; boundary=' + boundary})
+    request = urllib.request.Request('https://api.cloudflare.com/client/v4' + path, data=body, method=method,
+                                     headers={'Authorization': 'Bearer ' + client.token, 'Content-Type': 'multipart/form-data; boundary=' + boundary})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            if json.loads(response.read(1 << 20)).get('success') is not True:
-                raise Failure('WORKER_UPLOAD_FAILED')
+            value = json.loads(response.read(1 << 20))
     except urllib.error.HTTPError as error:
         codes = [item.get('code') for item in json.loads(error.read(1 << 20) or b'{}').get('errors', [])][:8]
-        raise Failure('WORKER_UPLOAD_FAILED: HTTP ' + str(error.code) + ' error_codes=' + json.dumps(codes)) from None
+        detail = '; required permission: ' + permission(path, method) if error.code in (401, 403) else ''
+        raise Failure('WORKER_UPLOAD_FAILED: HTTP ' + str(error.code) + ' error_codes=' + json.dumps(codes) + detail) from None
+    if value.get('success') is not True:
+        raise Failure('WORKER_UPLOAD_FAILED')
+    return value['result']
+
+
+def deploy(client, script, versions):
+    """Traffic split [(version, percentage)] of a Worker (Workers deployments API)."""
+    result(client, 'POST', script_path(client, script) + '/deployments',
+           {'strategy': 'percentage', 'versions': [{'version_id': version, 'percentage': share} for version, share in versions]})
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def probe(method, url, headers):
+    """(status, X-Edge-Version) of one request; 0 when nothing answered."""
+    request = urllib.request.Request(url, method=method, headers=headers, data=b'' if method == 'POST' else None)
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=15) as response:
+            return response.status, response.headers.get('x-edge-version')
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers.get('x-edge-version')
+    except (urllib.error.URLError, OSError):
+        return 0, None
+
+
+def smoke(script, version):
+    """SMOKE[script] on the real hosts, each answered by `version` (its X-Edge-Version) with the expected
+    status, retried while deployments reach the location (a few seconds). version None: the status
+    alone (a version older than this tool stamps nothing)."""
+    headers = {'User-Agent': 'edge-lb-smoke', 'X-Edge-Smoke': '1'}
+    if version:
+        headers['Cloudflare-Workers-Version-Overrides'] = script + '="' + version + '"'
+    for method, url, status in SMOKE[script]:
+        deadline = time.monotonic() + SMOKE_SECONDS
+        while True:
+            got, answered = probe(method, url, headers)
+            if got == status and (version is None or answered == version):
+                break
+            if time.monotonic() >= deadline:
+                raise Failure('EDGE_SMOKE_FAILED:' + script + ':' + method + ' ' + url + ': HTTP ' + str(got) + ', version ' +
+                              (answered or 'none') + ' (wanted ' + str(status) + ', ' + (version or 'any') + ')')
+            time.sleep(2)
+
+
+def deliver(client, script, metadata, files, state, routed):
+    """One Worker's upload. Routed: a version at 0% beside the serving one, smoke-checked through the
+    version override, then all traffic (or back to the old one). Unrouted: straight to all traffic."""
+    path = script_path(client, script)
+    previous = state and state['version']
+    if state is None or 'migrations' in metadata:
+        # The Versions API takes no Durable Object migration: a new Worker or a migration goes out whole, at once.
+        send_worker(client, 'PUT', path, metadata, files)
+        version = deployed(client, script)['version']
+        if routed:
+            smoke(script, version)
+        return {'version': version, 'previous': previous, 'via': 'put'}
+    new = send_worker(client, 'POST', path + '/versions', metadata, files)['id']
+    if not routed:
+        deploy(client, script, [(new, 100)])
+        return {'version': new, 'previous': previous, 'via': 'versions'}
+    try:
+        deploy(client, script, [(previous, 100), (new, SMOKE_PERCENT)])
+    except Failure as error:
+        raise Failure('EDGE_SMOKE_DEPLOYMENT_REFUSED:' + script + ': ' + str(error) + ' (SMOKE_PERCENT ' + str(SMOKE_PERCENT) +
+                      '; the API reference lists 0.01 as the least share)') from None
+    try:
+        smoke(script, new)
+    except Failure:
+        deploy(client, script, [(previous, 100)])
+        raise
+    deploy(client, script, [(new, 100)])
+    return {'version': new, 'previous': previous, 'via': 'versions'}
 
 
 def run(client, operation):
