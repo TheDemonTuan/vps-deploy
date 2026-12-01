@@ -96,7 +96,8 @@ balanced_apps: [mc-hub, mc-hub-api]
 # compress_at: custom compaction cap in tokens with Flash-Lite high (otherwise
 # 200000 with Flash-Lite medium); fallback: false = no automatic fallback; bot_api: a
 # telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
-# set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser, no tool
+# set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser (but with
+# desktop), no tool
 # lines in Telegram, every flagged command waits for its user's yes; render_offload: `render`
 # sends heavy ffmpeg renders to Modal (RENDER_* in its .env); fleet_read: read-only fleet metrics and logs
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
@@ -113,7 +114,12 @@ balanced_apps: [mc-hub, mc-hub-api]
 # /etc/platform/<name>-drive/rclone.conf); vast: `vast-lunar` rents a Vast.ai GPU desktop and renders
 # Lunar Rewind recordings on it (platform/vast-lunar; its Vast and SSH keys, vast-api-key and
 # vast-ssh-key, next to its .env); prompt: extra system prompt lines (its job, in Vietnamese);
-# mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2).
+# mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2);
+# desktop: Bot Screen (the -desktop image, compose.yml.j2): each profile's own Xfce screen with a
+# headed Chromium whose cookie jar persists, watched and taken over in the Webapp (needs `web`) so
+# the owner signs in to sites there; the agent then browses them with browser_exec.
+# A new `web` hostname also goes into cloudflare/tofu (Access app "Hermes Web", DNS, the node's
+# tunnel ingress, the free managed WAF exception).
 hermes_agents: []
 # The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers
 # (opencode.json.j2), all through CLIProxyAPI by their id there (without the prefix), with each

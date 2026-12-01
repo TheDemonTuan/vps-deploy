@@ -376,13 +376,15 @@
 
 # patches/: whole upstream files with a fix Hermes lacks, mounted over the image's (compose.yml.j2).
 # They replace the image's version, so an image bump stops here until they are re-ported onto it.
-- name: Hermes patches still match the pinned image's files
+# Checked in the agents' image and, on a node with a `desktop` agent, in its -desktop twin.
+- name: Hermes patches still match the pinned images' files
   ansible.builtin.command:
-    argv: [docker, run, --rm, --network, none, --entrypoint, sha256sum, "{{ hermes_image }}",
+    argv: [docker, run, --rm, --network, none, --entrypoint, sha256sum, "{{ item }}",
            /opt/hermes/agent/side_question.py, /opt/hermes/gateway/session_tui_side.py,
            /opt/hermes/gateway/session_commands.py, /opt/hermes/gateway/run_turn_runner.py]
+  loop: "{{ hermes_images[:1] + (hermes_images[1:] if hermes_agents | selectattr('desktop', 'defined') | selectattr('desktop') | list else []) }}"
   vars:
-    hermes_image: "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/compose.yml.j2') | regex_search('nousresearch/hermes-agent:\\S+') }}"
+    hermes_images: "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/compose.yml.j2') | regex_findall('nousresearch/hermes-agent:\\S+') }}"
   register: hermes_upstream
   changed_when: false
   check_mode: false
@@ -712,9 +714,15 @@
   ansible.builtin.shell: |
     set -euo pipefail
     url=https://{{ item.name }}.thedemontuan.dev/
-    api=https://api.telegram.org/bot$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/{{ 'default.env' if item.profiles is defined else '.env' }})
-    curl -fsS "$api/getChatMenuButton" | grep -qF "\"url\":\"$url\"" && exit 0
-    curl -fsS "$api/setChatMenuButton" -H 'content-type: application/json' \
+    token=$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/{{ 'default.env' if item.profiles is defined else '.env' }})
+    {% if item.bot_api | default(false) %}
+    # Through its local telegram-bot-api: a cloud API call would log the bot back in there.
+    api() { local m=$1; shift; docker exec {{ item.name }} curl -fsS "http://{{ item.name }}-bot-api:8081/bot$token/$m" "$@"; }
+    {% else %}
+    api() { local m=$1; shift; curl -fsS "https://api.telegram.org/bot$token/$m" "$@"; }
+    {% endif %}
+    api getChatMenuButton | grep -qF "\"url\":\"$url\"" && exit 0
+    api setChatMenuButton -H 'content-type: application/json' \
       -d "{\"menu_button\": {\"type\": \"web_app\", \"text\": \"Webapp\", \"web_app\": {\"url\": \"$url\"}}}" >/dev/null
     echo set
   args:
