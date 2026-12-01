@@ -83,17 +83,32 @@ const page = (path, headers = {}) => {
 };
 const site = config.sites['thedemontuan.dev'];
 
-test("a reader's page load becomes one visit; assets, admin pages, sessions and bots' errors do not", async () => {
+test("a reader's page load becomes one visit; assets, redirects, admin pages, sessions and errors do not", async () => {
   const c = ctx();
   visit(page('/posts/gojo/'), new URL('https://thedemontuan.dev/posts/gojo/'), site, env, c, { node: NODE, outcome: 'origin' }, 200);
   visit(page('/_astro/a.js', { 'sec-fetch-dest': 'script' }), new URL('https://thedemontuan.dev/_astro/a.js'), site, env, c, { node: NODE, outcome: 'origin' }, 200);
   visit(page('/admin/posts'), new URL('https://thedemontuan.dev/admin/posts'), site, env, c, { node: NODE, outcome: 'origin' }, 200);
   visit(page('/', { cookie: '__Host-mch_session=x' }), new URL('https://thedemontuan.dev/'), site, env, c, { node: NODE, outcome: 'origin' }, 200);
+  visit(page('/posts/gojo'), new URL('https://thedemontuan.dev/posts/gojo'), site, env, c, { node: NODE, outcome: 'origin' }, 301);
   visit(page('/missing'), new URL('https://thedemontuan.dev/missing'), site, env, c, { node: NODE, outcome: 'origin' }, 404);
+  visit(page('/', { 'cf-worker': 'example.com' }), new URL('https://thedemontuan.dev/'), site, env, c, { node: NODE, outcome: 'hit' }, 200);
   await c.settle();
   assert.equal(posted.length, 1);
+  // Another zone's Worker fetching the page: on the map as a machine, in no reader total.
+  assert.equal(posted[0].body[1].bot, 1);
   assert.deepEqual(posted[0].body[0], { t: posted[0].body[0].t, k: 'v', ip: '198.51.100.7', cc: 'VN', city: 'Hanoi', org: 'Viettel', node: NODE, out: 'origin',
     host: 'thedemontuan.dev', path: '/posts/gojo/', ua: 'Mozilla/5.0', la: 21.0285, lo: 105.8542, asn: 7552 });
+});
+
+test('a flood of page loads is one request a second per isolate, and every view still counts', async () => {
+  const c = ctx();
+  for (let i = 0; i < 26; i++) visit(page(`/p${i}/`), new URL(`https://thedemontuan.dev/p${i}/`), site, env, c, { node: NODE, outcome: 'origin' }, 200);
+  visit(page('/', { 'user-agent': 'Googlebot' }), new URL('https://thedemontuan.dev/'), site, env, c, { node: NODE, outcome: 'origin' }, 200);
+  await c.settle();
+  assert.equal(posted.length, 1);
+  const sent = posted[0].body;
+  // 20 in full, then one counted event per country, node, outcome and crawler or not.
+  assert.deepEqual([sent.length, sent.slice(20).map((e) => [e.n ?? 1, e.bot])], [22, [[6, undefined], [1, 1]]]);
 });
 
 test('CrowdSec alerts come only from a node with the derived key, and arrive cleaned', async () => {
@@ -119,6 +134,7 @@ test('the public stream hides readers and cuts attackers to their network; the f
   const reader = clean({ t: Date.now(), k: 'v', ip: '198.51.100.7', ua: 'Mozilla/5.0', org: 'Viettel', asn: 7552, cc: 'VN', la: 21.0285, lo: 105.8542, host: 'thedemontuan.dev', path: '/' });
   const v6 = clean({ t: Date.now(), k: 'w', ip: '2001:db8::1', host: 'hermes.thedemontuan.dev', path: '/.env', ua: 'zgrab', cc: 'US', what: 'edge-probe-paths', rid: '8f1c2a3b4d5e6f70' });
   object.add([reader, v6]);
+  object.flush();
   const seen = pub.sent.at(-1).ev;
   assert.deepEqual(seen[0], { t: reader.t, k: 'v', cc: 'VN', path: '/', la: 21, lo: 105.9 });
   assert.deepEqual(seen[1], { t: v6.t, k: 'w', cc: 'US', path: '/.env', what: 'edge-probe-paths', ip: '2001:db8:0::/48' });
@@ -137,22 +153,37 @@ test('one address gets at most four sockets; a socket that talks is closed', () 
   assert.equal(ws.closed, 1008);
 });
 
+test('viewers get one message per flush; past 300 events the rest come merged with their counts', () => {
+  const pub = env.object.join('public', '') && env.object.state.getWebSockets('public')[0];
+  const before = pub.sent.length;
+  env.object.add(Array.from({ length: 1000 }, (_, i) => clean({ t: Date.now(), k: i % 2 ? 'v' : 'w', ip: `198.51.100.${i % 250}`, cc: i % 4 < 2 ? 'VN' : 'US', what: 'Edge IP bans', rid: `r${i}` })));
+  env.object.flush();
+  assert.equal(pub.sent.length, before + 1);
+  const { ev } = pub.sent.at(-1);
+  assert.equal(ev.length, 150 + 4);
+  assert.equal(ev.reduce((sum, e) => sum + (e.n ?? 1), 0), 1000);
+});
+
 test("each minute: Cloudflare's WAF blocks once per ray, request counts, 24 h kept, totals pushed", async () => {
   const now = Date.now();
   const block = (ray, at) => ({ datetime: new Date(at).toISOString(), action: 'block', source: 'firewallCustom', description: 'Edge IP bans', sampleInterval: 3, rayName: ray,
     clientIP: '203.0.113.5', clientCountryName: 'RU', clientAsn: 12389, clientASNDescription: 'Rostelecom', clientRequestHTTPHost: 'thedemontuan.dev', clientRequestPath: '/wp-login.php', userAgent: 'x' });
   graphql = { data: { viewer: { zones: [{ firewallEventsAdaptive: [block('r1', now - 60_000), block('r2', now - 30_000)],
     httpRequestsAdaptiveGroups: [{ count: 300, dimensions: { datetimeMinute: '2026-12-01T08:39:00Z' } }] }] } } };
-  env.object.add([clean({ t: now - 25 * 3_600_000, k: 'b', cc: 'CN', what: 'crowdsecurity/ssh-bf' })]);
+  env.object.add([clean({ t: now - 25 * 3_600_000, k: 'b', cc: 'CN', what: 'crowdsecurity/ssh-bf' }),
+    clean({ t: now, k: 'v', ip: '198.51.100.8', cc: 'VN', node: NODE }), clean({ t: now, k: 'v', ip: '66.249.66.1', cc: 'US', node: NODE, bot: true })]);
   const pub = env.object.join('public', '') && env.object.state.getWebSockets('public')[0];
   await env.object.poll();
   await env.object.poll();
   const { stats } = pub.sent.at(-1);
-  assert.deepEqual(stats.day, { w: 6 });
+  // The crawler's visit is on the map but not in any reader total.
+  assert.deepEqual(stats.day, { w: 6, v: 1 });
+  assert.deepEqual([stats.uniq, stats.visitors], [{ day: 1, now: 1 }, [['VN', 1]]]);
+  assert.deepEqual(stats.nodes, [[NODE, 'v', 1]]);
   assert.deepEqual(stats.attackers, [['RU', 6]]);
   assert.deepEqual(stats.what, [['Edge IP bans', 6]]);
   assert.deepEqual(stats.rpm, [[Date.parse('2026-12-01T08:39:00Z'), 300]]);
-  assert.equal(pub.sent.filter((m) => m.ev && !m.hello).flatMap((m) => m.ev).length, 2);
+  assert.equal(pub.sent.filter((m) => m.ev && !m.hello).flatMap((m) => m.ev).filter((e) => e.k === 'w').length, 2);
 });
 
 test('/full/ needs a valid Access JWT for this app; sockets only from the page itself', async () => {

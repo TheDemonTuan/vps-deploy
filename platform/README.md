@@ -337,19 +337,28 @@ UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs
 map or a globe (Canvas 2D, no WebGL; `FX LOW` or a slow first second turns off glow and caps 30 fps).
 Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live.mjs`, SQLite, 24 h):
 
-- **Page views**: every document GET the Worker answers on a balanced site (not `/api/`, the
-  writer's paths or a signed-in admin), with `request.cf`'s city, coordinates and network and the
-  node that served it (none: the edge cache). At most 20 a second per isolate.
+- **Page views**: every document GET the Worker answers with 2xx or 304 on a balanced site (not a
+  redirect, `/api/`, the writer's paths or a signed-in admin), with `request.cf`'s city, coordinates
+  and network and the node that served it (none: the edge cache). Each isolate posts them once a
+  second: 20 in full, the rest merged per country, node and outcome with their count.
+  Crawlers (by user agent) and other Workers' `fetch()` (`CF-Worker`) show on the map but count in no total. The site's speculation rules
+  prefetch a link on hover: that prefetch is the view (a click on it sends nothing more), so a
+  hover without a click counts too.
 - **CrowdSec**: the LAPI's profiles notify `http_livemap` on every ban (ssh-bf, http-*, …) and
   every AppSec block (`platform/crowdsec/http_livemap.yaml.j2`, geo from CrowdSec's GeoIP). It
   posts to `/ingest/crowdsec` from a node's own address with `sha256("live:" + NODE_KEY)`.
-- **Cloudflare WAF** (`Edge IP bans`, probe paths, rate limit, managed rules) and requests per
-  minute on every host: GraphQL each cron minute, the last 5 minutes (they arrive about a minute
-  late), each ray once. Needs the Worker secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on
-  every zone, `LIVE_ZONES`); without it those two stay empty.
+- **Cloudflare WAF** blocks (`Edge IP bans`, probe paths, rate limit, managed rules; challenges are
+  not blocks) and requests per minute on every host: GraphQL each cron minute, the last 5 minutes
+  (they arrive about a minute late), each ray once, each event weighted by its sample interval.
+  Needs the Worker secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on every zone,
+  `LIVE_ZONES`); without it those two stay empty.
 
-Pages get a snapshot (totals, top lists, the last 120 events) and then every event over a
-hibernating WebSocket (300 public viewers, 4 per address). `/` is public: no reader address,
+Pages get a snapshot (totals, top lists, the last 120 events) and then the events every 250 ms over
+a hibernating WebSocket (300 public viewers, 4 per address; past 300 events a message carries the
+rest merged, with counts). The page groups what arrives every 250 ms by kind, country and node: one
+arc per group, thicker and labelled `×N` as it grows, as many arcs as the device draws in time, and
+at most 8 feed rows a second (attacks first); the counters and `LIVE FEED · N/s` count everything.
+An edge-cache view flies a short hop (it never left Cloudflare). `/` is public: no reader address,
 network or user agent, coordinates to 0.1°, attacker addresses as their /24 (/48). `/full/` is the
 Access app "Live Map (full)" (owner email) and shows everything; the Worker also checks its JWT
 (`LIVE` in `cloudflare/edge_lb.py`, the AUD from `tofu output live_full_aud`). Changes go out with
