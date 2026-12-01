@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { beforeEach, test } from 'node:test';
-import worker, { Lease, pickOrder, _test } from '../edge-lb/index.mjs';
+import worker, { Lease, _test } from '../edge-lb/index.mjs';
+import cpaWorker from '../edge-lb/cpa.mjs';
+import { pickOrder } from '../edge-lb/balance.mjs';
 import config from '../edge-lb/config.mjs';
 
 // A fixed two-node fleet, whatever hosts/*.yml weigh now: thedemontuan.dev on n1 (primary,
@@ -574,7 +576,8 @@ test('a writer without a durable follower cannot confirm', async () => {
   assert.equal((await (await leaseCall('n1', { op: 'beat' })).json()).floor, undefined);
 }, { timeout: 6000 });
 
-const cpa = (path, init, client, host = 'cpa-api.thedemontuan.dev') => call(path, init, client, host);
+const cpa = (path, init = {}, client = '203.0.113.9', host = 'cpa-api.thedemontuan.dev') =>
+  cpaWorker.fetch(new Request(`https://${host}${path}`, { ...init, headers: { 'cf-connecting-ip': client, ...init.headers } }), env, ctx);
 
 test('CLIProxyAPI (any node): a client keeps its node for every call, writes included, past any write budget', async () => {
   const client = clientOn('n2');
@@ -584,6 +587,9 @@ test('CLIProxyAPI (any node): a client keeps its node for every call, writes inc
   }
   assert.equal(await (await cpa('/management.html', {}, client, 'cpa.thedemontuan.dev')).text(), 'n2');
   assert.deepEqual(calls.map((c) => c.node), ['n2', 'n2', 'n2', 'n2', 'n2', 'n2']);
+  // Each call is one Analytics Engine point, under its host.
+  assert.equal(points.length, 6);
+  assert.equal(points.at(-1).blobs[0], 'cpa.thedemontuan.dev');
 });
 
 test('CLIProxyAPI: a client keeps its node by its key from any of its addresses', async () => {
@@ -625,7 +631,7 @@ test("CLIProxyAPI: a client goes to the nodes nearest it, whatever its key's wei
     while (pickOrder(['n1', 'n2'], `Bearer k${key}`)[0] !== 'n2') key++;
     const request = new Request('https://cpa-api.thedemontuan.dev/v1/messages', { method: 'POST', body: '{}', headers: { authorization: `Bearer k${key}`, 'cf-connecting-ip': clientOn('n2') } });
     Object.defineProperty(request, 'cf', { value: { latitude: String(HANOI[0]), longitude: String(HANOI[1]) } });
-    assert.equal(await (await worker.fetch(request, env, ctx)).text(), 'n1');
+    assert.equal(await (await cpaWorker.fetch(request, env, ctx)).text(), 'n1');
   }));
 
 test('CLIProxyAPI: while every node fails before answering (a database failover), the call waits and goes round again, body and all, and the client gets the answer', async () => {
@@ -660,4 +666,12 @@ test('CLIProxyAPI: a call every node keeps failing gets the last failure once ho
   assert.equal(response.status, 503);
   assert.match(await response.text(), /auth_not_found/);
   assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2']);
+});
+
+test('a smoke check (X-Edge-Smoke) learns which version answered; other requests carry none', async () => {
+  env.VERSION = { id: 'v-test' };
+  assert.equal((await call('/', { headers: { 'x-edge-smoke': '1' } })).headers.get('x-edge-version'), 'v-test');
+  assert.equal((await call('/')).headers.get('x-edge-version'), null);
+  assert.equal((await cpa('/v1/models', { headers: { 'x-edge-smoke': '1' } })).headers.get('x-edge-version'), 'v-test');
+  assert.equal((await cpa('/v1/models')).headers.get('x-edge-version'), null);
 });

@@ -17,13 +17,12 @@
 // is at most PROMOTE_LAG_TXIDS behind the writer's last report (its peer.sh then makes it the
 // primary). The old writer stops taking writes by itself (mc-hub-api's writer-lease, platform/peer).
 import config from "./config.mjs";
+import { DOWN_MS, RETRY_STATUS, SAFE, downUntil, metric, named, pickOrder, send, timing } from "./balance.mjs";
 import { live, poll, visit } from "./live.mjs";
+import { stamp } from "./version.mjs";
 
 export { Live } from "./live.mjs";
 
-const RETRY_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
-const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
-const DOWN_MS = 30_000;
 const STICKY = "__Host-edge-primary";
 // Deploy probes check one node: "X-Edge-Node: <id>", honoured only from a node's own address, so
 // nobody else can steer traffic onto one node, or with X-Edge-Pin (from NODE_KEY): the cron's
@@ -50,14 +49,6 @@ const REPLAYED_HEADERS = ["content-type", "user-agent", "accept-language"];
 // Cache API copies carry the origin's Cache-Control and their store time in these headers.
 const ORIGIN_CC = "x-edge-origin-cache-control";
 const STORED = "x-edge-stored";
-// A node that has not sent response headers by then is treated as down and the read moves on (the
-// last node gets no limit). Origins answer reads in under 0.5 s (p99.9), while one Cloudflare
-// location's path to a tunnel can stall a request for 10 s or more (EWR, 2026-11-26).
-// The lease (writer, cache version) is re-read from its Durable Object at most leaseMs apart.
-// A CLIProxyAPI request every node fails before answering waits holdStepMs and goes round again,
-// for up to holdMs after it came (anyNode). Each round asks every node: 5 s apart keeps a client's
-// waiting requests under Traefik's 10 requests/s per address and node (public-api-rate-limit).
-const timing = { ttfbMs: 1_000, leaseMs: 30_000, holdMs: 120_000, holdStepMs: 5_000 };
 // Load-aware weights: each check's highest "busy" per node (its /healthz: the larger of load per
 // CPU and in-flight requests over their cap) feeds an EWMA; above LOAD_HOT the node's weight
 // factor steps down by a quarter (to 0.25 at least), below LOAD_COOL it climbs back an eighth per
@@ -67,8 +58,6 @@ const LOAD_HOT = 0.9;
 const LOAD_COOL = 0.6;
 const LOAD_MS = 180_000;
 
-// Isolate-local passive health: a node that just failed is tried last for DOWN_MS.
-const downUntil = new Map();
 const leases = new Map();
 
 export default {
@@ -83,14 +72,9 @@ export default {
     try {
       const response = await route(request, url, site, env, ctx, meta);
       status = response.status;
-      return response;
+      return stamp(request, env, response);
     } finally {
-      // Workers Analytics Engine: per node requests, status and time to response headers.
-      env.METRICS?.writeDataPoint({
-        indexes: [meta.node || "edge"],
-        blobs: [url.hostname, named(meta.node || "edge"), request.method, meta.outcome],
-        doubles: [status, Date.now() - started],
-      });
+      metric(env, request, url, meta, status, started);
       visit(request, url, site, env, ctx, meta, status);
     }
   },
@@ -151,7 +135,6 @@ export default {
 async function route(request, url, site, env, ctx, meta) {
   const rules = config.rules[site.rules];
   const client = request.headers.get("cf-connecting-ip") || "";
-  if (rules.any_node) return anyNode(request, site, client, meta);
   const leaseCall = LEASE_PATH.exec(url.pathname);
   if (leaseCall) return nodeLease(request, leaseCall[1], client, env);
   if (url.pathname === "/api/_replication") return new Response("Not Found", { status: 404 });
@@ -310,113 +293,11 @@ async function route(request, url, site, env, ctx, meta) {
   throw last;
 }
 
-// A site where any node takes any request (rules.any_node: CLIProxyAPI, whose Home holds every
-// account, key and session binding): a client stays on the node pickOrder gives its key (its
-// address only without one: a client on two lines, or a changing one, keeps its node), and moves
-// only while that node fails before answering (no connection, a gateway's 502/503/504/52x), its
-// body sent again; the account (and the provider's prompt cache) stays Home's choice either way. No
-// header deadline: a model may think for minutes. A 524 is never resent: that node took the request.
-// Nearest first, as for reads (pickOrder): a stream dies with the node serving it, and only that
-// node's clients move, at their next request.
-// While every node fails before answering (a PostgreSQL failover leaves both Homes without their
-// database for about a minute: CLIProxyAPI then answers 503 with no body, Traefik and the tunnel their own pages),
-// the request waits and goes round again: the client sees a slow answer, not an error. An error
-// in JSON is CLIProxyAPI's own answer (no account for that model, say): the client gets it at once.
-async function anyNode(request, site, client, meta) {
-  const body = SAFE.has(request.method) ? null : await request.arrayBuffer();
-  const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
-  const who = request.headers.get("authorization") || request.headers.get("x-api-key") || request.headers.get("x-goog-api-key") || client;
-  const until = Date.now() + timing.holdMs;
-  for (;;) {
-    let failed, answer;
-    for (const node of pickOrder(site.nodes, who, Date.now(), [], {}, at.every(Number.isFinite) ? at : null)) {
-      if (failed instanceof Response && failed !== answer) await failed.body?.cancel();
-      try {
-        const response = await send(body === null ? request : new Request(request, { body }), node, site);
-        meta.node = node;
-        if (!RETRY_STATUS.has(response.status) || response.status === 524) {
-          await answer?.body?.cancel();
-          return response;
-        }
-        if (!answer && response.headers.get("content-type")?.includes("json")) answer = response;
-        failed = response;
-      } catch (error) {
-        failed = error;
-      }
-      downUntil.set(node, Date.now() + DOWN_MS);
-    }
-    if (answer) {
-      if (failed !== answer) await failed?.body?.cancel();
-      return answer;
-    }
-    if (Date.now() + timing.holdStepMs > until || request.signal?.aborted) {
-      if (failed instanceof Response) return failed;
-      throw failed;
-    }
-    await failed?.body?.cancel();
-    await new Promise((resolve) => setTimeout(resolve, timing.holdStepMs));
-  }
-}
-
-async function send(request, node, site, ttfbMs = 0, cf = {}) {
-  const init = { cf: { ...cf, resolveOverride: `${node}-origin.${site.zone}` } };
-  if (!ttfbMs) return fetch(request, init);
-  // Aborts only while waiting for headers; a streaming body is not cut once they arrive.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ttfbMs);
-  try {
-    return await fetch(request, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function needsPrimary(request, url, rules) {
   if (!SAFE.has(request.method)) return true;
   if (rules.primary_paths.some((p) => new RegExp(p).test(url.pathname))) return true;
   const cookie = request.headers.get("cookie") || "";
   return [STICKY, ...rules.primary_cookies].some((name) => cookie.includes(name + "="));
-}
-
-// Nearest first: a reader is balanced only across the nodes within NEAR_KM of the nearest node that
-// is up and weighted (its location: request.cf, from its address); the farther nodes are its
-// fallbacks, nearest first. Distance stands in for latency: from Vietnam, Singapore answers in
-// ~50 ms and Buffalo in ~220 ms. Without a location (or nodes') every node counts as near.
-// Among the near nodes, weighted rendezvous hashing on the client address: a client always lands
-// on the same node, so that node's Traefik rate limits and CrowdSec scenarios see all of its
-// requests (not a share) and its reads come from one replica; nodes get clients in proportion to
-// weight (times the lease's load factor, so a busy node sheds only part of its clients), and a
-// node leaving moves only its own clients. Nodes marked down (here, or by the cron's checks) go
-// last; weight 0 is a fallback too (retries only).
-const NEAR_KM = 2_000;
-export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null) {
-  const isDown = (n) => downUntil.get(n) > now || down.includes(n);
-  const km = (n) => (where && config.nodes[n].location ? distance(where, config.nodes[n].location) : 0);
-  const nearest = Math.min(...nodes.filter((n) => config.nodes[n].weight > 0 && !isDown(n)).map(km));
-  const score = (n) => (config.nodes[n].weight > 0 && !(km(n) > nearest + NEAR_KM) ? (-config.nodes[n].weight * (load?.[n] ?? 1)) / Math.log(unit(n + "|" + client)) : 0);
-  return nodes
-    .map((n) => [n, score(n), isDown(n), km(n)])
-    .sort((a, b) => a[2] - b[2] || b[1] - a[1] || a[3] - b[3])
-    .map(([n]) => n);
-}
-
-// Great-circle distance in km between two [lat, lon] points.
-function distance([lat1, lon1], [lat2, lon2]) {
-  const r = Math.PI / 180;
-  const h = Math.sin(((lat2 - lat1) * r) / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(((lon2 - lon1) * r) / 2) ** 2;
-  return 12_742 * Math.asin(Math.sqrt(h));
-}
-
-// FNV-1a with the murmur3 finalizer, mapped into (0, 1); independent per node.
-function unit(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  h ^= h >>> 16;
-  return ((h >>> 0) + 0.5) / 4294967296;
 }
 
 // After the writer handled a write that other nodes must see (a cache purge), repeat it on
@@ -718,8 +599,6 @@ export class Lease {
 // Telegram HTML: a check's name and what its failure means, from a detail that may hold anything.
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const label = (check) => (check === "lease" ? "Lease" : check.replace(/^(\S+) /, (_, n) => `${named(n)} · `));
-// Alerts and analytics name a node by its host id (n2-oci-sin2-arm-4c24g), which starts with its edge id.
-const named = (n) => config.nodes[n]?.name ?? n;
 function impact(check, writer) {
   if (check === "lease") return "";
   const node = check.split(" ")[0];
