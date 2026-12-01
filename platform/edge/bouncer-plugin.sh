@@ -12,7 +12,13 @@ chmod 755 "$stage"
 tar -xzf "$tarball" -C "$stage" --strip-components=1 --no-same-owner
 # Inside a git work tree, git apply would skip a git-format patch's paths without failing.
 GIT_CEILING_DIRECTORIES=$(dirname "$stage") git -C "$stage" apply -p1 <"$patch"
-if diff -rq "$stage" "$dest" >/dev/null 2>&1; then exit 0; fi
+if [[ -e $dest ]]; then
+  # Only exit 1 means "differs": 2 (no diff, an unreadable file) would replace and restart every run.
+  rc=0
+  diff -rq "$stage" "$dest" >/dev/null || rc=$?
+  [[ $rc != 0 ]] || exit 0
+  [[ $rc == 1 ]] || { echo "bouncer-plugin.sh: diff failed (exit $rc); $dest left as it was" >&2; exit 1; }
+fi
 rm -rf "$dest.old"
 if [[ -e $dest ]]; then mv "$dest" "$dest.old"; fi
 mv "$stage" "$dest"

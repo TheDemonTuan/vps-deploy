@@ -1,5 +1,6 @@
 """platform/edge/bouncer-plugin.sh: Traefik's bouncer plugin is the pinned upstream commit with the local patch."""
 import io
+import os
 from pathlib import Path
 import re
 import shutil
@@ -16,21 +17,54 @@ PATCH = ROOT / 'platform/edge/bouncer-plugin.patch'
 URL = 'https://codeload.github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tar.gz/{}'
 
 
-def run(tarball, patch, dest):
-    return subprocess.run(['bash', str(SCRIPT), str(tarball), str(patch), str(dest)], capture_output=True, text=True)
+def run(tarball, patch, dest, env=None):
+    return subprocess.run(['bash', str(SCRIPT), str(tarball), str(patch), str(dest)], capture_output=True, text=True, env=env)
+
+
+def one_file_tarball(path):
+    """A GitHub-style archive: one top directory holding a.txt = "one"."""
+    with tarfile.open(path, 'w:gz') as tar:
+        member = tarfile.TarInfo('plugin-0123/a.txt')
+        member.size = 4
+        tar.addfile(member, io.BytesIO(b'one\n'))
 
 
 class BouncerPlugin(unittest.TestCase):
+    def test_diff_failure_leaves_plugin_alone(self):
+        # diff exit 2 (no diffutils, an unreadable file) is not "differs": treating it so would
+        # replace the plugin and restart Traefik on every run.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            tarball, patch = tmp / 'plugin.tar.gz', tmp / 'good.patch'
+            one_file_tarball(tarball)
+            patch.write_text('--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n')
+            fake = tmp / 'bin/diff'
+            fake.parent.mkdir()
+            fake.write_text('#!/bin/sh\nexit 2\n')
+            fake.chmod(0o755)
+            env = {**os.environ, 'PATH': f'{fake.parent}{os.pathsep}{os.environ["PATH"]}'}
+            dest = tmp / 'src/plugin'
+            dest.mkdir(parents=True)
+            (dest / 'a.txt').write_text('old\n')
+
+            failed = run(tarball, patch, dest, env)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertNotIn('changed', failed.stdout)
+            self.assertEqual((dest / 'a.txt').read_text(), 'old\n')
+            self.assertEqual([p.name for p in dest.parent.iterdir()], ['plugin'])
+
+            # A new node has no plugin to compare with: it is still built.
+            fresh = run(tarball, patch, tmp / 'new/plugin', env)
+            self.assertEqual((fresh.returncode, fresh.stdout), (0, 'changed\n'), fresh.stderr)
+            self.assertEqual((tmp / 'new/plugin/a.txt').read_text(), 'two\n')
+
     def test_unapplicable_patch_leaves_plugin_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             # Inside a work tree git apply skips a git-format patch's paths without failing.
             subprocess.run(['git', 'init', '-q', str(tmp)], check=True)
             tarball = tmp / 'plugin.tar.gz'
-            with tarfile.open(tarball, 'w:gz') as tar:
-                member = tarfile.TarInfo('plugin-0123/a.txt')
-                member.size = 4
-                tar.addfile(member, io.BytesIO(b'one\n'))
+            one_file_tarball(tarball)
             dest = tmp / 'src/plugin'
             dest.mkdir(parents=True)
             (dest / 'a.txt').write_text('old\n')
