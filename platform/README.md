@@ -470,7 +470,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `restrict`, `command=` and `from=` as for `hermes-boss`) runs `/usr/local/sbin/hermes-ops`
   (`hermes-ops.py`) as root through sudo (`/etc/sudoers.d/hermes-ops`: that command alone). At any
   time: `status`, `containers`, `stats`, `top`, `ports`, `firewall` (`nft -t`), `logs`, `inspect`
-  (without `Env`), `journal`, `unit`. Root only after `unlock <code>`, the owner's 6-digit code
+  (without `Env`), `journal`, `unit`; `ops all` runs these on every node at once (5 at most, each
+  `ssh` cut after 60 s, then killed 5 s later: an exit 124 or 137 may mean that, and the node's
+  command may run on), from one snapshot of `ops-nodes`, in its order, each failed node named with
+  its exit, without retries; every other `ops all` request goes one node after the other. Root only after `unlock <code>`, the owner's 6-digit code
   from his authenticator entry (TOTP, RFC 6238: SHA-1, 30 s; accepted up to 10 minutes old, one
   step ahead for drift), whose base32 secret is `/etc/platform/hermes-ops.totp` (root 0600, written
   by hand on `secrets_source` n1, copied to every node by the role with `sync`): then
