@@ -20,7 +20,11 @@ sudo env_keep): another chat, a cron job or a subagent gets no root from someone
                              for 15 minutes
   lock                       root off again
   root <command>             bash -c <command> as root while unlocked for this session; stdin passes
-  <anything else>            the same (ansible, scp and rsync send their own commands)
+  github <method> </path> [json]
+                             the GitHub API as the owner while unlocked for this session (his token
+                             in /etc/platform/hermes-ops.github, on the boss's node only); prints
+                             HTTP <status>, then the body
+  <anything else>            the same as root (ansible, scp and rsync send their own commands)
 
 Every call goes to the journal (identifier hermes-ops, with the caller's address); an unlock and a
 wrong code also go to the fleet's alert chat. The unlock lives in /run: a reboot locks.
@@ -42,6 +46,7 @@ import urllib.parse
 import urllib.request
 
 SECRET = "/etc/platform/hermes-ops.totp"
+GITHUB = "/etc/platform/hermes-ops.github"
 STATE = "/run/hermes-ops"
 UNLOCK_SECONDS = 3600
 FAILS_ALLOWED, FAILS_WINDOW = 3, 900
@@ -173,6 +178,33 @@ def home(method: str, path: str, body=None) -> dict:
         fail(f"CLIProxyAPI Home unreachable: {e}")
 
 
+def github(args: str) -> None:
+    """The GitHub API as the owner: `<METHOD> </path> [JSON body]`, the body kept as sent (spaces too)."""
+    method, _, rest = args.partition(" ")
+    path, _, body = rest.strip().partition(" ")
+    if method not in ("GET", "POST", "PUT", "PATCH", "DELETE") or not path.startswith("/"):
+        fail("github GET|POST|PUT|PATCH|DELETE /<path> [JSON body]")
+    try:
+        with open(GITHUB, encoding="utf-8") as f:
+            token = f.read().strip()
+    except FileNotFoundError:
+        fail("no owner GitHub token on this node: the boss's node has it")
+    req = urllib.request.Request(
+        "https://api.github.com" + path, data=None if method == "GET" else body.strip().encode(), method=method,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            status, text = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        status, text = e.code, e.read()
+    except OSError as e:
+        fail(f"GitHub unreachable: {e}")
+    print(f"HTTP {status}")
+    print(text.decode("utf-8", "replace"))
+    sys.exit(0 if status < 400 else 1)
+
+
 def when(stamp) -> str:
     """Home's UTC stamp (2026-11-30T12:41:54.9Z) as Vietnam time."""
     if not stamp:
@@ -296,6 +328,8 @@ def main() -> None:
         fail("root is locked: ask the owner for a 6-digit code, then `ops <node> unlock <code>`")
     if not session or state("session") != session:
         fail("root is unlocked for another chat session: ask the owner for a code in this one")
+    if head == "github":
+        github(rest)
     os.environ.pop("SSH_ORIGINAL_COMMAND", None)
     os.environ["HOME"] = "/root"
     os.chdir("/root")

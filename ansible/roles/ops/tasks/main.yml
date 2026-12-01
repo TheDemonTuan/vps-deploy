@@ -1,16 +1,18 @@
 # `ops` (platform/hermes/ops.sh): the boss agent's hand on every node, its boss key as user hermes-ops,
-# whose ForceCommand runs hermes-ops.py as root through sudo. Read-only checks at any time; root for
-# an hour, to the chat session that sent the owner's 6-digit code only (platform/README.md "Hermes agents").
-- name: Look for the owner's TOTP secret on {{ secrets_source }}
+# whose ForceCommand runs hermes-ops.py as root through sudo. Read-only checks at any time; root, and
+# GitHub as the owner on the boss's node, for an hour, to the chat session that sent the owner's
+# 6-digit code only (platform/README.md "Hermes agents").
+- name: Look for the owner's TOTP secret and GitHub token on {{ secrets_source }}
   ansible.builtin.stat:
-    path: /etc/platform/hermes-ops.totp
+    path: "{{ item }}"
+  loop: [/etc/platform/hermes-ops.totp, /etc/platform/hermes-ops.github]
   delegate_to: "{{ secrets_source }}"
-  register: ops_totp_source
+  register: ops_secret_source
 
-- name: The TOTP secret needs writing there first
+- name: They need writing there first
   ansible.builtin.assert:
-    that: ops_totp_source.stat.exists
-    fail_msg: "write /etc/platform/hermes-ops.totp (root 0600, the base32 secret of the owner's authenticator entry) on {{ secrets_source }} (platform/README.md, Hermes agents), then run again"
+    that: ops_secret_source.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: "write /etc/platform/hermes-ops.totp (root 0600, the base32 secret of the owner's authenticator entry) and /etc/platform/hermes-ops.github (root 0600, the owner's GitHub token) on {{ secrets_source }} (platform/README.md, Hermes agents), then run again"
 
 # sync: a new secret written on secrets_source reaches every node on the next run.
 - name: The owner's TOTP secret
@@ -18,6 +20,13 @@
     name: shared_secret
   vars:
     secret: {dest: /etc/platform/hermes-ops.totp, sync: true}
+
+- name: The owner's GitHub token, on the boss's node only (`ops <node> github`)
+  when: inventory_hostname == hermes_boss_host
+  ansible.builtin.include_role:
+    name: shared_secret
+  vars:
+    secret: {dest: /etc/platform/hermes-ops.github, sync: true}
 
 - name: User hermes-ops (sshd forces hermes-ops.py, through sudo)
   ansible.builtin.user:
