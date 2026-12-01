@@ -1,12 +1,11 @@
 {#- OpenCode's managed settings for opencode agents (host_vars `opencode`), rendered by the hermes
 role to /opt/platform/hermes/opencode.json and mounted read-only at /etc/opencode/opencode.json:
 the system directory, which wins over every user and project config. Keys: https://opencode.ai/docs/config
-Models: hermes_models plus each level listed there as an id of its own: for Claude and GPT a suffix
-(cc/claude-opus-5-5-high; the bare id runs medium), for Gemini Flash in place of the level in its id
-(agy/gemini-3.8-flash-low; the bare id runs high). All go to CLIProxyAPI (hermes_cpa_api, key
-CPA_CLI_KEY in the agent's .env) by their id there, the level as output_config.effort,
-reasoning.effort or reasoning_effort.
-Subagents only research: explore (read-only) on Gemini Flash high, general (which edits) off.
+Models: hermes_models plus each level listed there as an id suffix of its own (cc/claude-opus-5-5-high,
+agy/gemini-3.5-flash-lite-low); the bare id runs medium, Gemini's high. All go to CLIProxyAPI
+(hermes_cpa_api, key CPA_CLI_KEY in the agent's .env) by their id there, the level as
+output_config.effort, reasoning.effort or reasoning_effort.
+Subagents only research: explore (read-only) on Gemini Flash-Lite high, general (which edits) off.
 Policies only tighten: no provider but these three (no free OpenCode models, which send the code
 elsewhere), no session sharing, and the same floor as Hermes' approvals.deny, since OpenCode's
 commands skip Hermes' approvals. -#}
@@ -16,11 +15,11 @@ commands skip Hermes' approvals. -#}
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "cc/claude-opus-5-5-high",
-  "small_model": "agy/gemini-3.8-flash-low",
+  "small_model": "agy/gemini-3.5-flash-lite-low",
   "update": "disable",
   "share": "disabled",
   "agents": {
-    "explore": {"model": "agy/gemini-3.8-flash-high"},
+    "explore": {"model": "agy/gemini-3.5-flash-lite"},
     "general": {"disabled": true}
   },
   "providers": {
@@ -28,10 +27,9 @@ commands skip Hermes' approvals. -#}
 {% set ids = [] %}
 {% for base, levels in hermes_models.items() if base.startswith(provider ~ '/') %}
 {% set target = base.split('/', 1)[1] %}
-{% set stem = target.rsplit('-', 1)[0] if provider == 'agy' else target %}
-{% set _ = ids.append([target, target, target.rsplit('-', 1)[-1] if provider == 'agy' else 'medium']) %}
+{% set _ = ids.append([target, target, 'high' if provider == 'agy' else 'medium']) %}
 {% for level in levels %}
-{% set _ = ids.append([stem ~ '-' ~ level, target, level]) %}
+{% set _ = ids.append([target ~ '-' ~ level, target, level]) %}
 {% endfor %}
 {% endfor %}
     "{{ provider }}": {

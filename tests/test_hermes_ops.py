@@ -1,9 +1,12 @@
 import base64
 import importlib.machinery
 import importlib.util
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader('hermes_ops', str(ROOT / 'platform/hermes/hermes-ops.py'))
@@ -52,6 +55,41 @@ class HermesOpsUnlock(unittest.TestCase):
         self.assertEqual(ops.unlock('000000', now + 10, 'chat-a'), 0)
         self.assertEqual(ops.lockout(now + 11), now + ops.FAILS_WINDOW)
         self.assertEqual(ops.lockout(now + ops.FAILS_WINDOW + 10), 0)
+
+
+class HermesOpsGithub(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        ops.GITHUB = f'{self.dir.name}/github'
+        Path(ops.GITHUB).write_text('owner-token\n')
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_the_owner_token_signs_the_request_and_the_body_keeps_its_spaces(self):
+        sent = []
+
+        def urlopen(req, timeout):
+            sent.append(req)
+            return mock.MagicMock(**{'__enter__.return_value': mock.Mock(status=200, read=lambda: b'{"id": 1}')})
+
+        with mock.patch.object(ops.urllib.request, 'urlopen', urlopen), redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) as done:
+            ops.github('POST /repos/o/r/pulls/7/reviews {"event": "APPROVE", "body": "plan checked"}')
+        self.assertEqual(done.exception.code, 0)
+        req = sent[0]
+        self.assertEqual((req.get_method(), req.full_url), ('POST', 'https://api.github.com/repos/o/r/pulls/7/reviews'))
+        self.assertEqual(req.data, b'{"event": "APPROVE", "body": "plan checked"}')
+        self.assertEqual(req.get_header('Authorization'), 'Bearer owner-token')
+        self.assertEqual(out.getvalue(), 'HTTP 200\n{"id": 1}\n')
+
+    def test_a_bad_method_or_path_is_refused_before_any_call(self):
+        for args in ('get /user', 'GET user', 'SUDO /user'):
+            with mock.patch.object(ops.urllib.request, 'urlopen') as urlopen, mock.patch('sys.stderr', io.StringIO()), \
+                    self.assertRaises(SystemExit) as done:
+                ops.github(args)
+            self.assertEqual(done.exception.code, 2)
+            urlopen.assert_not_called()
 
 
 if __name__ == '__main__':

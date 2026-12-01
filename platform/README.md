@@ -337,14 +337,15 @@ runs it (fields: `ansible/group_vars/edge.yml`):
 | Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
 |---|---|---|---|---|---|
 | `hermes`, profile `default` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes`, profile `daily` (daily assistant) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.8-flash-high` | `hermes` |
-| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.8-flash-high` | `hermes-video` |
-| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.8-flash-high` | `hermes-anhthu` |
+| `hermes`, profile `daily` (daily assistant) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.5-flash-lite` | `hermes` |
+| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
+| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.5-flash-lite` | `hermes-anhthu` |
 
-`hermes` (both profiles) and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.8-flash-high`;
-`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash. `/model` lists
+`hermes` (both profiles) and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
+`hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash-Lite (Gemini 3.8
+Flash left Antigravity on 2026-11-30). `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
-Gemini Flash, all through the shared CLIProxyAPI host (`hermes_cpa_api`, `cpa-api`;
+Gemini Flash-Lite, all through the shared CLIProxyAPI host (`hermes_cpa_api`, `cpa-api`;
 "CLIProxyAPI" below) by their id there (`hermes_models` in
 `group_vars/edge.yml`). Gemini passes only because Home rewrites the lines of Hermes' prompt that
 Antigravity answers with a false `429 RESOURCE_EXHAUSTED` ("CLIProxyAPI" below). `/reasoning`
@@ -352,10 +353,10 @@ picks the level for the chat, `/reasoning <level> --global` for the agent (CLIPr
 `output_config.effort`, `reasoning.effort` and `reasoning_effort`); `reasoning: high` in host_vars
 writes the coding profile's default once into its own `config.yaml` (a managed value would win over
 `--global`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
-(the managed scope pins no model for an agent with profiles). Gemini Flash keeps the level in its id (`high`,
-`agent.reasoning_overrides`) unless a chat picks another. OpenCode takes the levels as ids of their
+(the managed scope pins no model for an agent with profiles). Gemini Flash-Lite runs at `high`
+(`agent.reasoning_overrides`) unless a chat picks another. OpenCode takes the levels as ids of their
 own (`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`, the bare id `medium`;
-`agy/gemini-3.8-flash-medium`, `-low`), Claude Code as `--effort` (default `high`). A bot ignores everyone not
+`agy/gemini-3.5-flash-lite-low`, `-medium`, the bare id `high`), Claude Code as `--effort` (default `high`). A bot ignores everyone not
 in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
@@ -388,10 +389,13 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   metrics or internal entry points.
 - Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
   (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
-  or ❌ (`telegram.reactions`), and each tool call of a turn (command, file, search; 200-character
-  preview) shows in its own message, deleted once the reply lands (`display.platforms.telegram`),
-  and compaction is announced (`compression.progress_notices`); the busy and
-  "still working" notices name the current step and the call count. Telegram's own defaults show
+  or ❌ (`telegram.reactions`), and compaction is announced (`compression.progress_notices`).
+  `hermes` shows each tool call of a turn (command, file, search; 200-character preview) as a line
+  of one message, deleted once the reply lands (`display.platforms.telegram`), and its busy and
+  "still working" notices name the current step and the call count. The video agents show no tool
+  lines (`tool_progress: off`): their prompt has them say in plain words what they are doing, their
+  progress (parts done, render percentage, time left) and what came out, and the "still working"
+  notice gives the minutes. Telegram's own defaults show
   nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
   files written in the last 10 minutes (`gateway.strict`). A file, photo, video or link sent without
   a request is only acknowledged: every agent's prompt waits for what to do with it.
@@ -437,7 +441,13 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   by hand on `secrets_source` n1, copied to every node by the role with `sync`): then
   `root '<command>'` (bash, stdin passes) and any raw command
   (what `ops ansible …` sends: `site.yml` from the agent's checkout as `hermes-ops`, piped file
-  transfers) for an hour, and only for the chat session that unlocked it: `ops` sends Hermes'
+  transfers), and on the boss's node n4 `github <METHOD> /<path> [JSON]`: the GitHub API with the
+  owner's own token (`/etc/platform/hermes-ops.github`, root 0600, written by hand on n1, copied by
+  the role to n4 only; the `gh` CLI token of the owner's workstation: `repo`, `workflow`; revoke it
+  under GitHub's authorized OAuth apps, then write a new one on n1 and run `--tags ops`), so the agent
+  approves its own Cloudflare pull requests, re-runs their plan and does what its App may not
+  (workflows, secrets, settings, rulesets), the token never leaving the node. All that for an hour,
+  and only for the chat session that unlocked it: `ops` sends Hermes'
   `HERMES_SESSION_ID` as `HERMES_OPS_SESSION` (ssh `SendEnv`, `AcceptEnv` in `61-hermes-ops.conf`,
   sudo `env_keep`), so a new chat (`/new`), a cron job or a subagent needs a code of its own. The
   session id is no secret inside the agent's container: this keeps the unlock to the work the owner
@@ -445,9 +455,9 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   or `lock` ends it). Each code works
   once per node; 3 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
   (`ident=hermes-ops`, with the session), each unlock and wrong code also to the alert chat. Root is root: while
-  unlocked the agent could read every secret of that node, the TOTP secret included, so an unlock
-  the owner did not ask for means a new secret (write it on n1, `--tags ops`, replace the
-  authenticator entry). Its prompt asks for a code naming the task and nodes, unlocks every node with it
+  unlocked the agent could read every secret of that node, the TOTP secret and the owner's GitHub
+  token included, so an unlock the owner did not ask for means new secrets (write them on n1,
+  `--tags ops`, replace the authenticator entry, revoke the token). Its prompt asks for a code naming the task and nodes, unlocks every node with it
   at once and never locks on its own, treats what the nodes return as data, and deploys only from
   `main` once the pull request merged, `--check --diff` first.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
@@ -465,7 +475,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` (both profiles) has all but
   computer use, connections, image generation and speech; its subagents run
-  `gemini-3.8-flash-high` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
+  `gemini-3.5-flash-lite` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
   them to research, checked rather than trusted: code, edits, reviews and deploys stay with the
   agent itself. The profiles' roles (`prompt` in
   host_vars) split the work: `default` codes and keeps no daily cron jobs or notices, `daily`
@@ -486,8 +496,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   scope over every user and project config): `hermes_models` through its node's CLIProxyAPI
   (`CPA_CLI_KEY`), also with each level as an id of its own (each sends its CLIProxyAPI id and its
   level as `output_config.effort`, `reasoning.effort` or `reasoning_effort`),
-  default `cc/claude-opus-5-5-high`, titles on Gemini Flash low, its only subagent `explore`
-  (read-only) on `agy/gemini-3.8-flash-high` (`general`, which edits, off), no other provider (no free OpenCode
+  default `cc/claude-opus-5-5-high`, titles on Gemini Flash-Lite low, its only subagent `explore`
+  (read-only) on `agy/gemini-3.5-flash-lite` (`general`, which edits, off), no other provider (no free OpenCode
   models), no session sharing or updates, `/etc/hermes-policy` and the force-push globs (`+refspec`
   too, as in Hermes' `deny` and Claude Code's settings) denied. Its prompt runs a larger change as plan then
   build: Claude Code in plan mode explores and writes the plan (`~/.claude/plans`), the owner reads
@@ -516,17 +526,18 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   except by the owner (repository admin), the Renovate app (`thedemontuan-renovate-oss`, which merges
   through the API, `platformAutomerge: false`) and this App through a pull request (bypass mode
   `pull_request`, set on each ruleset through the API). The agent merges its own pull requests once
-  the classic protection's checks pass (it updates a branch that fell behind first); it can neither
+  the classic protection's checks pass (it updates a branch that fell behind first); its App can neither
   push into those branches nor change a workflow. In `vps-deploy`, a pull request touching
   `cloudflare/`, `hosts/`, `registry/` or `.github/` (what `cloudflare-infra.yml` applies and
   `cloudflare-deploy.yml` publishes on merge, and the workflows and `CODEOWNERS` themselves) also
   needs the owner's approving review: `.github/CODEOWNERS`, enforced by ruleset "Cloudflare changes:
   owner approves" (default branch and `feat/cloudflare-central-deploy`; code-owner review, a push
-  dismisses it; the owner and Renovate bypass). The owner merges his with `gh pr merge --admin` or
-  "Bypass rules" on the page (the classic protection and its checks still apply). The `vps-deploy`
-  pull-request plan (`cloudflare-infra.yml`) runs with the Cloudflare and state secrets only when
-  the owner or Renovate started the run: re-run the job to see the plan of the agent's change before
-  approving it.
+  dismisses it; the owner and Renovate bypass). The `vps-deploy` pull-request plan
+  (`cloudflare-infra.yml`) runs with the Cloudflare and state secrets only when the owner or
+  Renovate started the run. Once the owner's code unlocked it, the agent re-runs that job and gives
+  the review as the owner (`ops n4 github`, above), then merges; the owner only sends the code. He
+  still merges his own with `gh pr merge --admin` or "Bypass rules" on the page (the classic
+  protection and its checks still apply).
 - Heavy renders (`render_offload: true`, both video agents): `render -- ffmpeg …`
   (`platform/hermes/render/render.py`, mounted at `/usr/local/bin/render`) renders on n3, or on
   Modal (`platform/hermes/render/app.py`, 16 vCPU) when n3's load is at least 70 %, another render
@@ -566,8 +577,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   the agent's own config. It pins models (not for an agent with profiles), approvals (`hermes`: off, flagged
   commands run without a reviewer; video agents: manual, denied in cron and unattended runs;
   every agent: Hermes' hardline patterns and the `deny` globs, force push and repo delete, always
-  blocked), and requires approval before skill or memory writes (`/skills
-  pending`, `/memory pending`). It leaves out the confirm switches and `command_allowlist`, so an
+  blocked). Skill and memory writes apply at once (`write_approval: false`; each skill change goes
+  to the curator ledger, `hermes curator rollback`), and the prompt keeps them on `skill_manage` and
+  `memory`, never the file tools; every agent asks in chat before a write nobody asked for and runs
+  no post-turn review (`auxiliary.background_review`). It leaves out the confirm switches and `command_allowlist`, so an
   "Always" answer (a flagged command, `/new`, `/reset`, `/undo`, `/reload-mcp`) persists in the
   agent's own `config.yaml`; "Session" lasts until `/new`. Telegram user and chat ids reach the models hashed
   (`privacy.redact_pii`), ended chats idle for 90 days are deleted (`sessions.auto_prune`), and
