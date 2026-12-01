@@ -143,7 +143,7 @@ resource "cloudflare_zero_trust_access_application" "mc_hub_admin" {
   type                       = "self_hosted"
   app_launcher_visible       = false
   allowed_idps               = ["dc16ea82-1aa4-438a-8778-964be748df75"]
-  session_duration           = "24h"
+  session_duration           = "730h" # one month, Access's maximum; matches mc-hub-api's 30-day SessionTTL
   enable_binding_cookie      = false
   http_only_cookie_attribute = true
   same_site_cookie_attribute = "lax"
