@@ -1,12 +1,12 @@
-{# One per Home on another node (cliproxyapi_home_target). Its own port first; while that node cannot
-   be reached, another Home behind the same address: the first port is in every enrollment, so a
-   CLIProxyAPI that starts without it would not learn the other Homes. Such a fallback reconnects
-   every 10 minutes to try the first again. Another Home on this very node is reached through this
-   node's sshd (127.0.0.1, its own pinned key). #}
+{# One per Home on another node (cliproxyapi_home_target), through home-tunnel.sh: its own Home first;
+   while that one does not answer (no SSH, or its panel page failing for 15 s), another Home behind the
+   same address, given back once the first answers again. The first port is in every enrollment, so a
+   CLIProxyAPI that starts while that Home is down still finds one and learns the others. Another Home
+   on this very node is reached through this node's sshd (127.0.0.1, its own pinned key). #}
 {% set port = 8327 + cliproxyapi_homes.index(cliproxyapi_home_target) %}
 {% set targets = [cliproxyapi_home_target] + (cliproxyapi_homes | difference([cliproxyapi_home_target])) %}
 [Unit]
-Description=CLIProxyAPI Home on {{ hostvars[cliproxyapi_home_target].edge_id }} (172.31.246.1:{{ port }}) over SSH, another Home while it is unreachable (platform/cliproxyapi)
+Description=CLIProxyAPI Home on {{ hostvars[cliproxyapi_home_target].edge_id }} (172.31.246.1:{{ port }}) over SSH, another Home while it does not answer (platform/cliproxyapi)
 # The address is the edge-cliproxyapi bridge's gateway: it exists once Docker is up.
 After=network-online.target docker.service
 Wants=network-online.target
@@ -14,8 +14,8 @@ Wants=network-online.target
 [Service]
 User=cpa-home
 # Through sh: SELinux does not let systemd exec ssh directly. The key on each Home's node only
-# forwards to that Home; the host keys are pinned (ansible/, hosts/*.yml).
-ExecStart=/bin/sh -c '{% for t in targets %}{{ '' if loop.first else '/usr/bin/timeout 600 ' }}/usr/bin/ssh -N -T -F /dev/null -i /etc/platform/cpa_home_key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias={{ hostvars[t].edge_ip }} -L 172.31.246.1:{{ port }}:172.31.246.1:{{ 8327 + cliproxyapi_homes.index(t) }} cpa-home@{{ '127.0.0.1' if t == inventory_hostname else hostvars[t].edge_ip }}{{ '; ' if not loop.last }}{% endfor %}'
+# forwards to that Home; the host keys are pinned (ansible/, hosts/*.yml). A target: node,host key,port.
+ExecStart=/bin/sh /opt/platform/cliproxyapi/home-tunnel.sh {{ port }}{% for t in targets %} {{ '127.0.0.1' if t == inventory_hostname else hostvars[t].edge_ip }},{{ hostvars[t].edge_ip }},{{ 8327 + cliproxyapi_homes.index(t) }}{% endfor +%}
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
