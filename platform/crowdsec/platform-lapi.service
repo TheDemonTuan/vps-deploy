@@ -6,3 +6,6 @@ After=docker.service
 Type=oneshot
 ExecStart=/opt/platform/crowdsec/lapi.sh reconcile
 TimeoutStartSec=300
+# Every 5 s: the journal keeps what lapi.sh says (a move, a failure), not each run's start and end.
+SyslogLevel=notice
+LogLevelMax=notice

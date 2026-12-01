@@ -806,9 +806,13 @@ request. Each node serves the client API itself, with every account; nothing is 
   reached, the forward goes to the other Home and tries the first again every 10 minutes. Each
   node dials `HOME_JWT` (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role
   from an enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`),
-  which names 8327; Home then gives it both Homes and it fails over between them by itself.
-  Traefik serves the panel from either (health check `/management.html`). Both Homes write the
-  one database, so either takes every request; a node answers 503 only while neither answers.
+  which names 8327; Home then gives it both Homes, and a running node moves to the other one by
+  itself about a minute and a half after its Home stops answering (503 meanwhile; measured with
+  n1's Home stopped). A node that starts while n1 answers SSH but its Home does not keeps
+  restarting until that Home is back: it starts from 8327 only. Traefik serves the panel from
+  either (health check `/management.html`). Both Homes write the one database, so either takes
+  every request. A PostgreSQL switchover restarts both Homes (they exit without their database):
+  about 20 s of 503.
 - **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
   too (a second CLIProxyAPI or another gateway) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The

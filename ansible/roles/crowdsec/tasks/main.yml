@@ -215,12 +215,12 @@
     group: crowdsec-lapi
     mode: "0600"
 
-# The database nodes, in order; a node that is one tries the others.
+# The database nodes, in order (reject keeps it; difference is a set); a node that is one tries the others.
 - name: Where the tunnel goes
   ansible.builtin.copy:
     dest: /etc/platform/crowdsec-lapi.env
     content: |
-      LAPI_SSH={{ postgres_nodes | difference([inventory_hostname]) | map('extract', hostvars, 'edge_ip') | join(' ') }}
+      LAPI_SSH={{ postgres_nodes | reject('eq', inventory_hostname) | map('extract', hostvars, 'edge_ip') | join(' ') }}
     owner: root
     group: root
     mode: "0644"

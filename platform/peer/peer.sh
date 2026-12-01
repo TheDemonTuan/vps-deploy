@@ -260,6 +260,8 @@ if [ "$(cat "$state/lapi" 2>/dev/null)" = here ]; then
   fi
 else
   systemctl stop "${ctl[@]}" 2>/dev/null || true
+  # Not its node any more: an alert raised while it was clears here.
+  report "crowdsec controller" ok "not the LAPI node; the controller runs there"
 fi
 
 # --- 3. Followers

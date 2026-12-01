@@ -5,6 +5,7 @@
 #   lapi.sh agent             crowdsec-lapi.service's condition: this node runs the agent only
 #   lapi.sh agent-or-leader   crowdsec.service's condition: an agent always starts, the LAPI only
 #                             on the leader (a node back from a reboot or cut off serves none)
+#   lapi.sh here              the controller's condition: this node serves the LAPI and leads
 # The leader runs crowdsec with the API server (lapi.yaml.local, from ansible/roles/crowdsec).
 # Every other node runs the agent only (agent.yaml.local) behind crowdsec-lapi.service, an SSH
 # forward of its 172.31.254.1:8080 to a database node's (the other one, or either from a node
@@ -16,15 +17,16 @@ umask 077
 [ -n "${NODE:-}" ] || . /etc/platform/peer.env
 conf=/etc/crowdsec/config.yaml.local
 # Patroni on this node's mesh address (127.0.45.<n> for n<n>, group_vars postgres_mesh) answers
-# 200 only on the leader; a node without PostgreSQL refuses at once.
-leader() { curl -fsS -m 2 -o /dev/null "http://127.0.45.${NODE#n}:8008/primary"; }
+# 200 only on the leader; a node without PostgreSQL refuses at once. Quiet: every 5 s.
+leader() { curl -fs -m 2 -o /dev/null "http://127.0.45.${NODE#n}:8008/primary"; }
 # An agent's configuration turns the API server off; anything else serves it.
 serving() { ! grep -q '^ *enable: false' "$conf" 2>/dev/null; }
 case ${1:-} in
   agent) ! serving; exit ;;
   agent-or-leader) ! serving || leader; exit ;;
+  here) serving && leader; exit ;;
   reconcile) ;;
-  *) echo "usage: $0 reconcile|agent|agent-or-leader" >&2; exit 2 ;;
+  *) echo "usage: $0 reconcile|agent|agent-or-leader|here" >&2; exit 2 ;;
 esac
 exec 9>/run/platform-lapi.lock
 flock -n 9 || exit 0
