@@ -483,7 +483,7 @@ class EdgeLb(unittest.TestCase):
         self.apply(cf, steady=True)
         self.assertEqual([t for t in trace(cf) if not t.startswith(('schedules edge-lb ', 'PUT api.thedemontuan'))],
                          ['version edge-lb-cpa', 'deploy edge-lb-cpa 100,0', 'smoke edge-lb-cpa', 'deploy edge-lb-cpa 100'])
-        for setup, reason in ((lambda c: c.routes.pop('cpa.thedemontuan.dev/*'), 'routes'),
+        for setup, reason in ((lambda c: c.routes.pop('cpa.thedemontuan.dev/*'), 'route cpa.thedemontuan.dev'),
                               (lambda c: c.scripts.pop('edge-lb-live'), 'new Worker edge-lb-live'),
                               (lambda c: c.scripts['edge-lb-live']['secrets'].clear(), 'secrets'),
                               (lambda c: c.scripts['edge-lb-live'].update(migration_tag=None), 'migration'),
@@ -493,6 +493,18 @@ class EdgeLb(unittest.TestCase):
             with self.assertRaisesRegex(Failure, 'EDGE_NEEDS_ROLLOUT: .*' + reason + '.*workflow_dispatch'):
                 self.apply(cf, steady=True)
             self.assertEqual(cf.events, [])
+
+    def test_a_steady_push_that_needs_a_rollout_names_the_next_dispatch(self):
+        cf = before_rollout()
+        with self.assertRaisesRegex(Failure, r'Next: run the edge-lb workflow \(workflow_dispatch\) on main with operation=apply worker=edge-lb-cpa\.$'):
+            self.apply(cf, steady=True)
+        self.assertEqual(cf.events, [])
+        self.apply(cf, worker='edge-lb-cpa')
+        cf.events.clear()
+        with self.assertRaisesRegex(Failure, r'operation=apply worker=edge-lb-live; it stops at EDGE_SECRETS_MISSING until these secrets are set '
+                                             r'on edge-lb-live in the dashboard: LIVE_ANALYTICS_TOKEN; then run it again\.$'):
+            self.apply(cf, steady=True)
+        self.assertEqual(cf.events, [])
 
     def test_preflight_needs_write_permission_before_any_change(self):
         cf = before_rollout()

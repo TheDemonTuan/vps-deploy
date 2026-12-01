@@ -505,15 +505,20 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False)
     if worker in uploads and giving:
         raise Failure('EDGE_ROUTES_STILL_ON:' + worker + ':' + ','.join(giving) + ': apply the Workers that take them first')
     if steady:
-        needs = (['routes ' + ','.join(c[2]['pattern'] for c in route_plan)] if route_plan else []) + [
-            'new Worker ' + s for s in WORKERS if s not in scripts] + [
-            'secrets ' + s + ':' + ','.join(w['missing']) for s, w in workers.items() if w['missing']] + [
-            'migration ' + s for s in uploads if s in scripts and 'migrations' in workers[s]['metadata']] + [
-            'unrouted ' + s for s in uploads if s in scripts and s not in held] + [
-            'schedules ' + s for s in crons] + (['queue ' + QUEUE] if setup else [])
+        # (Worker whose rollout step does it, what): a route belongs to the step of its host's Worker.
+        host_owner = {pattern[:-2]: s for zone in wanted.values() for pattern, s in zone.items() if pattern.count('/') == 1}
+        needs = [(host_owner.get(c[2]['pattern'].split('/', 1)[0], c[2].get('script')), 'route ' + c[2]['pattern']) for c in route_plan] + [
+            (s, 'new Worker ' + s) for s in WORKERS if s not in scripts] + [
+            (s, 'secrets ' + s + ':' + ','.join(w['missing'])) for s, w in workers.items() if w['missing']] + [
+            (s, 'migration ' + s) for s in uploads if s in scripts and 'migrations' in workers[s]['metadata']] + [
+            (s, 'unrouted ' + s) for s in uploads if s in scripts and s not in held] + [
+            (s, 'schedules ' + s) for s in crons] + ([(SCRIPT, 'queue ' + QUEUE)] if setup else [])
         if needs:
-            raise Failure('EDGE_NEEDS_ROLLOUT: ' + '; '.join(needs) +
-                          ' (a person rolls this out: the edge-lb workflow by hand, workflow_dispatch, operation apply, one worker at a time)')
+            step = next(s for s in WORKERS if s in {who for who, _ in needs})
+            secrets = ('; it stops at EDGE_SECRETS_MISSING until these secrets are set on ' + step + ' in the dashboard: ' +
+                       ','.join(workers[step]['missing']) + '; then run it again') if workers[step]['missing'] else ''
+            raise Failure('EDGE_NEEDS_ROLLOUT: ' + '; '.join(what for _, what in needs) + '. Next: run the edge-lb workflow '
+                          '(workflow_dispatch) on main with operation=apply worker=' + step + secrets + '.')
     if not (uploads or route_plan or crons or setup):
         return summary
     preflight(client, workers[SCRIPT]['crons'], zone_ids, wanted)
