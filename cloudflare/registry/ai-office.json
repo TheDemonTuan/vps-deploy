@@ -1,0 +1,12 @@
+{
+  "app": "ai-office",
+  "repository": "TheDemonTuan/ai-office",
+  "workflow": "ci.yml",
+  "branch": "main",
+  "manual_branches": ["main"],
+  "artifact_prefix": "cloudflare-ai-office-",
+  "automatic": true,
+  "zone_name": "thedemontuan.dev",
+  "workers": ["ai-office"],
+  "frontend_paths": ["src/", "shared/", "public/", "worker/", "index.html", "package.json", "bun.lock", "vite.config.ts"]
+}

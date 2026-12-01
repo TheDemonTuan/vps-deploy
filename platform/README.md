@@ -837,6 +837,15 @@ the client API itself, with every account; nothing is signed in twice.
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
   `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home. Then
   `edge_lb.py --operation render` (commit) and `apply`: the Worker sends it clients.
+- **AI Office** ([office.thedemontuan.dev](https://office.thedemontuan.dev), source
+  TheDemonTuan/ai-office): Traefik sends the client API through `office-tap` (it reads tool names
+  off streamed responses, passes every byte through, and falls back to `cliproxyapi` whenever its
+  health check fails); `ai-office-collector` on Home's node reads Home's management API every 5 s.
+  Both post signed, allowlisted data (no account, key, address, request id or prompt; only the
+  client keys in the collector's `OFFICE_OWNERS`) to the Worker, which the central Cloudflare
+  deploy publishes (`cloudflare/ai_office.py`, its config and the keys' public halves in
+  `cloudflare/ai-office.json`). Signing keys: `/etc/platform/ai-office/` (tap's from
+  `secrets_source`). Upgrade: the image in both compose files, n1 first, one node at a time.
 
 ## Publish content (mc-hub `import`)
 

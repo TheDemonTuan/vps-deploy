@@ -10,7 +10,7 @@ on:
       app:
         description: Registered application
         type: choice
-        options: [all, acb, uptimeflare]
+        options: [all, acb, uptimeflare, ai-office]
         default: all
       mode:
         description: Survey is read-only; restore-routes uses original central receipt snapshots

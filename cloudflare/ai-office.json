@@ -1,0 +1,19 @@
+{
+  "name": "ai-office",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+  "no_bundle": true,
+  "workers_dev": false,
+  "preview_urls": false,
+  "rules": [{"type": "ESModule", "globs": ["index.js"], "fallthrough": false}],
+  "assets": {"directory": "public", "run_worker_first": ["/api/*", "/__release"]},
+  "durable_objects": {"bindings": [{"name": "OFFICE", "class_name": "OfficeDO"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["OfficeDO"]}],
+  "routes": [{"pattern": "office.thedemontuan.dev/*", "zone_name": "thedemontuan.dev"}],
+  "vars": {
+    "OFFICE_KEYS": {
+      "collector": "15B2moUnYap/ursxqE2k6h3RNc/WSJwq6/CFzElrixQ=",
+      "tap": "4TPaFY0Z7NzgiAhROPqOD/VwaRrBB31JZCf7xnO0Zrs="
+    }
+  }
+}
