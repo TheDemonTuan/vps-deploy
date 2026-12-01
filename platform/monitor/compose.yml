@@ -118,7 +118,7 @@ services:
     ports: ["127.0.0.1:8428:8428"]
     volumes: [victoriametrics:/storage]
     networks: [edge-monitor, monitor-local]
-    mem_limit: 512m
+    mem_limit: 1g
   victorialogs:
     <<: *hardening
     profiles: [hub]
@@ -130,7 +130,8 @@ services:
     ports: ["127.0.0.1:9428:9428"]
     volumes: [victorialogs:/storage]
     networks: [edge-monitor, monitor-local]
-    mem_limit: 512m
+    # Peaked at 507 MiB of 512m (2026-12-01).
+    mem_limit: 1g
   grafana:
     <<: *hardening
     profiles: [hub]
