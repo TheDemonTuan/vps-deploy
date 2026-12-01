@@ -469,12 +469,14 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   shared). `hermes -p daily …` (or `-p default`) works in the other one: `hermes -p daily -z
   "<task>"` hands it a task, `hermes -p daily cron list` lists its jobs. A new profile in host_vars
   is created by the role (`hermes profile create`, with Hermes' bundled skills).
-- Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
-  browser: chats, sessions, files, models, skills, cron) at `https://hermes.thedemontuan.dev`.
+- Web (`web:` in `hermes_agents`, `hermes` and `hermes-video`): the Webapp (Hermes' Desktop
+  workspace in a browser: chats, sessions, files, models, skills, cron, the Screen) at
+  `https://hermes.thedemontuan.dev` and `https://hermes-video.thedemontuan.dev`.
   Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
   Web: owner email"), the n4 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
-  `dynamic/hermes.yml`) on the internal network `hermes-web` that only Traefik and the agent join,
-  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
+  `dynamic/hermes.yml`) on the internal network `<agent>-web` that only Traefik and the agent join,
+  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner, the
+  same for both). The
   agent's own network keeps its default route and the egress guard. When a Webapp session waits
   for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
   (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted in
@@ -485,6 +487,18 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Webapp session there). On that bridge only Traefik may open a connection, to the Webapp (port
   9120; `table bridge hermes_web_guard` in the egress guard): the agent cannot reach Traefik's
   metrics or internal entry points.
+- Bot Screen (`desktop: true` in `hermes_agents`, `hermes` and `hermes-video`, which needs `web`): the agent runs the `-desktop`
+  image (same release, plus TigerVNC, Xfce and a distro Chromium) and each profile gets its own
+  Xfce screen with a headed Chromium (`browser`, `bot_desktop` in `config.yaml.j2`). The screen
+  starts on the profile's first browser use and stops after 30 idle minutes; Xvnc listens on a
+  0600 Unix socket only, streamed through the Webapp. To sign the bot in to a site: Webapp → the
+  profile's **Screen** → **Take over** → the dock's **Browser** → sign in (2FA, CAPTCHA) → **Hand
+  back**. The agent's `browser_exec` then uses that profile's cookie jar
+  (`<HERMES_HOME>/bot-desktop/browser-profile`, so `/opt/data/…` for coding and
+  `/opt/data/profiles/daily/…` for daily; never in `hermes backup`) until the site expires the
+  login. While the owner holds control the bot's browser tools answer `human_has_control`;
+  `hermes [-p daily] computer-use screen status|stop --force` in the container shows or frees it.
+  `computer_use` (driving the whole desktop) stays off.
 - Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
   (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
   or ❌ (`telegram.reactions`), and compaction is announced (`compression.progress_notices`).
@@ -586,7 +600,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
-  generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
+  generation, computer use; `hermes-video`, with `desktop`, has its browser). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` (both profiles) has all but
   computer use, connections, image generation and speech; its subagents run
@@ -683,7 +697,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
   on them. Both `hermes` profiles list every command in Telegram's menu, the everyday ones
   first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into each profile's own `config.yaml`: the managed scope cannot set
-  the menu); the video agents keep Hermes' default. `hermes`' menu button opens the Webapp in
+  the menu); the video agents keep Hermes' default. The menu button of `hermes` and `hermes-video`
+  opens its Webapp in
   Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command: in
   the Telegram apps, not web.telegram.org, whose iframe Access' sign-in page refuses
   (`frame-ancestors 'none'`).
@@ -719,7 +734,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`; root, group 10000,
   0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
   `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`,
-  `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes`
+  `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes` and `hermes-video`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random

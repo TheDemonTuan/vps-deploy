@@ -1,6 +1,6 @@
 locals {
   static_dns_records = {
-    # thedemontuan.dev (13 records)
+    # thedemontuan.dev (14 records)
     "tdt_cname_api" = {
       zone_id  = var.zones["thedemontuan.dev"]
       id       = "e175381251d70c2945b3c563894f622a"
@@ -38,6 +38,18 @@ locals {
       zone_id  = var.zones["thedemontuan.dev"]
       id       = "b889bccc01f63b64b6b2149d84a38ab5"
       name     = "hermes.thedemontuan.dev"
+      type     = "CNAME"
+      content  = "4cf5a269-246c-4012-8317-fa364ebd20a9.cfargotunnel.com"
+      proxied  = true
+      ttl      = 1
+      comment  = null
+      priority = null
+    }
+    # The video agent's Webapp (platform/hermes, host_vars web): n4's tunnel, like hermes.
+    "tdt_cname_hermes_video" = {
+      zone_id  = var.zones["thedemontuan.dev"]
+      id       = null
+      name     = "hermes-video.thedemontuan.dev"
       type     = "CNAME"
       content  = "4cf5a269-246c-4012-8317-fa364ebd20a9.cfargotunnel.com"
       proxied  = true
