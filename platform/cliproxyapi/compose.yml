@@ -46,6 +46,43 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+  # AI Office's tap (TheDemonTuan/ai-office cmd/tap): Traefik sends the client API through it
+  # (traefik-cliproxyapi.yml.j2, straight to cliproxyapi whenever it fails its health check). It
+  # passes every byte through as it is and reports the owner's tool calls to
+  # office.thedemontuan.dev, signed with the key the role puts in /etc/platform/ai-office.
+  # Upgrade: the image tag and digest (CI of TheDemonTuan/ai-office), one node at a time.
+  office-tap:
+    image: ghcr.io/thedemontuan/ai-office:60bde5af6dcc568ec7f829bb7cc32882a8ffdcad@sha256:96393496434aaa959cff75b103b6abf44c244fd27acc4d775c426915035d6352
+    container_name: office-tap
+    restart: unless-stopped
+    entrypoint: [/tap]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 128m
+    cpus: 0.5
+    # OFFICE_SIGNER: tap-<edge id> (made by the role).
+    env_file: /etc/platform/ai-office/tap.env
+    environment:
+      TAP_UPSTREAM: http://cliproxyapi:8317
+      TAP_LISTEN: ":8318"
+      OFFICE_INGEST_URL: https://office.thedemontuan.dev/api/ingest
+      OFFICE_KEY_FILE: /run/office/tap.key
+    volumes:
+      - /etc/platform/ai-office/tap.key:/run/office/tap.key:ro,z
+    # default: out to the office Worker; edge-cliproxyapi: Traefik in.
+    networks:
+      default: {gw_priority: 1}
+      edge-cliproxyapi: {}
+    # Like cliproxyapi's: streams in flight finish (the tap waits 35 s for them).
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
   # The standalone CLIProxyAPI panel (router-for-me/Cli-Proxy-API-Management-Center: one HTML file,
   # cliproxyapi_panel_* in group_vars, fetched by the role to panel/), served at
   # cpa.thedemontuan.dev/cpamc.html, where it calls Home's management API on the same host.

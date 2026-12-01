@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent
 SHA = re.compile(r'[0-9a-f]{40}\Z')
 UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z')
 MAX_BYTES = 500 * 1024 * 1024
-APPS = ('acb', 'uptimeflare')
+APPS = ('acb', 'uptimeflare', 'ai-office')
 
 
 class Failure(RuntimeError):
@@ -350,10 +350,7 @@ def execute(api, config, selection, summary, version_id=None, monitor_version_id
         env['CLOUDFLARE_ZONE_ID'] = account_zone(config)
     env['GITHUB_REPOSITORY'] = config['repository']
     env['WRANGLER_BIN'] = str(ROOT / 'node_modules/wrangler/bin/wrangler.js')
-    if config['app'] == 'acb':
-        adapter = ROOT / 'acb/release-frontend.py'
-    else:
-        adapter = ROOT / 'uptimeflare.py'
+    adapter = ROOT / {'acb': 'acb/release-frontend.py', 'uptimeflare': 'uptimeflare.py', 'ai-office': 'ai_office.py'}[config['app']]
     with tempfile.TemporaryDirectory(prefix='cloudflare-release-') as temporary:
         staging = Path(temporary)
         digest = None
@@ -436,7 +433,7 @@ def execute(api, config, selection, summary, version_id=None, monitor_version_id
             command = [sys.executable, '-c', 'pass']
         else:
             command = [sys.executable, str(adapter), '--mode', mode, '--sha', sha, '--summary', str(summary.resolve())]
-            if config['app'] == 'uptimeflare':
+            if config['app'] in ('uptimeflare', 'ai-office'):
                 command += ['--root', str(artifact if mode == 'publish' else staging)]
             if version_id:
                 command += ['--version-id', version_id]

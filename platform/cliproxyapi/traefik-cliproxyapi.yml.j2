@@ -14,7 +14,7 @@ http:
       entryPoints: [web]
       priority: 500
       middlewares: [tunnel-only, public-api-rate-limit, security-headers]
-      service: cliproxyapi
+      service: cliproxyapi-office
     cliproxyapi-api-deny:
       rule: "{{ api }}"
       entryPoints: [web]
@@ -48,6 +48,19 @@ http:
         healthCheck:
           path: /healthz
           interval: 10s
+          timeout: 2s
+    # The client API through AI Office's tap (compose.yml office-tap), and straight to CLIProxyAPI
+    # while the tap fails its health check: the office may miss tool calls, a client never.
+    cliproxyapi-office:
+      failover:
+        service: office-tap
+        fallback: cliproxyapi
+    office-tap:
+      loadBalancer:
+        servers: [{url: "http://office-tap:8318"}]
+        healthCheck:
+          path: /__tap/healthz
+          interval: 5s
           timeout: 2s
     # Home: on this node's edge-cliproxyapi gateway, or the forward to it there.
     cliproxyapi-home:

@@ -372,6 +372,46 @@
     mode: "0644"
   ignore_errors: "{{ ansible_check_mode }}"  # the directory is not made in check mode
 
+# AI Office (TheDemonTuan/ai-office, platform/README.md "AI Office"): office-tap (compose.yml) beside
+# CLIProxyAPI on every node, the collector (office/compose.yml) on Home's. Their Ed25519 signing
+# keys are made on the nodes, readable by the image's nonroot user only; the office Worker holds
+# the public halves (cloudflare/ai-office.json: `docker run --rm --user 65532 -v <key>:/k:ro
+# <image> /tap -pubkey /k`).
+- name: AI Office tap's signing key (made once, on secrets_source)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    install -d -m 0755 /etc/platform/ai-office
+    umask 077
+    head -c 32 /dev/urandom | base64 > /etc/platform/ai-office/tap.key
+    chown 65532:65532 /etc/platform/ai-office/tap.key
+    chmod 0400 /etc/platform/ai-office/tap.key
+  args:
+    creates: /etc/platform/ai-office/tap.key
+  delegate_to: "{{ secrets_source }}"
+  run_once: true
+
+- name: AI Office directory
+  ansible.builtin.file:
+    path: /etc/platform/ai-office
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: AI Office tap's signing key, here
+  ansible.builtin.include_role:
+    name: shared_secret
+  vars:
+    secret: {dest: /etc/platform/ai-office/tap.key, owner: "65532", mode: "0400"}
+
+- name: AI Office tap's name for this node
+  ansible.builtin.copy:
+    content: "OFFICE_SIGNER=tap-{{ edge_id }}\n"
+    dest: /etc/platform/ai-office/tap.env
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: CLIProxyAPI Compose file
   ansible.builtin.copy:
     src: "{{ platform_src }}/cliproxyapi/compose.yml"
@@ -420,3 +460,40 @@
   delay: 3
   changed_when: false
   when: not ansible_check_mode
+
+- name: AI Office collector (on Home's node)
+  when: inventory_hostname == cliproxyapi_home
+  block:
+    - name: Collector's signing key (made once)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        head -c 32 /dev/urandom | base64 > /etc/platform/ai-office/collector.key
+        chown 65532:65532 /etc/platform/ai-office/collector.key
+        chmod 0400 /etc/platform/ai-office/collector.key
+      args:
+        creates: /etc/platform/ai-office/collector.key
+
+    - name: Collector's directory
+      ansible.builtin.file:
+        path: /opt/platform/ai-office
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Collector's Compose file
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/cliproxyapi/office/compose.yml"
+        dest: /opt/platform/ai-office/compose.yml
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Collector container
+      when: not ansible_check_mode
+      ansible.builtin.command: docker compose up -d
+      args:
+        chdir: /opt/platform/ai-office
+      register: office_collector_up
+      changed_when: office_collector_up.stderr is search('Creat|Recreat|Start')
