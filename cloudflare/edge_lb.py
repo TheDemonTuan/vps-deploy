@@ -14,8 +14,10 @@ registry). `survey` reports and `apply` makes Cloudflare match it:
 - with a `lease`: the Durable Object class Lease, the queue `edge-lb-writes` and its consumer,
   and a cron trigger every minute; Analytics Engine dataset `edge_lb` always, and the rate limit
   WRITE_LIMIT (every write from one address: 60 a minute per Cloudflare location).
+- the live map on LIVE['host'] (platform/README.md "Live map"): the Durable Object class Live, its
+  route and LIVE_ZONES (every zone of the account, whose WAF blocks it shows).
 Worker secrets (set once, kept across uploads): NODE_KEY, REPLAY_KEY, TELEGRAM_TOKEN,
-TELEGRAM_CHAT_ID; `survey` lists missing ones. `stats` sums the last hour per node.
+TELEGRAM_CHAT_ID, LIVE_ANALYTICS_TOKEN; `survey` lists missing ones. `stats` sums the last hour per node.
 Adding a node: hosts/<node>.yml with `edge` and the apps it runs, the host in each app's
 `replica_hosts`, node bootstrap (platform/README.md); then render, commit, apply.
 """
@@ -37,8 +39,9 @@ SCRIPT = 'edge-lb'
 COMPATIBILITY_DATE = '2025-09-01'
 QUEUE = 'edge-lb-writes'
 DATASET = 'edge_lb'
-MIGRATION = 'v1'
-SECRETS = ('NODE_KEY', 'REPLAY_KEY', 'TELEGRAM_TOKEN', 'TELEGRAM_CHAT_ID')
+# Durable Object classes in creation order: an upload applies the steps after the deployed tag.
+MIGRATIONS = (('v1', ['Lease']), ('v2', ['Live']))
+SECRETS = ('NODE_KEY', 'REPLAY_KEY', 'TELEGRAM_TOKEN', 'TELEGRAM_CHAT_ID', 'LIVE_ANALYTICS_TOKEN')
 CRON = '* * * * *'
 # Namespace ids are account-wide integers; readers' writes peaked at 28 a minute per address.
 WRITE_LIMIT = {'type': 'ratelimit', 'name': 'WRITE_LIMIT', 'namespace_id': '1101', 'simple': {'limit': 60, 'period': 60}}
@@ -48,6 +51,9 @@ WRITE_LIMIT = {'type': 'ratelimit', 'name': 'WRITE_LIMIT', 'namespace_id': '1101
 # `cliproxyapi: true` takes any request (Home holds the state), so the Worker keeps each client on its
 # node and moves it only while that node fails (rules `any_node`).
 CLIPROXYAPI_SITES = ('cpa-api.thedemontuan.dev', 'cpa.thedemontuan.dev')
+# The live map: its host and the Access app that guards /full (AUD: `tofu output live_full_aud`).
+LIVE = {'host': 'live.thedemontuan.dev', 'access': {'team': 'thedemontuan.cloudflareaccess.com',
+                                                   'aud': '88100c28b58f8b6ca6ac8b0b1985fbf7ba3808fbf42b85c97a70ea93084102fa'}}
 
 
 def plan(root=ROOT):
@@ -101,7 +107,8 @@ def plan(root=ROOT):
             sites[site] = {'zone': 'thedemontuan.dev', 'primary': cpa[0], 'nodes': cpa, 'rules': 'cliproxyapi', 'lease': None}
             for node_id in cpa:
                 tunnels.setdefault(node_id, set()).add(site)
-    worker = {'nodes': {node: {key: nodes[node][key] for key in ('weight', 'ip', 'name', 'location') if key in nodes[node]} for node in sorted(tunnels)}, 'sites': sites, 'rules': rules}
+    worker = {'nodes': {node: {key: nodes[node][key] for key in ('weight', 'ip', 'name', 'location') if key in nodes[node]} for node in sorted(tunnels)},
+              'sites': sites, 'rules': rules, 'live': LIVE}
     return {'worker': worker, 'buckets': buckets, 'leased': any(site['lease'] for site in sites.values()),
             'tunnels': {node: (nodes[node]['tunnel'], sorted(hostnames)) for node, hostnames in tunnels.items()}}
 
@@ -115,10 +122,11 @@ def rendered(root=ROOT):
     return module(plan(root)['worker'])
 
 
-def zones(client, wanted):
+def zones(client, wanted=None):
+    """Zone ids by name in this account: the wanted ones (all must exist), or every one."""
     found = {zone['name']: zone['id'] for zone in inventory_list(client.get('/zones?per_page=50'))
-             if zone.get('account', {}).get('id') == client.account and zone.get('name') in wanted}
-    if set(found) != set(wanted):
+             if zone.get('account', {}).get('id') == client.account and (wanted is None or zone.get('name') in wanted)}
+    if wanted is not None and set(found) != set(wanted):
         raise Failure('EDGE_ZONE_NOT_IN_ACCOUNT:' + ','.join(sorted(set(wanted) - set(found))))
     return found
 
@@ -151,15 +159,20 @@ def result(client, method, path, body=None):
     return client._response(method, path, body)[0]['result']
 
 
-def bindings(edge, migration_tag):
+def bindings(edge, migration_tag, live_zones=()):
     metadata = {'main_module': 'index.mjs', 'compatibility_date': COMPATIBILITY_DATE, 'keep_bindings': ['secret_text'],
                 'bindings': [{'type': 'r2_bucket', 'name': name, 'bucket_name': bucket} for name, bucket in sorted(edge['buckets'].items())] +
-                [{'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}, WRITE_LIMIT]}
+                [{'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}, WRITE_LIMIT,
+                 {'type': 'durable_object_namespace', 'name': 'LIVE', 'class_name': 'Live'},
+                 {'type': 'plain_text', 'name': 'LIVE_ZONES', 'text': json.dumps(sorted(live_zones))}]}
     if edge['leased']:
         metadata['bindings'] += [{'type': 'durable_object_namespace', 'name': 'LEASE', 'class_name': 'Lease'},
                                  {'type': 'queue', 'name': 'WRITES', 'queue_name': QUEUE}]
-        if migration_tag != MIGRATION:
-            metadata['migrations'] = {'new_tag': MIGRATION, 'new_sqlite_classes': ['Lease']}
+    tags = [tag for tag, _ in MIGRATIONS]
+    done = tags.index(migration_tag) + 1 if migration_tag in tags else 0
+    if done < len(tags):
+        metadata['migrations'] = {'new_tag': tags[-1], 'steps': [{'new_sqlite_classes': classes} for _, classes in MIGRATIONS[done:]],
+                                  **({'old_tag': migration_tag} if done else {})}
     return metadata
 
 
@@ -167,7 +180,10 @@ def upload(client, edge, metadata):
     """Multipart script upload (Workers API); routes stay as they are."""
     parts = [('metadata', 'metadata.json', 'application/json', json.dumps(metadata).encode()),
              ('index.mjs', 'index.mjs', 'application/javascript+module', (WORKER / 'index.mjs').read_bytes()),
-             ('config.mjs', 'config.mjs', 'application/javascript+module', module(edge['worker']).encode())]
+             ('config.mjs', 'config.mjs', 'application/javascript+module', module(edge['worker']).encode()),
+             ('live.mjs', 'live.mjs', 'application/javascript+module', (WORKER / 'live.mjs').read_bytes()),
+             # text/plain: a Text module, imported as a string
+             ('live.html', 'live.html', 'text/plain', (WORKER / 'live.html').read_bytes())]
     boundary = uuid.uuid4().hex
     body = b''.join(b'--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n%s\r\n'
                     % (boundary.encode(), name.encode(), filename.encode(), kind.encode(), data)
@@ -189,13 +205,14 @@ def run(client, operation):
     if (WORKER / 'config.mjs').read_text() != rendered():
         raise Failure('EDGE_CONFIG_STALE: run --operation render and commit')
     sites = edge['worker']['sites']
-    zone_ids = zones(client, {site['zone'] for site in sites.values()})
+    zone_ids = zones(client, {site['zone'] for site in sites.values()} | {LIVE['host'].split('.', 1)[1]})
     for host, site in sites.items():
         if not (host == site['zone'] or host.endswith('.' + site['zone'])):
             raise Failure('EDGE_ZONE_POLICY:' + host)
     routes = {}
     for host, site in sites.items():
         routes.setdefault(site['zone'], {})[host + '/*'] = SCRIPT
+    routes.setdefault(LIVE['host'].split('.', 1)[1], {})[LIVE['host'] + '/*'] = SCRIPT
     route_plan = route_changes(client, zone_ids, routes)
     account = '/accounts/' + client.account
     script = account + '/workers/scripts/' + SCRIPT
@@ -211,7 +228,7 @@ def run(client, operation):
     if operation == 'apply':
         if edge['leased'] and not queue:
             queue = result(client, 'POST', account + '/queues', {'queue_name': QUEUE})
-        upload(client, edge, bindings(edge, deployed.get('migration_tag')))
+        upload(client, edge, bindings(edge, deployed.get('migration_tag'), zones(client).values()))
         if edge['leased']:
             consumers = result(client, 'GET', account + '/queues/' + queue['queue_id'] + '/consumers')
             if not any(c.get('script') == SCRIPT or c.get('script_name') == SCRIPT for c in consumers):

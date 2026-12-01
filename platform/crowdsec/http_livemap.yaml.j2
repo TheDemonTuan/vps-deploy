@@ -1,0 +1,19 @@
+# The live map (platform/README.md "Live map"): every ban and AppSec block the LAPI's profiles
+# notify, as edge-lb's /ingest/crowdsec reads them (cloudflare/edge-lb/live.mjs). Only from a node's
+# own address, with the key edge-lb derives from NODE_KEY.
+type: http
+name: http_livemap
+log_level: info
+{% raw %}
+format: |
+  [{{ range $i, $a := . }}{{ if $i }},{{ end }}{"scenario":{{ $a.Scenario | toJson }},"machine":{{ $a.MachineID | toJson }},"ip":{{ $a.Source.IP | toJson }},"cc":{{ $a.Source.Cn | toJson }},"la":{{ $a.Source.Latitude }},"lo":{{ $a.Source.Longitude }},"asn":{{ $a.Source.AsNumber | toJson }},"org":{{ $a.Source.AsName | toJson }},"ban":{{ if $a.Decisions }}{{ (index $a.Decisions 0).Duration | toJson }}{{ else }}null{{ end }}}{{ end }}]
+{% endraw %}
+url: https://live.thedemontuan.dev/ingest/crowdsec
+method: POST
+headers:
+  Authorization: Bearer {{ live_key }}
+  Content-Type: application/json
+# AppSec blocks a scanner's requests one by one: a batch every 2 s instead of a POST each.
+group_wait: 2s
+timeout: 10s
+max_retry: 3

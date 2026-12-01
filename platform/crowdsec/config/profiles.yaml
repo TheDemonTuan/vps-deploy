@@ -5,9 +5,12 @@ filters:
  - Alert.Remediation == true && Alert.GetScope() == "Ip" && GetActiveDecisionsCount(Alert.GetValue()) > 0
 on_success: break
 ---
+# AppSec blocks the request in-band and bans no one; the live map still shows it.
 name: appsec_no_global_ban
 filters:
  - Alert.Remediation == true && Alert.GetScope() == "Ip" && Alert.GetScenario() startsWith "crowdsecurity/appsec-"
+notifications:
+  - http_livemap
 on_success: break
 ---
 name: default_ip_remediation
@@ -26,6 +29,7 @@ duration_expr: "Sprintf('%dh', (GetDecisionsSinceCount(Alert.GetValue(), '720h')
 #   - email_default  # Set the required email parameters in /etc/crowdsec/notifications/email.yaml before enabling this.
 notifications:
   - http_telegram
+  - http_livemap
 on_success: break
 ---
 name: default_range_remediation
@@ -41,4 +45,6 @@ decisions:
 #   - splunk_default # Set the splunk url and token in /etc/crowdsec/notifications/splunk.yaml before enabling this.
 #   - http_default   # Set the required http parameters in /etc/crowdsec/notifications/http.yaml before enabling this.
 #   - email_default  # Set the required email parameters in /etc/crowdsec/notifications/email.yaml before enabling this.
+notifications:
+  - http_livemap
 on_success: break

@@ -172,6 +172,35 @@ import {
   id = "accounts/${var.account_id}/72e0b3e1-e9ff-433c-a4b3-a827ca5470b2"
 }
 
+# The live map's full view (cloudflare/edge-lb/live.mjs): addresses, hosts and user agents. The
+# Worker checks this app's JWT as well; its AUD is LIVE in cloudflare/edge_lb.py (`tofu output
+# live_full_aud`). The public map at / stays open. Reusable policy "Hermes Web: owner email".
+resource "cloudflare_zero_trust_access_application" "live_full" {
+  account_id                 = var.account_id
+  name                       = "Live Map (full)"
+  domain                     = "live.thedemontuan.dev/full"
+  type                       = "self_hosted"
+  app_launcher_visible       = true
+  allowed_idps               = ["dc16ea82-1aa4-438a-8778-964be748df75"]
+  session_duration           = "24h"
+  enable_binding_cookie      = false
+  http_only_cookie_attribute = true
+  same_site_cookie_attribute = "lax"
+  options_preflight_bypass   = false
+  auto_redirect_to_identity  = true
+
+  destinations = [
+    { type = "public", uri = "live.thedemontuan.dev/full" },
+  ]
+
+  policies = [
+    {
+      id         = "edab5aff-3811-454f-a171-6d1f7c35ce88"
+      precedence = 1
+    }
+  ]
+}
+
 resource "cloudflare_zero_trust_access_application" "bank_event_gateway" {
   account_id                 = var.account_id
   name                       = "Bank Event Gateway Dashboard"

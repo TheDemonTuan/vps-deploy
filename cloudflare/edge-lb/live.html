@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>TDT Live · traffic &amp; threat map</title>
+<style>
+:root{--bg:#03060d;--panel:rgba(6,14,26,.82);--line:rgba(80,170,255,.16);--text:#cfe6ff;--dim:#6f8aa8;--v:#29e3ff;--h:#2bffc6;--bot:#a78bfa;--b:#ff3b5c;--a:#ff8a1f;--w:#ffd23f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;overflow:hidden}
+body{background:radial-gradient(ellipse at 50% 45%,#0a1a33 0,#050b16 55%,#02040a 100%)}
+canvas.map{position:fixed;inset:0;width:100%;height:100%;display:block}
+#fx{pointer-events:none}
+#scan{position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 1px,transparent 1px 3px)}
+#hud{position:fixed;inset:0;pointer-events:none;display:grid;gap:10px;padding:12px;grid-template-columns:300px 1fr 360px;grid-template-rows:auto auto 1fr auto;grid-template-areas:"head head head" "stats . feed" ". . feed" "tops tops time"}
+.panel{pointer-events:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:0 0 24px rgba(0,120,255,.07) inset}
+header{grid-area:head;display:flex;align-items:center;gap:16px;padding:8px 12px;flex-wrap:wrap}
+.brand b{color:#fff;font-size:15px;letter-spacing:3px;text-shadow:0 0 12px var(--v)}
+.brand span{color:var(--dim);letter-spacing:2px;margin-left:10px}
+.status{display:flex;gap:12px;align-items:center;margin-left:auto;color:var(--dim)}
+#dot{width:8px;height:8px;border-radius:50%;background:#555;display:inline-block}
+#dot.on{background:#2bff88;box-shadow:0 0 10px #2bff88;animation:blink 1.6s infinite}
+#dot.wait{background:var(--w)}
+@keyframes blink{50%{opacity:.35}}
+#mode{padding:1px 6px;border:1px solid var(--line);border-radius:3px;color:var(--text)}
+#mode.full{border-color:var(--b);color:var(--b)}
+nav{display:flex;gap:6px}
+button{font:inherit;color:var(--text);background:rgba(41,227,255,.06);border:1px solid var(--line);border-radius:4px;padding:3px 9px;cursor:pointer;letter-spacing:1px}
+button:hover,button:focus-visible{border-color:var(--v);outline:none}
+button[aria-pressed=true]{background:rgba(41,227,255,.18)}
+h2{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:var(--dim);font-weight:normal}
+#stats{grid-area:stats;padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;align-self:start}
+.tile .n{font-size:22px;color:#fff;font-variant-numeric:tabular-nums;text-shadow:0 0 14px rgba(41,227,255,.35)}
+.tile.red .n{text-shadow:0 0 14px rgba(255,59,92,.5);color:#ffd5dc}
+.tile .l{font-size:9px;letter-spacing:1.5px;color:var(--dim)}
+.tile.wide{grid-column:1/3}
+.sub{display:flex;gap:10px;font-size:10px;color:var(--dim)}
+.sub i{font-style:normal}
+#spark{width:100%;height:34px;display:block;margin-top:4px}
+#feedbox{grid-area:feed;padding:10px 0 4px;display:flex;flex-direction:column;min-height:0}
+#feedbox h2{padding:0 10px}
+#feed{list-style:none;margin:0;padding:0;overflow:hidden;flex:1;min-height:0}
+#feed li{display:grid;grid-template-columns:58px 52px 1fr;gap:0 6px;padding:3px 10px;border-left:2px solid var(--c);animation:in .5s ease-out;white-space:nowrap}
+#feed li:nth-child(odd){background:rgba(255,255,255,.015)}
+#feed time{color:var(--dim)}
+#feed b{color:var(--c);font-weight:normal;font-size:10px;letter-spacing:1px;overflow:hidden}
+#feed .wh,#feed .wt{overflow:hidden;text-overflow:ellipsis}
+#feed .wt{grid-column:2/4;color:var(--dim);font-size:11px}
+@keyframes in{from{background:color-mix(in srgb,var(--c) 30%,transparent);transform:translateX(8px)}}
+#tops{grid-area:tops;padding:10px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-self:end;min-height:178px}
+#tops ol{list-style:none;margin:0;padding:0}
+#tops li{display:flex;gap:6px;align-items:center;height:17px;position:relative}
+#tops li .bar{position:absolute;left:0;bottom:1px;height:2px;background:var(--c);opacity:.55}
+#tops li .k{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tops li .c{color:var(--c);font-variant-numeric:tabular-nums}
+.cc{display:inline-block;min-width:20px;padding:0 3px;border:1px solid var(--line);border-radius:2px;font-size:9px;text-align:center;color:var(--dim)}
+#timebox{grid-area:time;padding:10px;align-self:end}
+#tl{width:100%;height:72px;display:block}
+#legend{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:6px;font-size:10px;color:var(--dim)}
+#legend span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;background:var(--c);box-shadow:0 0 6px var(--c);vertical-align:-1px}
+.empty{color:var(--dim)}
+@media (max-width:1100px){#hud{grid-template-columns:260px 1fr 300px}#tops{grid-template-columns:repeat(3,minmax(0,1fr))}#tops>div:nth-child(n+4){display:none}}
+@media (max-width:820px){
+ html,body{overflow:auto}
+ canvas.map{position:absolute;height:56vh}
+ #scan{display:none}
+ #hud{position:relative;inset:auto;padding:8px;padding-top:56vh;grid-template-columns:1fr;grid-template-areas:"stats" "feed" "time" "tops";pointer-events:auto}
+ header{position:absolute;top:8px;left:8px;right:8px;grid-area:auto}
+ .brand span{display:none}
+ #feed{max-height:50vh}
+ #tops{grid-template-columns:1fr 1fr;min-height:0}#tops>div:nth-child(n+4){display:block}
+}
+</style>
+</head>
+<body>
+<canvas id="bg" class="map" role="img" aria-label="World map of live visitors and blocked attacks"></canvas>
+<canvas id="fx" class="map" aria-hidden="true"></canvas>
+<div id="scan"></div>
+<div id="hud">
+  <header class="panel">
+    <div class="brand"><b>TDT // LIVE</b><span>TRAFFIC &amp; THREAT MAP</span></div>
+    <div class="status"><span><i id="dot"></i> <span id="state">CONNECTING</span></span><span id="mode">PUBLIC</span><span id="clock"></span></div>
+    <nav><button id="view" aria-pressed="false" title="Flat map or globe (G)">GLOBE</button><button id="power" aria-pressed="false" title="Effects: lighter for slow machines (F)">FX</button><button id="pause" aria-pressed="false" title="Freeze the feed (Space)">PAUSE</button></nav>
+  </header>
+  <section id="stats" class="panel" aria-label="Last 24 hours">
+    <div class="tile"><div class="n" id="s-now">–</div><div class="l">ONLINE · 5 MIN</div></div>
+    <div class="tile"><div class="n" id="s-uniq">–</div><div class="l">VISITORS · 24H</div></div>
+    <div class="tile"><div class="n" id="s-v">–</div><div class="l">PAGE VIEWS · 24H</div></div>
+    <div class="tile red"><div class="n" id="s-block">–</div><div class="l">BLOCKED · 24H</div></div>
+    <div class="tile wide sub"><i style="color:var(--b)">CROWDSEC <span id="s-b">0</span></i><i style="color:var(--a)">APPSEC <span id="s-a">0</span></i><i style="color:var(--w)">CF WAF <span id="s-w">0</span></i></div>
+    <div class="tile wide"><div class="l">REQUESTS / MIN · ALL HOSTS <span id="s-rpm" style="color:var(--text)"></span></div><canvas id="spark"></canvas></div>
+  </section>
+  <section id="feedbox" class="panel" aria-label="Live feed"><h2>LIVE FEED</h2><ol id="feed"></ol></section>
+  <section id="tops" class="panel" aria-label="Top lists, last 24 hours">
+    <div><h2>VISITORS BY COUNTRY</h2><ol id="t-visitors" style="--c:var(--v)"></ol></div>
+    <div><h2>ATTACK ORIGINS</h2><ol id="t-attackers" style="--c:var(--b)"></ol></div>
+    <div><h2>ATTACK TYPES</h2><ol id="t-what" style="--c:var(--a)"></ol></div>
+    <div><h2>ATTACK NETWORKS</h2><ol id="t-orgs" style="--c:var(--w)"></ol></div>
+    <div><h2>NODES · VIEWS / BLOCKS</h2><ol id="t-nodes" style="--c:var(--h)"></ol></div>
+  </section>
+  <section id="timebox" class="panel" aria-label="Hourly activity">
+    <h2>24H · VIEWS ▲ BLOCKS ▼</h2><canvas id="tl"></canvas>
+    <div id="legend"><span style="--c:var(--v)">visit</span><span style="--c:var(--h)">edge cache</span><span style="--c:var(--bot)">bot</span><span style="--c:var(--b)">crowdsec ban</span><span style="--c:var(--a)">appsec</span><span style="--c:var(--w)">cf waf</span></div>
+  </section>
+</div>
+<script>
+"use strict";
+// 1° land cells, 360×180 bits row-major from 90°N/180°W: Natural Earth 50m (world-atlas@2 land-50m), a cell is land when any of its 4×4 samples is.
+const LAND = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAID//wUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADA//9//v7//38AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMD/////////////AQAAAAAAAEDwPAAAwBwAAAAAAAAAAAAAAAAAAAAAAAAAAPn///////////8/AAAAwH8YAP7/PwAYgD8AAAAAAAAAAAAAAAAAAAAAAAAAPPv//x////////8HAADA/38AAAAAAAABgP8PAAAAAAAAAAAAAAAAAAAAAAB8+N////v///////8BAADA/w8DAAAAAAAAAOD/AAAAAAAAAAAAAAAAAAAAAPA/7Hn+P/j///////8DAAAAfh4AAAAAAAAAABA+AAAAAAAAAAAAAAAAAAAAAP7v+P//P+D///////8DAAAAGAAAAAAA/gEAAOz/PwAAQAAQAAAAAAAAAAAAAPj/////HwAA//////8HAAAAAAAAAAD4PwBg+P//PwAA+N8HAAAAAAAAAAAAgH9+APD/HwAA/P////8BAAAAgAAAAAD4AQDA/P//PwAAyAUHAAAAAAAAAAAAgP+Dz////wAA8P////8AAAAAAAAAAAA+AEzw/////58fgA8AAAAAAAAAAAAAwP//5//9/wEA8P///z8AAAAAAAAAAIAfAN/+//////8/gP8DAAAABwDAAQAAgO//D3/8/x8A8P///38ACAAAACAAAIAfwP////////+///8PAADAAAD+/wcAnuD///j8//8B4P///38ACAAAgP8HAAD+wP//////////////HwDAAAD////z////f//P//8B4P///x8AAAAA6P//AXCA////////////////////B+D/////////////l/8DwP///wcAAAAA/v//j/f/////////////////////X4D/////////////x/8/wP//DwAAAAAA/f//v////////////////////////+f/////////////A/5/wP//A3A+AAAA/v////////////////////////////P/////////////wf89wP//APB/AACA////+///////////////////////cOD/////////////5/8HgP8PAPB/AADA//v/////////////////////////AIf////////////zb/gPAP8PAOAPAAD4////////////////////////////AMD///////////8B+/8HAP4HAAAAMAD+f/7/////////////////////////AOD//////////38A2B8MAPwDAAAAAAD/P/7///////////////////////8HgPD//////////z8A4P8JAPgDAAAAAAT+//7/////////////////////8P8AACD9d8H//////z8A4H8cAAABAAAAAAH+f/j/////////////////////+AEAAAD8DwD8//////8A4P8/AAAAAAAA4AG+P/z//////////////////wMI/AEAAADgDwD4//////8DgP9/AAAAAAAA8APw3/7//////////////////wEA/wAAAAB4BADw//////8fkP9/AAAAAAAA4ANwH/7/////////////////fwCA/wAAAAAfAQDA////////8///AQAAAAAA+AfwD/7/////////////////PwCAPwQAAMADAACA/v//////8///BwAAAAAA/A/w+////////////////////wSAPwwAADgAAACA////////5///HwAAAAAAvB///////////////////////w8ADwAAYAIAAACA/f//////7///HwAAAAAAvD///////////////////////w8ABwADDgAAAAAA+P//////////HwAAAAAAzv///////////////////////w8ABwCgAAAAAAAA+P//////////DQAAAAAAwP///////////////////////w2AAAAAAAAAAAAA4P////////9/fgAAAAAAAPz//////////////////////x1AAAAAAAAAAAAAgP////////8PfgAAAAAAgP///////////////////////xVAAAAAAAAAAAAAgP////////9P/wAAAAAAgP///////////////////////wQAAAAAAAAAAAAAAP//////////YQAAAAAAAPz//////3//////////////fw4MAAAAAAAAAAAAAP//////////AAAAAAAAAPz////3/5//////////////P4YDAAAAAAAAAAAAAP////////8/AAAAAAAAAPz////j/s//////////////H+4AAAAAAAAAAAAAgP///////38OAAAAAAAA/P/P+/8B+I//////////////Dz8AAAAAAAAAAAAAgP///////z8AAAAAAAAA/P/w5/8A4B//////////////gw8AAAAAAAAAAAAAgP///////z8AAAAAAAAA+P8wn///8z/9//////////8/AAMAAAAAAAAAAAAAgP///////w8AAAAAAAAA+B8w/P///3////////////8/AAMAAAAAAAAAAAAAAP///////wMAAAAAAAAA/M8w+O///z/+/////////+8PAAMAAAAAAAAAAAAAAP///////wEAAAAAAAAA/C8AHt///x/+/////////ycfwAMAAAAAAAAAAAAAAP7//////wEAAAAAAAAA+A9gD/7//3/+/////////38+8AEAAAAAAAAAAAAAAPz//////wAAAAAAAAAA4PP/DMb//////////////3888AEAAAAAAAAAAAAAAPz//////wEAAAAAAAAA4P9/BPiw/////////////w88/wEAAAAAAAAAAAAAAPj//////wAAAAAAAAAA4P9/AACw/////////////x+8fwAAAAAAAAAAAAAAAOD/////PwAAAAAAAAAA+P//AACA/////////////x/kHwAAAAAAAAAAAAAAAMD/////HwAAAAAAAAAA/P//Dw/A/////////////z/AAQAAAAAAAAAAAAAAAID/////BwAAAAAAAAAA/P//P//+/////////////z/AAAAAAAAAAAAAAAAAAID7////BwAAAAAAAAAA/P///////////////////39AAAAAAAAAAAAAAAAAACD////HBwAAAAAAAAAA/v///////9///////////38AAAAAAAAAAAAAAAAAAAD+/x8ADgAAAAAAAAB8/////////9///////////z8AAAAAAAAAAAAAAAAAAADu/wcADgAAAAAAAADQ/////////7///////////x8AAAAAAAAAAAAAAAAAAADc/wcAbgAAAAAAAADg//////9//3/+/////////x8QAAAAAAAAAAAAAAAAAADY/wcArAAAAAAAAADg//////9////4/////////y8AAAAAAAAAAAAAAAAAAAA4/wcAYAEAAAAAAADw/////////v8fwP///////7cBAAAAAAAAAAAAAAAAAABg/gcARgEAAAAAAAD4/////////P9/AP///////zMAAAAAAAAAAAAQAAAAAAAA/AeAPwwAAAAAAAD4////////+f//AP7//////zAAAAAAAAAAAADgAAAAAAAA/ge++gQAAAAAAAD4////////+///AP7/////HwAAAAAAAAAAAACAAQAAAAAA/A8+4AMAAAAAAAD4////////+/9/APz/B/9/BgAAAAAAAAAAAAAAAQAAAAAA/A8eQHwAAAAAAAD4////////8/8/APD/B/4/BwAAAAAAAAAAAAAAAAAAAAAA8P8f4P4HAAAAAAD4////////5/8fAOD/Af5/B3AAAAAAAAAAAAAAAAAAAAAAwP8PwBAAAAAAAAT4////////5/8PAOD/APx/AHAAAAAAAAAAAAAAAAAAAAAAAP8PAABAAAAAACj4////////7/8DAOB/APz/AXgAAAAAAAAAAAAAAAAAAAAAANj/AQBAAAAAABD4////////3/8BAOAfAOj/ATAAAAAAAAAAAAAAAAAAAAAAAID/AQAAAAAAAAj8////////v38AAMAfAOD/A3AAAAAAAAAAAAAAAAAAAAAAAAD+AQAAAQAAAAD4/////////w8AAMAfAMH/A/ABAAAAAAAAAAAAAAAAAAAAAADwAbhAAAAAAAD4/////////wEGAMAfAMH+A/ADAAAAAAAAAAAAAAAAAAAAAADgAf4QAAAAAAD4//////////gAAIAPAMH8A8ADAAAAAAAAAAAAAAAAAAAAAADAAf9/AAAAAADg//////////8AAAAPAMD4AMwDAAAAAAAAAAAAAAAAAAAAAADAv///AAAAAADA/////////38AAAAfAMBwAMYHAAAAAAAAAAAAAAAAAAAAAAAA////AQAAAADA/////////38AAAA/AMAxAMIHAAAAAAAAAAAAAAAAAAAAAAAA7P//AwAAAACA/////////z8AAAA4AMIBAMAHBAAIAIAAAAAAAAAAAAAAAAAAwP//BwAAAAAA/////////z8AAAA4AIIHAGMHAAAAAAAAAAAAAAAAAAAAAAAAwP///wAAAAAA/B/+/////x8AAAAAADgPgA8CAAAAAAAAAAAAAAAAAAAAAAAAwP///wEAAAAAOAb+/////x8AAAAAAHgP4QcEAAAAAAAAAAAQAAAAAAAAAAAAwP///wEAAAAAAADw/////w8AAAAAAPAP4QMAAAAAAAAAAAAAAAAAAAAAAAAA4P///wMAAAAAAADg/////wcAAAAAAPgP+AMQAAAAAAAAAABAAAAAAAAAAAAA8P///wMAAAAAAADo/////wEAAAAAAOAf/jcbAAAAAAACAAAAAAAAAAAAAAAA8P///wcAAAAAAADk/////wAAAAAAAKAf/v8ZAAAAAAAAAAAAAAAAAAAAAAAD+P///z8AAAAAAADw////fwAAAAAAAMAf/vvYCwAAAAAAAAAAAAAAAAAAAAAA+P////8AAAAAAADg////PwAAAAAAAMB///n/fwACAAAAAAAAAAAAAAAAAAAA+P////8PAAAAAADg////HwAAAAAAAID//X0w98MEAAAAAAAAAAAAAAAAAAAA+P////8/AAAAAADA////HwAAAAAAAAA/+X18/x8YAAAAAAAAAAAAAAAAAAAA/P////9/AAAAAACA////DwAAAAAAAAA8APgA/D8YAAAAAAAAAQAAAAAAAAAA/P//////AQAAAAAA////BwAAAAAAAAA8APgA5v/fAAAAAAAAAAAAAAAAAAAA+P//////AQAAAAAA////DwAAAAAAAADgrwAAxP+GAQAAAAAAAAAAAAAAAAAA8P//////AwAAAAAA////DwAAAAAAAADAfwC+4P8ABwAAAAAAAIAAAAAAAAAA4P//////AQAAAAAA/v//DwAAAAAAAAAA/P8P4M8JGgAAAAAAAIAAAAAAAAAA4P//////AQAAAAAA/v//DwAAAAAAAAAAAJgDAIYXOAAAAAAAAAAAAAAAAAAA4P//////AAAAAAAA/v//HwAAAAAAAAAAANABAAQPYAAAAAAAAAAAAAAAAAAAwP////9/AAAAAAAA/v//nwAAAAAAAAAAAADAAwRAEAAAAAAAAAAAAAAAAAAAgP////9/AAAAAAAA/v//HzIAAAAAAAAAAADAHw4AAAAAgAEAAAAAAAAAAAAAgP////8/AAAAAAAA////H3AAAAAAAAAAAADkHw4AAAAAAAAAAAAAAAAAAAAAgP////8fAAAAAAAA////H3gAAAAAAAAAAAD+Hz4AAAQAAAAAAAAAAAAAAAAAAP////8fAAAAAACA////H34AAAAAAAAAAAD/Hz4AABwAAAAAABAAAAAAAAAAAPz///8fAAAAAACA////Dz8AAAAAAAAAAMD//z4AABjAAAAAQAAAAAAAAAAAAPD///8fAAAAAACA////Bz8AAAAAAAAAAMD//z8AABBgAAAAAAAAAAAAAAAAAOD///8fAAAAAACA////AT8AAAAAAAAAAOD//38AACBgAAAAAAAAAAAAAAAAAOD///8fAAAAAAAA////AB8AAAAAAAAAAPD///8AACBAAAAAAAAAAAAAAAAAAOD///8PAAAAAAAA/v9/AB8gAAAAAAAAAP////8BAAMAAAAAAAAAAAAAAAAAAOD///8HAAAAAAAA/v//gB8IAAAAAAAAwP////8DAA8AAAAAAAAAAAAAAAAAAOD///8HAAAAAAAA/P//gA8AAAAAAAAA4P////8HAAQAAAAAAAAAAAAAAAAAAOD///8AAAAAAAAA/P//gA8AAAAAAAAA4P////8PAAAAAAAAAAAAAAAAAAAAAOD//z8AAAAAAAAA/P//gA8AAAAAAAAA4P////8fAAAAAAAAAAAAAAAAAAAAAOD//w8AAAAAAAAA/P8/AAcAAAAAAAAA4P////8/AAAAAAAAAAAAAAAAAAAAAOD//w8AAAAAAAAA+P8fAAAAAAAAAAAA4P////8/AAAAAAAAAAAAAABAAAAAAOD//w8AAAAAAAAA+P8fAAAAAAAAAAAAwP////8/AAAAAAAAAAAAAAAAAAAAAPD//w8AAAAAAAAA+P8fAAAAAAAAAAAAwP////8/AAAAAAAAAAAAAAAAAAAAAPD//wcAAAAAAAAA8P8PAAAAAAAAAAAAwP////8/AAAAAAAAAAAAAAAAAAAAAPD//wMAAAAAAAAA4P8HAAAAAAAAAAAAgP////8/AAAAAAAAAAAAAAAAAAAAAPD//wMAAAAAAAAA4P8HAAAAAAAAAAAAgP////8fAAAAAAAAAAAAAAAAAAAAAPD//wAAAAAAAAAA4P8BAAAAAAAAAAAAgP8P/v8fAAAAAAAAAAAAAAAAAAAAIPD//wAAAAAAAAAAwP8AAAAAAAAAAAAAgP8B/P8PAAAAAAAAAAAAAAAAAAAAAPj/fwAAAAAAAAAAwBcAAAAAAAAAAAAAgA8A+P8PAAADAAAAAAAAAAAAAAAAAPj/BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8P8HAAAGAAAAAAAAAAAAAAAAAPz/DwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgP8HAAAMAAAAAAAAAAAAAAAAAPz/DwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgP8DAAB8AAAAAAAAAAAAAAAAAPz/BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP4AAAB8AAAAAAAAAAAAAAAAAPw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMgAAAA+AAAAAAAAAAAAAAAAAPw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALABAAAbAAAAAAAAAAAAAAAAAPwXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPABAIAPAAAAAAAAAAAAAAAAAP4fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOABAMADAAAAAAAAAAAAAAAAAP4PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOAAAOABAAAAAAAAAAAAAAAAAP4HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPgAAAAAAAAAAAAAAAAAAP4DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwAAAAAAAAAAAAAAAAAAP8BAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAHwAAAAAAAAAAAAAAAAAAP4HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAP8DAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8BAAAAAAAAAAAAAAAAAAAAAAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAP+ABwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP6AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPwBAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAPAADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAOABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACADwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8AAAAAAAAAAAAAAAAAAACAAAAAAABMAAAAAAAAAAAAAAAAAAAAAAAAAAAAIB/AAAAAAAAAAAAAAAAAMA/AAAA+v///8Dn/wcAQAAAAAAAAAAAAAAAAAAAAIAPAAAAAAAAAAAAAAAAAP///wPg/////////38AAAAAAAAAAAAAAAAAAAAAADAfAAAAAAAAAAAAAAAw8P///wP8//////////9/AAAAAAAAAAAAAAAAAAAAAPt/AAAAAAAAAAAAGADw/////+P/////////////HwAAAAAAAAAAAAAAAAAAgPf/AAAAAAAAcKP//9////////v//////////////w8AAAAAAAAAAAAAgAoAgP9/AAAAAACA//////////////3//////////////38AAAAAAAAAAAAA8H8PAP//AAAAAADo/////////////////////////////z8AAAAAAAAA8J4A+P//////AAAAAID4/////////////////////////////z8AAAAAAAD4//8/wP//////AAAAAMD8/////////////////////////////wMAAAAAAPz///////////8fAAAAAPz/////////////////////////////fwAAAAAAwP////////////8BAAAA4P//////////////////////////////fwAAAADg/////////////w8AAHAA/////////////////////////////////x0AAADH////////////f+MDAP6B/////////////////////////////////w8AAIAf/f////////////DHAf8B/f//////////////////////////////HwAAAAAA4P///////////z/64f8B////////////////////////////////HwAAAACn//////////////8/AAD+////////////////////////////////fwAAwAED//////////////9//P///////////////////////////////////w8AgP////////////////////////////////////////////////////////8P////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////";
+// Country centroids (Google DSPL countries.csv), for events that only name a country.
+const CENT = "AD42.5,1.6;AE23.4,53.8;AF33.9,67.7;AG17.1,-61.8;AI18.2,-63.1;AL41.2,20.2;AM40.1,45;AN12.2,-69.1;AO-11.2,17.9;AQ-75.3,-0.1;AR-38.4,-63.6;AS-14.3,-170.1;AT47.5,14.6;AU-25.3,133.8;AW12.5,-70;AZ40.1,47.6;BA43.9,17.7;BB13.2,-59.5;BD23.7,90.4;BE50.5,4.5;BF12.2,-1.6;BG42.7,25.5;BH25.9,50.6;BI-3.4,29.9;BJ9.3,2.3;BM32.3,-64.8;BN4.5,114.7;BO-16.3,-63.6;BR-14.2,-51.9;BS25,-77.4;BT27.5,90.4;BV-54.4,3.4;BW-22.3,24.7;BY53.7,28;BZ17.2,-88.5;CA56.1,-106.3;CC-12.2,96.9;CD-4,21.8;CF6.6,20.9;CG-0.2,15.8;CH46.8,8.2;CI7.5,-5.5;CK-21.2,-159.8;CL-35.7,-71.5;CM7.4,12.4;CN35.9,104.2;CO4.6,-74.3;CR9.7,-83.8;CU21.5,-77.8;CV16,-24;CX-10.4,105.7;CY35.1,33.4;CZ49.8,15.5;DE51.2,10.5;DJ11.8,42.6;DK56.3,9.5;DM15.4,-61.4;DO18.7,-70.2;DZ28,1.7;EC-1.8,-78.2;EE58.6,25;EG26.8,30.8;EH24.2,-12.9;ER15.2,39.8;ES40.5,-3.7;ET9.1,40.5;FI61.9,25.7;FJ-16.6,179.4;FK-51.8,-59.5;FM7.4,150.6;FO61.9,-6.9;FR46.2,2.2;GA-0.8,11.6;GB55.4,-3.4;GD12.3,-61.6;GE42.3,43.4;GF3.9,-53.1;GG49.5,-2.6;GH7.9,-1;GI36.1,-5.3;GL71.7,-42.6;GM13.4,-15.3;GN9.9,-9.7;GP17,-62.1;GQ1.7,10.3;GR39.1,21.8;GS-54.4,-36.6;GT15.8,-90.2;GU13.4,144.8;GW11.8,-15.2;GY4.9,-58.9;GZ31.4,34.3;HK22.4,114.1;HM-53.1,73.5;HN15.2,-86.2;HR45.1,15.2;HT19,-72.3;HU47.2,19.5;ID-0.8,113.9;IE53.4,-8.2;IL31,34.9;IM54.2,-4.5;IN20.6,79;IO-6.3,71.9;IQ33.2,43.7;IR32.4,53.7;IS65,-19;IT41.9,12.6;JE49.2,-2.1;JM18.1,-77.3;JO30.6,36.2;JP36.2,138.3;KE0,37.9;KG41.2,74.8;KH12.6,105;KI-3.4,-168.7;KM-11.9,43.9;KN17.4,-62.8;KP40.3,127.5;KR35.9,127.8;KW29.3,47.5;KY19.5,-80.6;KZ48,66.9;LA19.9,102.5;LB33.9,35.9;LC13.9,-61;LI47.2,9.6;LK7.9,80.8;LR6.4,-9.4;LS-29.6,28.2;LT55.2,23.9;LU49.8,6.1;LV56.9,24.6;LY26.3,17.2;MA31.8,-7.1;MC43.8,7.4;MD47.4,28.4;ME42.7,19.4;MG-18.8,46.9;MH7.1,171.2;MK41.6,21.7;ML17.6,-4;MM21.9,96;MN46.9,103.8;MO22.2,113.5;MP17.3,145.4;MQ14.6,-61;MR21,-10.9;MS16.7,-62.2;MT35.9,14.4;MU-20.3,57.6;MV3.2,73.2;MW-13.3,34.3;MX23.6,-102.6;MY4.2,102;MZ-18.7,35.5;NA-23,18.5;NC-20.9,165.6;NE17.6,8.1;NF-29,168;NG9.1,8.7;NI12.9,-85.2;NL52.1,5.3;NO60.5,8.5;NP28.4,84.1;NR-0.5,166.9;NU-19.1,-169.9;NZ-40.9,174.9;OM21.5,55.9;PA8.5,-80.8;PE-9.2,-75;PF-17.7,-149.4;PG-6.3,144;PH12.9,121.8;PK30.4,69.3;PL51.9,19.1;PM46.9,-56.3;PN-24.7,-127.4;PR18.2,-66.6;PS32,35.2;PT39.4,-8.2;PW7.5,134.6;PY-23.4,-58.4;QA25.4,51.2;RE-21.1,55.5;RO45.9,25;RS44,21;RU61.5,105.3;RW-1.9,29.9;SA23.9,45.1;SB-9.6,160.2;SC-4.7,55.5;SD12.9,30.2;SE60.1,18.6;SG1.4,103.8;SH-24.1,-10;SI46.2,15;SJ77.6,23.7;SK48.7,19.7;SL8.5,-11.8;SM43.9,12.5;SN14.5,-14.5;SO5.2,46.2;SR3.9,-56;ST0.2,6.6;SV13.8,-88.9;SY34.8,39;SZ-26.5,31.5;TC21.7,-71.8;TD15.5,18.7;TF-49.3,69.3;TG8.6,0.8;TH15.9,101;TJ38.9,71.3;TK-9,-171.9;TL-8.9,125.7;TM39,59.6;TN33.9,9.5;TO-21.2,-175.2;TR39,35.2;TT10.7,-61.2;TV-7.1,177.6;TW23.7,121;TZ-6.4,34.9;UA48.4,31.2;UG1.4,32.3;US37.1,-95.7;UY-32.5,-55.8;UZ41.4,64.6;VA41.9,12.5;VC13,-61.3;VE6.4,-66.6;VG18.4,-64.6;VI18.3,-64.9;VN14.1,108.3;VU-15.4,167;WF-13.8,-177.2;WS-13.8,-172.1;XK42.6,20.9;YE15.6,48.5;YT-12.8,45.2;ZA-30.6,22.9;ZM-13.1,27.8;ZW-19,29.2";
+
+const $ = (id) => document.getElementById(id);
+const bg = $("bg"), fx = $("fx"), gb = bg.getContext("2d"), gx = fx.getContext("2d");
+const RAD = Math.PI / 180, MAX_ARCS = 160, LAT_TOP = 84, LAT_BOTTOM = -58;
+const COLORS = { v: "#29e3ff", h: "#2bffc6", bot: "#a78bfa", b: "#ff3b5c", a: "#ff8a1f", w: "#ffd23f" };
+const store = (k, v) => { try { v === undefined ? 0 : localStorage.setItem("live-" + k, v); return localStorage.getItem("live-" + k); } catch { return null; } };
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const st = {
+  globe: store("globe") === "1",
+  low: store("low") === null ? (navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4 || reduced) : store("low") === "1",
+  paused: false, full: false, nodes: [], arcs: [], rings: [], queue: [], stats: null,
+  lon0: 105, lat0: 18, dragUntil: 0, W: 0, H: 0, dpr: 1,
+};
+const cent = new Map(CENT.split(";").map((s) => [s.slice(0, 2), s.slice(2).split(",").map(Number)]));
+let names;
+try { names = new Intl.DisplayNames(["en"], { type: "region" }); } catch { names = null; }
+const country = (cc) => { try { return (names && names.of(cc)) || cc; } catch { return cc; } };
+const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n | 0);
+const short = (s) => (s || "").replace(/^crowdsecurity\//, "");
+
+// Land cells: flat-map cells at 1°, globe dots at 2° as unit vectors.
+const landBits = Uint8Array.from(atob(LAND), (c) => c.charCodeAt(0));
+const land = (r, c) => (landBits[(r * 360 + c) >> 3] >> ((r * 360 + c) & 7)) & 1;
+const dots = [];
+for (let r = 0; r < 180; r += 2) for (let c = 0; c < 360; c += 2) {
+  if (!(land(r, c) | land(r + 1, c) | land(r, c + 1) | land(r + 1, c + 1))) continue;
+  const la = (89 - r) * RAD, lo = (c - 179) * RAD;
+  dots.push(Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la));
+}
+const vec = (la, lo) => [Math.cos(la * RAD) * Math.cos(lo * RAD), Math.cos(la * RAD) * Math.sin(lo * RAD), Math.sin(la * RAD)];
+
+// Projections. Flat: equirectangular, cropped to inhabited latitudes. Globe: orthographic.
+let sc = 1, ox = 0, oy = 0, R = 1, cx = 0, cy = 0, cl0 = 1, sl0 = 0, cp0 = 1, sp0 = 0;
+function layout() {
+  const mobile = innerWidth <= 820;
+  st.W = innerWidth; st.H = mobile ? Math.round(innerHeight * 0.56) : innerHeight;
+  st.dpr = st.low ? 1 : Math.min(devicePixelRatio || 1, 2);
+  for (const c of [bg, fx]) { c.width = st.W * st.dpr; c.height = st.H * st.dpr; c.style.height = st.H + "px"; }
+  gb.setTransform(st.dpr, 0, 0, st.dpr, 0, 0); gx.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
+  // Fit below the header and, on desktop, left of the feed and above the lists, so no panel hides a node.
+  const head = document.querySelector("header");
+  let x0 = 0, x1 = st.W, y0 = head.offsetTop + head.offsetHeight, y1 = st.H;
+  if (!mobile) { x1 = $("feedbox").getBoundingClientRect().left - 6; y1 = $("tops").getBoundingClientRect().top; }
+  const w = x1 - x0, h = y1 - y0;
+  sc = Math.min(w / 360, h / (LAT_TOP - LAT_BOTTOM)); ox = x0 + (w - 360 * sc) / 2;
+  // Spare height: below the stats panel (centred) if it fits, else as low as it goes.
+  const mh = (LAT_TOP - LAT_BOTTOM) * sc, top = mobile ? y0 : $("stats").getBoundingClientRect().bottom;
+  oy = y1 - top >= mh ? top + (y1 - top - mh) / 2 : Math.max(y0, y1 - mh);
+  R = Math.min(w, h) * (mobile ? 0.42 : 0.46); cx = x0 + w / 2; cy = y0 + h / 2;
+  drawBg();
+}
+function rot() { cl0 = Math.cos(st.lon0 * RAD); sl0 = Math.sin(st.lon0 * RAD); cp0 = Math.cos(st.lat0 * RAD); sp0 = Math.sin(st.lat0 * RAD); }
+// Globe: [x, y, depth, visible] for a world vector scaled by alt.
+function gproj(x, y, z, alt) {
+  const x1 = x * cl0 + y * sl0, y1 = -x * sl0 + y * cl0, d = x1 * cp0 + z * sp0, z2 = -x1 * sp0 + z * cp0;
+  return [cx + R * alt * y1, cy - R * alt * z2, d, d > 0 || (y1 * y1 + z2 * z2) * alt * alt > 1];
+}
+const fproj = (la, lo) => [ox + (lo + 180) * sc, oy + (LAT_TOP - la) * sc];
+function where(la, lo) {
+  if (!st.globe) return [...fproj(la, lo), true];
+  const v = vec(la, lo), p = gproj(v[0], v[1], v[2], 1); return [p[0], p[1], p[3]];
+}
+
+function drawBg() {
+  const g = gb; g.clearRect(0, 0, st.W, st.H);
+  if (st.globe) {
+    rot();
+    const glow = g.createRadialGradient(cx, cy, R * 0.9, cx, cy, R * 1.18);
+    glow.addColorStop(0, "rgba(41,140,255,.22)"); glow.addColorStop(1, "rgba(41,140,255,0)");
+    g.fillStyle = glow; g.beginPath(); g.arc(cx, cy, R * 1.18, 0, 7); g.fill();
+    g.fillStyle = "#040c1a"; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
+    g.strokeStyle = "rgba(80,170,255,.35)"; g.lineWidth = 1; g.stroke();
+    const s = Math.max(1.2, R / 210);
+    g.fillStyle = "#2f7fc0";
+    for (let i = 0; i < dots.length; i += 3) {
+      const x = dots[i], y = dots[i + 1], z = dots[i + 2], x1 = x * cl0 + y * sl0, d = x1 * cp0 + z * sp0;
+      if (d <= 0) continue;
+      g.globalAlpha = 0.25 + 0.75 * d;
+      g.fillRect(cx + R * (-x * sl0 + y * cl0) - s / 2, cy - R * (-x1 * sp0 + z * cp0) - s / 2, s * (0.6 + 0.6 * d), s * (0.6 + 0.6 * d));
+    }
+    g.globalAlpha = 1;
+  } else {
+    const step = sc >= 3.4 ? 1 : 2, size = Math.max(1, sc * step * 0.52);
+    g.fillStyle = "#1d5f94";
+    for (let r = 90 - LAT_TOP; r < 90 - LAT_BOTTOM; r += step) for (let c = 0; c < 360; c += step) {
+      if (land(r, c)) g.fillRect(ox + (c + 0.5 * step) * sc - size / 2, oy + (r - (90 - LAT_TOP) + 0.5 * step) * sc - size / 2, size, size);
+    }
+  }
+  g.font = "10px ui-monospace,Menlo,Consolas,monospace";
+  for (const n of st.nodes) {
+    const [x, y, vis] = where(n.loc[0], n.loc[1]);
+    if (!vis) continue;
+    g.fillStyle = "#e9fbff"; g.strokeStyle = COLORS.h; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 5, y); g.lineTo(x, y + 5); g.lineTo(x - 5, y); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = "rgba(207,230,255,.85)"; g.fillText(n.label, x + 8, y + 3 + 11 * n.stack);
+  }
+}
+
+// Glow heads, one sprite per colour.
+const sprites = {};
+for (const [k, c] of Object.entries(COLORS)) {
+  const s = document.createElement("canvas"); s.width = s.height = 32;
+  const g = s.getContext("2d"), r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  r.addColorStop(0, "#fff"); r.addColorStop(0.18, c); r.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32); sprites[k] = s;
+}
+
+const nearest = (la, lo) => {
+  let best = null, bd = 1e9;
+  for (const n of st.nodes) { const d = (n.loc[0] - la) ** 2 + (((n.loc[1] - lo + 540) % 360) - 180) ** 2; if (d < bd) { bd = d; best = n; } }
+  return best;
+};
+const jitter = (cc) => { const c = cent.get(cc); return c && [c[0] + (Math.random() - 0.5) * 3, c[1] + (Math.random() - 0.5) * 3]; };
+const tone = (e) => e.k !== "v" ? e.k : e.bot ? "bot" : e.node ? "v" : "h";
+
+function spawn(e, now) {
+  const src = e.la !== undefined ? [e.la, e.lo] : jitter(e.cc);
+  if (!src) return;
+  const c = tone(e);
+  st.rings.push({ p: src, c, t0: now, life: 900, r: 6 });
+  const node = st.nodes.find((n) => n.id === e.node) || (e.k === "v" ? null : nearest(src[0], src[1]));
+  if (!node || st.arcs.length >= MAX_ARCS) return;
+  const dst = node.loc, A = vec(src[0], src[1]), B = vec(dst[0], dst[1]);
+  const om = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])));
+  // WAF blocks stop short: Cloudflare refused them before any node.
+  st.arcs.push({ e, c, A, B, om, src, dst, dlo: ((dst[1] - src[1] + 540) % 360) - 180, t0: now, dur: (reduced ? 700 : 1100) + om * 700, end: e.k === "w" ? 0.78 : 1, hit: false });
+}
+function point(a, s) {
+  if (!st.globe) {
+    const [x0, y0] = fproj(a.src[0], a.src[1]), [x1, y1] = fproj(a.dst[0], a.src[1] + a.dlo);
+    const h = Math.min(140, Math.hypot(x1 - x0, y1 - y0) * 0.28) * Math.sin(Math.PI * s);
+    return [x0 + (x1 - x0) * s, y0 + (y1 - y0) * s - h, true];
+  }
+  const so = Math.sin(a.om) || 1, k0 = a.om ? Math.sin((1 - s) * a.om) / so : 1 - s, k1 = a.om ? Math.sin(s * a.om) / so : s;
+  const alt = 1 + Math.min(0.32, a.om * 0.2) * Math.sin(Math.PI * s);
+  const p = gproj(a.A[0] * k0 + a.B[0] * k1, a.A[1] * k0 + a.B[1] * k1, a.A[2] * k0 + a.B[2] * k1, alt);
+  return [p[0], p[1], p[3]];
+}
+
+let raf = 0, last = 0, slow = 0, frames = 0, spin = performance.now();
+function frame(now) {
+  raf = 0;
+  if (document.hidden) return;
+  if (st.low && now - last < 32) { raf = requestAnimationFrame(frame); return; }
+  const dt = now - last; last = now;
+  if (!st.low && dt < 200 && ++frames > 30) { slow = slow * 0.97 + (dt > 34 ? 0.03 : 0); if (slow > 0.6) setLow(true); }
+  while (st.queue.length && st.queue[0].due <= now) { const q = st.queue.shift(); spawn(feed(q.e, !q.old), now); }
+  if (st.globe) {
+    if (!reduced && now > st.dragUntil) st.lon0 -= (now - spin) * 0.004;
+    spin = now; drawBg();
+  }
+  draw(now);
+  if (st.globe || st.arcs.length || st.rings.length || st.queue.length) raf = requestAnimationFrame(frame);
+}
+const wake = () => { if (!raf && !document.hidden) raf = requestAnimationFrame(frame); };
+
+function draw(now) {
+  const g = gx; g.clearRect(0, 0, st.W, st.H); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+  const seg = st.low ? 8 : 18;
+  st.arcs = st.arcs.filter((a) => {
+    const p = (now - a.t0) / a.dur, head = Math.min(p, a.end), tail = Math.max(0, Math.min(head, p - 0.32));
+    if (tail >= a.end) return false;
+    if (!a.hit && p >= a.end) {
+      a.hit = true;
+      st.rings.push({ p: a.end < 1 ? null : a.dst, at: a.end < 1 ? a : null, c: a.c, t0: now, life: a.e.k === "v" ? 700 : 1300, r: a.e.k === "v" ? 7 : a.end < 1 ? 11 : 16 });
+    }
+    const pts = [];
+    for (let i = 0; i <= seg; i++) pts.push(point(a, tail + (head - tail) * (i / seg)));
+    const first = pts.find((q) => q[2]), lastp = pts[pts.length - 1];
+    if (!first) return true;
+    const grad = g.createLinearGradient(first[0], first[1], lastp[0], lastp[1]);
+    grad.addColorStop(0, "rgba(0,0,0,0)"); grad.addColorStop(1, COLORS[a.c]);
+    g.strokeStyle = grad;
+    for (const [w, alpha] of st.low ? [[1.4, 1]] : [[5, 0.16], [1.6, 1]]) {
+      g.globalAlpha = alpha; g.lineWidth = w; g.beginPath();
+      let pen = false;
+      for (const q of pts) { if (!q[2]) { pen = false; continue; } pen ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); pen = true; }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    if (p < a.end && lastp[2]) { const s = st.low ? 8 : 14; g.drawImage(sprites[a.c], lastp[0] - s / 2, lastp[1] - s / 2, s, s); }
+    return true;
+  });
+  st.rings = st.rings.filter((r) => {
+    const p = (now - r.t0) / r.life;
+    if (p >= 1) return false;
+    const [x, y, vis] = r.p ? where(r.p[0], r.p[1]) : point(r.at, r.at.end);
+    if (vis === false) return true;
+    g.globalAlpha = 1 - p; g.strokeStyle = COLORS[r.c]; g.lineWidth = r.at ? 2 : 1.4;
+    g.beginPath(); g.arc(x, y, 2 + r.r * p, 0, 7); g.stroke();
+    if (r.at) { const s = 4 + 4 * p; g.beginPath(); g.moveTo(x - s, y - s); g.lineTo(x + s, y + s); g.moveTo(x + s, y - s); g.lineTo(x - s, y + s); g.stroke(); }
+    return true;
+  });
+  g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+}
+
+// Feed rows, newest first. Every value is text: event fields come from attackers.
+const LABEL = { v: "VIEW", h: "CACHE", bot: "BOT", a: "APPSEC", w: "WAF" };
+const feedEl = $("feed");
+// count: false for history the server's totals already hold.
+function feed(e, count = true) {
+  if (count) {
+    const day = (st.stats ||= { day: {} }).day;
+    day[e.k] = (day[e.k] || 0) + (e.n || 1);
+    tiles();
+  }
+  if (st.paused) return e;
+  const c = tone(e), li = document.createElement("li"), time = document.createElement("time"), b = document.createElement("b"), wh = document.createElement("span"), wt = document.createElement("span");
+  li.style.setProperty("--c", COLORS[c]);
+  time.textContent = new Date(e.t).toLocaleTimeString([], { hour12: false });
+  b.textContent = e.k === "b" ? (/ssh/.test(e.what) ? "SSH BAN" : /http|appsec|crs/.test(e.what) ? "WEB BAN" : "BAN") : LABEL[c];
+  const from = [e.cc, e.city].filter(Boolean).join(" ") || "??", to = e.node || (e.k === "w" ? "edge" : e.k === "v" ? "edge" : "");
+  wh.className = "wh"; wh.textContent = `${from} → ${to}${e.ip ? "  " + e.ip : ""}`;
+  wt.className = "wt"; wt.textContent = e.k === "v" ? (e.path || "") : `${short(e.what)}${e.path ? " " + e.path : ""}${e.n > 1 ? " ×" + e.n : ""}`;
+  li.title = [e.host, e.org && `AS${e.asn || "?"} ${e.org}`, e.ua, e.dur && `ban ${e.dur}`, e.act].filter(Boolean).join("\n");
+  li.append(time, b, wh, wt);
+  feedEl.prepend(li);
+  while (feedEl.children.length > 60) feedEl.lastChild.remove();
+  return e;
+}
+
+// Live events: now; Cloudflare's minute batches: spread over the next 50 s, in order.
+function take(events, initial) {
+  const now = performance.now();
+  if (initial) {
+    events.slice(0, -24).forEach((e) => feed(e, false));
+    events.slice(-24).forEach((e, i) => st.queue.push({ e, due: now + i * 140, old: true }));
+  } else {
+    const waf = events.filter((e) => e.k === "w"), live = events.filter((e) => e.k !== "w");
+    let due = Math.max(now, st.queue.length ? st.queue[st.queue.length - 1].due : 0);
+    for (const e of live) st.queue.push({ e, due: (due = Math.max(now, due + 60)) });
+    const gap = waf.length ? Math.min(2500, 50_000 / waf.length) : 0;
+    waf.forEach((e, i) => st.queue.push({ e, due: now + i * gap }));
+    st.queue.sort((a, b) => a.due - b.due);
+    if (st.queue.length > 400) st.queue.splice(0, st.queue.length - 400).forEach((q) => feed(q.e, !q.old));
+  }
+  wake();
+}
+
+function tiles() {
+  const s = st.stats || {}, d = s.day || {};
+  $("s-now").textContent = fmt(s.uniq?.now ?? 0);
+  $("s-uniq").textContent = fmt(s.uniq?.day ?? 0);
+  $("s-v").textContent = fmt(d.v || 0);
+  $("s-block").textContent = fmt((d.b || 0) + (d.a || 0) + (d.w || 0));
+  $("s-b").textContent = fmt(d.b || 0); $("s-a").textContent = fmt(d.a || 0); $("s-w").textContent = fmt(d.w || 0);
+}
+function list(id, rows, label) {
+  const ol = $(id), max = Math.max(1, ...rows.map((r) => r[1]));
+  ol.replaceChildren(...(rows.length ? rows.map(([k, n, shown]) => {
+    const li = document.createElement("li"), bar = document.createElement("span"), key = document.createElement("span"), cnt = document.createElement("span");
+    bar.className = "bar"; bar.style.width = (100 * n / max).toFixed(1) + "%";
+    key.className = "k"; label(key, k); cnt.className = "c"; cnt.textContent = shown ?? fmt(n);
+    li.append(bar, key, cnt); return li;
+  }) : [Object.assign(document.createElement("li"), { className: "empty", textContent: "nothing yet" })]));
+}
+const ccLabel = (el, cc) => { const t = document.createElement("span"); t.className = "cc"; t.textContent = cc; el.append(t, " " + country(cc)); };
+function stats(s) {
+  st.stats = s; tiles();
+  list("t-visitors", s.visitors, ccLabel);
+  list("t-attackers", s.attackers, ccLabel);
+  list("t-what", s.what, (el, k) => { el.textContent = short(k); });
+  list("t-orgs", s.orgs, (el, k) => { el.textContent = k; });
+  const per = {};
+  for (const [n, k, c] of s.nodes) { const p = (per[n] ||= [0, 0]); p[k === "v" ? 0 : 1] += c; }
+  list("t-nodes", st.nodes.map((n) => { const p = per[n.id] || [0, 0]; return [n.label, p[0] + p[1], `${fmt(p[0])} / ${fmt(p[1])}`]; }), (el, k) => { el.textContent = k; });
+  const rpm = s.rpm || [];
+  $("s-rpm").textContent = rpm.length > 1 ? fmt(rpm[rpm.length - 2][1]) : "";
+  chart($("spark"), rpm.slice(0, -1).map((r) => [r[1], 0]));
+  const hours = new Map(), h0 = Math.floor(Date.now() / 3600000) - 23;
+  for (const [h, k, n] of s.hours) { const b = (hours.get(h) || [0, 0]); b[k === "v" ? 0 : 1] += n; hours.set(h, b); }
+  chart($("tl"), Array.from({ length: 24 }, (_, i) => hours.get(h0 + i) || [0, 0]));
+}
+// Bars: up = first value (cyan), down = second (red); a sparkline when no second values.
+function chart(c, rows) {
+  const w = c.clientWidth, h = c.clientHeight, g = c.getContext("2d"), dpr = Math.min(devicePixelRatio || 1, 2);
+  c.width = w * dpr; c.height = h * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  if (!rows.length) return;
+  const split = rows.some((r) => r[1]), up = Math.max(1, ...rows.map((r) => r[0])), down = Math.max(1, ...rows.map((r) => r[1]));
+  const mid = split ? h * 0.58 : h, bw = w / rows.length;
+  rows.forEach(([a, b], i) => {
+    g.fillStyle = "rgba(41,227,255,.75)"; const ha = (mid - 2) * a / up; g.fillRect(i * bw + 1, mid - ha, Math.max(1, bw - 2), ha);
+    if (split) { g.fillStyle = "rgba(255,59,92,.8)"; g.fillRect(i * bw + 1, mid + 1, Math.max(1, bw - 2), (h - mid - 2) * b / down); }
+  });
+}
+
+// One socket: the page at /full/ (Access) gets the full stream.
+let ws, backoff = 1000;
+function connect() {
+  const full = location.pathname.startsWith("/full");
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${full ? "/full" : ""}/ws`);
+  $("state").textContent = "CONNECTING"; $("dot").className = "wait";
+  ws.onopen = () => { backoff = 1000; $("state").textContent = "LIVE"; $("dot").className = "on"; };
+  ws.onmessage = (m) => {
+    if (m.data === "pong") return;
+    const msg = JSON.parse(m.data);
+    if (msg.hello) {
+      st.full = msg.hello.full; $("mode").textContent = st.full ? "FULL · ACCESS" : "PUBLIC"; $("mode").className = st.full ? "full" : "";
+      const seen = {};
+      st.nodes = msg.hello.nodes.filter((n) => Array.isArray(n.loc)).map((n) => { const key = n.loc.join(); n.stack = seen[key] = (seen[key] ?? -1) + 1; return n; });
+      feedEl.replaceChildren(); st.queue = [];
+      drawBg();
+    }
+    if (msg.stats) stats(msg.stats);
+    if (msg.ev?.length) take(msg.ev, !!msg.hello);
+  };
+  ws.onclose = () => {
+    $("state").textContent = "RECONNECTING"; $("dot").className = "wait";
+    setTimeout(connect, backoff * (0.7 + Math.random() * 0.6)); backoff = Math.min(backoff * 2, 30000);
+  };
+}
+setInterval(() => { if (ws && ws.readyState === 1) ws.send("ping"); }, 45000);
+
+function setLow(on) { st.low = on; store("low", on ? "1" : "0"); $("power").setAttribute("aria-pressed", String(on)); $("power").textContent = on ? "FX LOW" : "FX"; layout(); wake(); }
+function setGlobe(on) { st.globe = on; store("globe", on ? "1" : "0"); $("view").setAttribute("aria-pressed", String(on)); $("view").textContent = on ? "MAP" : "GLOBE"; st.arcs = []; drawBg(); wake(); }
+$("view").onclick = () => setGlobe(!st.globe);
+$("power").onclick = () => setLow(!st.low);
+$("pause").onclick = () => { st.paused = !st.paused; $("pause").setAttribute("aria-pressed", String(st.paused)); $("pause").textContent = st.paused ? "RESUME" : "PAUSE"; };
+addEventListener("keydown", (k) => {
+  if (k.target.tagName === "BUTTON" && k.key === " ") return;
+  if (k.key === "g") $("view").click(); else if (k.key === "f") $("power").click(); else if (k.key === " ") { k.preventDefault(); $("pause").click(); }
+});
+let drag = null;
+bg.addEventListener("pointerdown", (p) => { if (st.globe) { drag = [p.clientX, p.clientY, st.lon0, st.lat0]; bg.setPointerCapture(p.pointerId); } });
+bg.addEventListener("pointermove", (p) => {
+  if (!drag) return;
+  st.lon0 = drag[2] - (p.clientX - drag[0]) * 0.3; st.lat0 = Math.max(-80, Math.min(80, drag[3] + (p.clientY - drag[1]) * 0.3));
+  st.dragUntil = performance.now() + 4000; wake();
+});
+bg.addEventListener("pointerup", () => { drag = null; });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  // Back from a hidden tab: what queued meanwhile goes to the feed, not into a burst of arcs.
+  const now = performance.now(); spin = now;
+  st.queue.filter((q) => q.due < now - 5000).forEach((q) => feed(q.e, !q.old));
+  st.queue = st.queue.filter((q) => q.due >= now - 5000);
+  wake();
+});
+let resizing;
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { layout(); if (st.stats) stats(st.stats); wake(); }, 150); });
+const clock = () => { $("clock").textContent = new Date().toISOString().slice(11, 19) + " UTC"; };
+setInterval(clock, 1000); clock();
+$("view").textContent = st.globe ? "MAP" : "GLOBE"; $("view").setAttribute("aria-pressed", String(st.globe));
+$("power").textContent = st.low ? "FX LOW" : "FX"; $("power").setAttribute("aria-pressed", String(st.low));
+layout(); connect();
+</script>
+</body>
+</html>

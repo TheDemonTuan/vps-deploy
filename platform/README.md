@@ -331,6 +331,30 @@ How it fits together (`platform/monitor/compose.yml`):
 Not covered: alert rules (alerts stay with the edge cron, `peer.sh` and CrowdSec on Telegram;
 UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs data source).
 
+## Live map
+
+<https://live.thedemontuan.dev>: readers arriving on the site and attacks being blocked, on a flat
+map or a globe (Canvas 2D, no WebGL; `FX LOW` or a slow first second turns off glow and caps 30 fps).
+Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live.mjs`, SQLite, 24 h):
+
+- **Page views**: every document GET the Worker answers on a balanced site (not `/api/`, the
+  writer's paths or a signed-in admin), with `request.cf`'s city, coordinates and network and the
+  node that served it (none: the edge cache). At most 20 a second per isolate.
+- **CrowdSec**: the LAPI's profiles notify `http_livemap` on every ban (ssh-bf, http-*, …) and
+  every AppSec block (`platform/crowdsec/http_livemap.yaml.j2`, geo from CrowdSec's GeoIP). It
+  posts to `/ingest/crowdsec` from a node's own address with `sha256("live:" + NODE_KEY)`.
+- **Cloudflare WAF** (`Edge IP bans`, probe paths, rate limit, managed rules) and requests per
+  minute on every host: GraphQL each cron minute, the last 5 minutes (they arrive about a minute
+  late), each ray once. Needs the Worker secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on
+  every zone, `LIVE_ZONES`); without it those two stay empty.
+
+Pages get a snapshot (totals, top lists, the last 120 events) and then every event over a
+hibernating WebSocket (300 public viewers, 4 per address). `/` is public: no reader address,
+network or user agent, coordinates to 0.1°, attacker addresses as their /24 (/48). `/full/` is the
+Access app "Live Map (full)" (owner email) and shows everything; the Worker also checks its JWT
+(`LIVE` in `cloudflare/edge_lb.py`, the AUD from `tofu output live_full_aud`). Changes go out with
+`edge_lb.py --operation apply`; the CrowdSec side with `ansible-playbook site.yml --tags crowdsec`.
+
 ## Hermes agents (n3, n4)
 
 [Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per agent and one
