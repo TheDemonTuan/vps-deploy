@@ -4,15 +4,17 @@ Description=The fleet's CrowdSec LAPI on 172.31.254.1:8080 over SSH, on a node t
 After=network-online.target docker.service
 Wants=network-online.target
 Before=crowdsec.service crowdsec-firewall-bouncer.service
-# lapi.sh writes it with the LAPI node's address, and removes it on the LAPI node.
-ConditionPathExists=/etc/platform/crowdsec-lapi.env
 
 [Service]
 User=crowdsec-lapi
+# LAPI_SSH: the database nodes to try, in order (ansible/roles/crowdsec).
 EnvironmentFile=/etc/platform/crowdsec-lapi.env
-# Through sh: SELinux does not let systemd exec ssh directly. The key on the LAPI node only
-# forwards to its 172.31.254.1:8080; the host key is pinned (ansible/, hosts/*.yml).
-ExecStart=/bin/sh -c 'exec /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/lapi_key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -L 172.31.254.1:8080:172.31.254.1:8080 crowdsec-lapi@${LAPI_SSH}'
+# Not on the LAPI node, which serves that address itself (lapi.sh).
+ExecCondition=+/opt/platform/crowdsec/lapi.sh agent
+# Through sh: SELinux does not let systemd exec ssh directly. Each database node's key only
+# forwards to its 172.31.254.1:8080 (its LAPI, or its own forward to the LAPI node); host keys are
+# pinned (ansible/, hosts/*.yml). The next node once one fails or drops, the first again after the last.
+ExecStart=/bin/sh -c 'for host in ${LAPI_SSH}; do /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/lapi_key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -L 172.31.254.1:8080:172.31.254.1:8080 "crowdsec-lapi@$$host"; done'
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes

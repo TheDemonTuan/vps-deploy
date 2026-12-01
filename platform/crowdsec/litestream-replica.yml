@@ -1,7 +1,0 @@
-# Every other node: follow the LAPI node's copy from the relay's local mirror of it
-# (platform/sync/relay.sh).
-dbs:
-  - path: /follow/crowdsec.db
-    replica:
-      type: file
-      path: /relay/copy

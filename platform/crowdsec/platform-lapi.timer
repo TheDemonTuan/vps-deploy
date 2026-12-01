@@ -1,0 +1,10 @@
+[Unit]
+Description=Follow the PostgreSQL leader with the CrowdSec LAPI within seconds (platform/crowdsec/lapi.sh)
+
+[Timer]
+OnBootSec=5s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

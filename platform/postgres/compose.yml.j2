@@ -1,0 +1,77 @@
+# platform/postgres on {{ edge_id }}, rendered by the postgres role to /opt/platform/postgres/compose.yml
+# (platform/README.md "PostgreSQL"): etcd on postgres_etcd_nodes (Patroni's quorum: any two of the
+# three agree), PostgreSQL with Patroni on postgres_nodes. Host network, each on this node's mesh
+# address {{ postgres_mesh[inventory_hostname] }} (lo's): the other nodes reach it through their pg-mesh
+# forwards (SSH), and no container network does.
+{% set me = postgres_mesh[inventory_hostname] %}
+name: postgres
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  etcd:
+    image: gcr.io/etcd-development/etcd:v3.6.17@sha256:f84fa13db51b1458a5a51d7eb3fa303c179dd28f5d337935418a5bae4a305e5f
+    container_name: etcd
+    restart: unless-stopped
+    network_mode: host
+    user: "10012:10012"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    environment:
+      ETCD_NAME: {{ edge_id }}
+      ETCD_DATA_DIR: /var/lib/etcd
+      ETCD_LISTEN_PEER_URLS: http://{{ me }}:2380
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://{{ me }}:2380
+      ETCD_LISTEN_CLIENT_URLS: http://{{ me }}:2379
+      ETCD_ADVERTISE_CLIENT_URLS: http://{{ me }}:2379
+      ETCD_INITIAL_CLUSTER: {% for h in postgres_etcd_nodes %}{{ hostvars[h].edge_id }}=http://{{ postgres_mesh[h] }}:2380{{ ',' if not loop.last }}{% endfor %}
+
+      ETCD_INITIAL_CLUSTER_STATE: new
+      ETCD_INITIAL_CLUSTER_TOKEN: platform-postgres
+      # Its farthest member is ~160 ms away (n5 from n1 and n2): a heartbeat about that long, an
+      # election ten of them.
+      ETCD_HEARTBEAT_INTERVAL: "250"
+      ETCD_ELECTION_TIMEOUT: "2500"
+      ETCD_AUTO_COMPACTION_MODE: periodic
+      ETCD_AUTO_COMPACTION_RETENTION: 1h
+    volumes:
+      - /var/lib/platform-etcd:/var/lib/etcd:z
+    healthcheck:
+      test: [CMD, etcdctl, --endpoints=http://{{ me }}:2379, endpoint, health]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+{% if inventory_hostname in postgres_nodes %}
+  postgres:
+    build: .
+    # Built here from ./Dockerfile; a new tag (its versions) builds the next one.
+    image: platform-postgres:17.12-patroni4.1.5-3
+    container_name: postgres
+    restart: unless-stopped
+    network_mode: host
+    # Patroni's superuser, replication and REST API credentials, and the apps' (made once by the
+    # postgres role on the first database node, root 0600).
+    env_file: /etc/platform/postgres/patroni.env
+    security_opt: [no-new-privileges:true]
+    shm_size: 256m
+    mem_limit: 4g
+    volumes:
+      - /var/lib/platform-postgres:/var/lib/postgresql/patroni:z
+      - /etc/platform/postgres/patroni.yml:/etc/patroni.yml:ro,z
+    # Patroni stops PostgreSQL and hands the leader over before it exits.
+    stop_grace_period: 60s
+    healthcheck:
+      # 200 while PostgreSQL runs here, leader or standby.
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://{{ me }}:8008/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # A new standby copies the leader's data first.
+      start_period: 600s
+    logging: *logging
+{% endif %}

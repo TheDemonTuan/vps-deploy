@@ -2,5 +2,5 @@
 edge_extra_networks:
   - {key: edge-acb, name: edge-acb}
   - {key: edge-portfolio, name: edge-tuan-portfolio}
-# CLIProxyAPI (group_vars/edge.yml): the client API for the owner, and Home (cliproxyapi_home).
+# CLIProxyAPI (group_vars/edge.yml): the client API for the owner, and the first Home (cliproxyapi_homes).
 cliproxyapi: true

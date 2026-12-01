@@ -1,8 +1,9 @@
-# CLIProxyAPI Home (router-for-me/CLIProxyAPIHome) on cliproxyapi_home (group_vars): the accounts,
-# client keys and settings of every CLIProxyAPI node in one SQLite database. It alone refreshes the
-# tokens and picks the account of each request; its panel is every node's panel host. Copied by
-# the cliproxyapi role to /opt/platform/cliproxyapi-home/ (platform/README.md "CLIProxyAPI").
-# Upgrade: the image tag and digest below, with CLIProxyAPI's (../compose.yml).
+# CLIProxyAPI Home (router-for-me/CLIProxyAPIHome) on each of cliproxyapi_homes (group_vars): the
+# accounts, client keys and settings of every CLIProxyAPI node in one PostgreSQL database
+# (platform/postgres; cluster.yaml). The Homes elect a master there, which alone refreshes the
+# tokens; any Home picks the account of a request and serves the panel. Copied by the cliproxyapi
+# role to /opt/platform/cliproxyapi-home/ with .env: HOME_PORT, this node's (platform/README.md
+# "CLIProxyAPI"). Upgrade: the image tag and digest below, with CLIProxyAPI's (../compose.yml).
 name: cliproxyapi-home
 services:
   home:
@@ -10,9 +11,9 @@ services:
     container_name: cliproxyapi-home
     restart: unless-stopped
     # On the edge-cliproxyapi bridge's gateway only: this node's CLIProxyAPI and Traefik reach it
-    # there, the other nodes' through their cliproxyapi-home-tunnel.service at the same address.
+    # there, the other nodes' through their cliproxyapi-home-tunnel-<node>.service at the same address.
     network_mode: host
-    command: [/CLIProxyAPIHome/CLIProxyAPIHome, -addr, "172.31.246.1:8327"]
+    command: [/CLIProxyAPIHome/CLIProxyAPIHome, -addr, "172.31.246.1:${HOME_PORT:?}"]
     working_dir: /data
     user: "10011:10011"
     read_only: true
@@ -29,12 +30,12 @@ services:
       TZ: Asia/Ho_Chi_Minh
       HOME: /data
     volumes:
-      # home.db (everything), auths/ (accounts as signed in through the panel), logs/.
+      # auths/ (accounts as signed in through the panel), logs/.
       - /var/lib/cliproxyapi-home:/data:z
       - ./cluster.yaml:/data/cluster.yaml:ro,z
     stop_grace_period: 30s
     healthcheck:
-      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/172.31.246.1/8327 && printf "GET /management.html HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "']
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/172.31.246.1/${HOME_PORT:?} && printf "GET /management.html HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "']
       interval: 30s
       timeout: 5s
       retries: 3

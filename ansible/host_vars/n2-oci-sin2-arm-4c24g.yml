@@ -1,5 +1,5 @@
 # No Hermes agent: the daily assistant became a profile of n4's `hermes` (2026-11-30). ARM64 like n1 and CI.
-# CLIProxyAPI (group_vars/edge.yml): a node of the shared client API, and a copy of Home's database.
+# CLIProxyAPI (group_vars/edge.yml): a node of the shared client API, and the second Home (cliproxyapi_homes).
 cliproxyapi: true
 # Grafana, VictoriaMetrics and VictoriaLogs (platform/README "Fleet monitoring"): off n1, which runs everything unbalanced.
 monitor_hub: true

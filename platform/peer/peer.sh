@@ -7,20 +7,22 @@
 #    starve it. It also keeps mc-hub-api's writer-lease file: touched while the lease names this
 #    node as the primary, aged at once when another node holds it; a primary takes no writes once
 #    the file is 150 s old, so a writer cut off from the lease stops before the edge (3 minutes)
-#    may give it to another node. The CrowdSec LAPI follows the writer too: platform-lapi.service
-#    (platform/crowdsec/lapi.sh) when this node neither holds nor follows it. The edge checks every
+#    may give it to another node. The edge checks every
 #    node's sites itself (cron) and alerts; this node alerts after two failed renewals. Once the
 #    lease carries a floor (the fleet confirms writes), it alerts when this node lacks the write
 #    quorum key (write-quorum.json).
 # 2. On the writer: the R2 mirror runs only while the lease confirms this node, and the day's
 #    database backup goes to /data/backups (the mirror copies it to R2) and to OCI Object Storage.
-#    On the LAPI node, the same way, the CrowdSec controller (Telegram bot, Cloudflare edge list).
-# 3. On the other nodes, checks that the Litestream followers (mc-hub-api's database, the LAPI's,
-#    CLIProxyAPI Home's) keep up. Telegram after two bad runs in a row (five for Home's copy;
-#    explain: what the check guards, its impact, where to start, the fleet's writer and LAPI), and
-#    a reply to that message when it recovers, with how long it lasted.
+#    On the LAPI node (the PostgreSQL leader, platform/crowdsec/lapi.sh), the CrowdSec controller
+#    (Telegram bot, Cloudflare edge list).
+# 3. On the other nodes, checks that the Litestream follower (mc-hub-api's database) keeps up.
+#    Telegram after two bad runs in a row (explain: what the check guards, its impact, where to
+#    start, the fleet's writer), and a reply to that message when it recovers, with how long it lasted.
 # 4. On every node, that its CrowdSec AppSec accepts Traefik's bouncer key (a 401 lets every
 #    request through uninspected).
+# 5. On the database nodes (platform/postgres), that Patroni answers, the leader has a synchronous
+#    standby and a dump from the last day, and the LAPI is where the leader is; on the etcd nodes,
+#    that etcd answers.
 # CrowdSec shares bans through its one LAPI (roles/crowdsec), not here.
 # /etc/platform/peer.env: NODE (edge id), NAME (host id, in alerts), NODE_IP, ROLE (primary|replica before any failover), LEASE_URL,
 # TELEGRAM_CHAT_ID. /etc/platform/nodes: "<id> <ip> <ecdsa host key>" per edge node (ansible).
@@ -51,11 +53,8 @@ notify() {
 }
 
 # explain <check>: sets title, what (the check in plain words), impact and look (where to start)
-# for whoever reads the alert, and lapi_node.
+# for whoever reads the alert.
 explain() {
-  lapi_node=$(cat "$state/lapi" 2>/dev/null)
-  [ "$lapi_node" = here ] && lapi_node=$NODE
-  lapi_node=${lapi_node:-unsettled}
   look="sudo journalctl -u platform-peer -n 30"
   case $1 in
     "edge lease")
@@ -63,9 +62,9 @@ explain() {
       what="Every minute $NODE renews its lease with the Cloudflare edge (edge-lb Worker), which names the writer; the last two renewals failed."
       impact="A writer stops taking writes 150 s after its last renewal and the edge hands writing to a current replica after 3 min. A replica is read last and never promoted." ;;
     "crowdsec lapi")
-      title="CrowdSec LAPI has not moved to the writer"
-      what="The fleet's one CrowdSec LAPI (the ban database) follows the writer, $writer. $NODE has been switching for 5 min without finishing."
-      impact="Until it settles $NODE may miss new bans and unbans and cannot send its own. platform-lapi retries every minute."
+      title="CrowdSec LAPI is not on the PostgreSQL leader"
+      what="The fleet's one CrowdSec LAPI runs on the PostgreSQL leader, ${leader:-unknown}, and follows it within seconds (platform-lapi.timer); $NODE has not settled for 5 min."
+      impact="Until it settles the fleet may have no LAPI: no new bans or unbans; the bouncers keep the bans they hold."
       look="sudo journalctl -u platform-lapi -n 50" ;;
     "write quorum")
       title="outside the write quorum"
@@ -90,16 +89,26 @@ explain() {
       what="$NODE follows the writer $writer's mc-hub-api database over SFTP. If every replica reports this, the cause is on $writer."
       impact="The edge reads from $NODE last and will not promote it; pages served from $NODE may show older data."
       look="sudo docker logs --tail 50 litestream" ;;
-    "crowdsec follower")
-      title="CrowdSec ban database copy is behind"
-      what="$NODE keeps a live copy of the ban database from the LAPI on $lapi_node, to take the LAPI over if $lapi_node fails. If every other node reports this, the cause is on $lapi_node."
-      impact="None on blocking now: $NODE asks the LAPI on $lapi_node live. Only a takeover by $NODE could miss the newest bans and unbans, and it refuses one without a copy verified in the last 10 min."
-      look="sudo docker logs --tail 50 litestream-crowdsec" ;;
-    "cliproxyapi home follower")
-      title="CLIProxyAPI Home copy is behind"
-      what="$NODE keeps a live copy of CLIProxyAPI Home's database (every account's tokens, client keys, settings) from Home's node, to take Home over by hand (home.sh promote) if that node is lost."
-      impact="None on requests now. Only a takeover by $NODE would start from an older copy, whose accounts refreshed since then need signing in again."
-      look="sudo docker logs --tail 50 litestream-cliproxyapi-home-relay; sudo docker logs --tail 50 litestream-cliproxyapi-home" ;;
+    "postgres")
+      title="PostgreSQL (Patroni) does not answer"
+      what="$NODE holds a copy of the fleet's PostgreSQL (CLIProxyAPI Home, the CrowdSec LAPI); its Patroni did not answer on its mesh address, or named no leader."
+      impact="A lost leader is replaced by the other node within half a minute; a lost standby leaves every write on the leader's copy alone until it is back."
+      look="sudo docker logs --tail 50 postgres; sudo docker exec postgres patronictl list" ;;
+    "postgres standby")
+      title="PostgreSQL leader has no synchronous standby"
+      what="The leader, $NODE, confirms a write once its standby holds it too; no standby streams in sync now."
+      impact="Writes still succeed but live on $NODE alone: losing it now loses them, and no other node can take over."
+      look="sudo docker exec postgres patronictl list; sudo docker logs --tail 50 postgres (here and on the standby)" ;;
+    "postgres backup")
+      title="PostgreSQL daily dump is late"
+      what="The leader, $NODE, dumps each database once a UTC day here and to OCI Object Storage (postgres-backup.timer, hourly)."
+      impact="No restore point from the last day; the standby still holds every write."
+      look="sudo journalctl -u postgres-backup -n 30" ;;
+    "etcd")
+      title="etcd does not answer"
+      what="etcd on $NODE is one of the three votes that let Patroni keep or move the PostgreSQL leader."
+      impact="None while the other two agree; without two of them no failover happens, and the leader keeps writing only while it reaches its standby."
+      look="sudo docker logs --tail 50 etcd" ;;
     "crowdsec appsec")
       title="AppSec WAF is not checking requests"
       what="Traefik on $NODE sends every request to CrowdSec AppSec (172.31.254.1:7422) for its virtual-patching and CRS rules; a check with Traefik's own bouncer key was not answered."
@@ -137,7 +146,7 @@ $what
 <b>Impact:</b> $impact
 <b>Start with:</b> <code>$look</code> on $NODE
 <b>Seen:</b> $(esc "$3")
-<i>Writer $writer · CrowdSec LAPI $lapi_node · checked every minute; a ✅ reply follows when it clears.</i>")
+<i>Writer $writer · checked every minute; a ✅ reply follows when it clears.</i>")
     echo "$since $sent" >"$state/$key.alerted"
   fi
 }
@@ -159,16 +168,10 @@ fi
 [[ $txid =~ ^[0-9a-f]{16}$ ]] || txid=""
 renewed=0 writer=$(cat "$state/writer" 2>/dev/null || echo unknown)
 proof=$(position) || proof=null
-read -r begin _ </proc/uptime
 if lease=$(printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/platform/edge-node-key)" |
   curl -fsS -m 20 -K - -H 'content-type: application/json' -d "{\"op\":\"beat\",\"synced\":$synced,\"position\":$proof${txid:+,\"txid\":\"$txid\"}}" "$LEASE_URL") &&
   writer=$(jq -er '.writer' <<<"$lease"); then
   renewed=1
-  if [ "$(jq -r '.lapiGrant' <<<"$lease")" = true ] && [ "$writer" = "$NODE" ]; then
-    printf '%s\n' "${begin%%.*}" >/run/platform-peer/lapi.tmp && mv /run/platform-peer/lapi.tmp /run/platform-peer/lapi
-  else
-    rm -f /run/platform-peer/lapi
-  fi
   printf '%s\n' "$lease" >"$state/lease.tmp" && mv -f "$state/lease.tmp" "$state/lease" || exit 1
   echo "$writer" >"$state/writer"
   report "edge lease" ok "writer $writer"
@@ -189,18 +192,6 @@ if [ "$renewed" = 1 ]; then
     { [ -f "$volume/write-quorum.json" ] && [ "$writer" != "$NODE" ] && [ "$(jq -r '.epoch' <<<"$lease")" != "$(cat "$volume/follower-epoch" 2>/dev/null)" ]; }; then
     echo "lease writer $writer, this node $role following ${followed:-nothing}: switching" >&2
     systemctl start --no-block platform-role.service
-  fi
-  # The CrowdSec LAPI follows the writer as well (platform/crowdsec/lapi.sh, a unit of its own: a
-  # switch stuck there never holds up the database's).
-  lapi_want=here
-  [ "$writer" = "$NODE" ] || lapi_want=$writer
-  lapi=$(cat "$state/lapi" 2>/dev/null)
-  if [ "$lapi" = "$lapi_want" ]; then
-    report "crowdsec lapi" ok "the LAPI is on ${lapi/#here/$NODE}"
-  elif [ -n "$lapi" ]; then
-    # 5: a switch waits out the old writer's last lease (3 min) before it may serve.
-    report "crowdsec lapi" fail "the writer is $writer, but $NODE still $([ "$lapi" = here ] && echo "serves the LAPI itself" || echo "follows the LAPI on $lapi")" 5
-    systemctl start --no-block platform-lapi.service
   fi
   # Once the writer confirmed a write (the lease carries its floor), every node needs the quorum key:
   # without it a replica confirms nothing and is never promoted (role.sh enable-quorum; ansible's
@@ -257,16 +248,17 @@ if [ "$role" = primary ]; then
 fi
 
 # The CrowdSec controller (Telegram bot, ban notifications, Cloudflare edge list) runs on the LAPI
-# node only, and like the mirror only while the lease confirms it: two would fight over the bot
-# and the list. It is not enabled at boot (ansible/roles/crowdsec/tasks/controller.yml).
+# node only: platform/crowdsec/lapi.sh keeps the LAPI on the PostgreSQL leader and stops the
+# controller when the LAPI leaves; two would fight over the bot and the list. It is not enabled at
+# boot (ansible/roles/crowdsec/tasks/controller.yml).
 ctl=(crowdsec-telegram-controller.service crowdsec-telegram-health.timer)
-if [ "$renewed" = 1 ] && [ "$writer" = "$NODE" ] && [ "$(cat "$state/lapi" 2>/dev/null)" = here ]; then
+if [ "$(cat "$state/lapi" 2>/dev/null)" = here ]; then
   if systemctl start crowdsec && systemctl start "${ctl[@]}" && systemctl is-active --quiet "${ctl[0]}"; then
     report "crowdsec controller" ok running
   else
     report "crowdsec controller" fail "did not start"
   fi
-elif [ -s "$state/lapi" ] && { [ "$renewed" = 1 ] || [ "$(cat "$state/edge_lease.fails" 2>/dev/null || echo 0)" -ge 3 ]; }; then
+else
   systemctl stop "${ctl[@]}" 2>/dev/null || true
 fi
 
@@ -288,7 +280,6 @@ if [ -n "$writer_ip" ] && [ "$writer" != "$NODE" ]; then
   # promotion) and this node needs a fresh restore. Behind what the mirror held a minute ago means
   # the follower is stuck. Ours first, then the mirror, which only grows meanwhile.
   replica=$(tr -d '\n' <"$volume/mc-hub.db-txid" 2>/dev/null)
-  copy=$(tr -d '\n' </var/lib/crowdsec/follow/crowdsec.db-txid 2>/dev/null)
   if [ "$role" = replica ]; then
     primary=$(newest mc-hub-api)
     before=$(cat "$state/primary-txid" 2>/dev/null)
@@ -310,51 +301,6 @@ if [ -n "$writer_ip" ] && [ "$writer" != "$NODE" ]; then
       report "litestream follower" fail "the relay's mirror of $writer's copy is missing or over 2 min old: it has not reached $writer over SFTP (docker logs litestream-relay); ours is at $(tx "$replica")"
     fi
   fi
-  # The copy this node takes the LAPI over from (platform/crowdsec/lapi.sh).
-  if [ "$(cat "$state/lapi" 2>/dev/null)" = "$writer" ]; then
-    held=$(newest crowdsec)
-    before=$(cat "$state/crowdsec-txid" 2>/dev/null)
-    if [ -z "$held" ]; then
-      report "crowdsec follower" fail "the relay's mirror of the LAPI's copy on $writer is missing or over 2 min old: it has not reached $writer over SFTP (docker logs litestream-crowdsec-relay); ours is at $(tx "$copy")"
-    else
-      echo "$held" >"$state/crowdsec-txid"
-      if [ -z "$copy" ]; then
-        report "crowdsec follower" fail "no local copy yet (its restore has not finished); the LAPI on $writer is at $(tx "$held")"
-      elif [[ $copy > $held ]]; then
-        report "crowdsec follower" fail "ours is at $(tx "$copy"), past the newest on $writer ($(tx "$held")): its copy started over, so ours needs a fresh restore"
-      elif [ -n "$before" ] && [[ $copy < $before ]]; then
-        report "crowdsec follower" fail "ours is stuck at $(tx "$copy"), behind where the LAPI on $writer was a minute ago ($(tx "$before"))"
-      else
-        report "crowdsec follower" ok "ours is at $(tx "$copy"), the LAPI on $writer at $(tx "$held")"
-        printf '%s\n' "$writer" >"$state/crowdsec-synced"
-      fi
-    fi
-  fi
-fi
-# The copy of CLIProxyAPI Home's database this node takes Home over from (platform/cliproxyapi/
-# home/home.sh promote), on every CLIProxyAPI node but Home's. Home's node is independent of the
-# lease writer: it is the one the follower's env names.
-if [ -s /etc/platform/cliproxyapi-home-follow.env ]; then
-  home_ip=$(sed -n 's/^PRIMARY_SSH=\(.*\):22$/\1/p' /etc/platform/cliproxyapi-home-follow.env)
-  home_node=$(awk -v ip="$home_ip" '$2 == ip {print $1}' /etc/platform/nodes)
-  home_node=${home_node:-$home_ip}
-  home_copy=$(tr -d '\n' </var/lib/cliproxyapi-home-follow/home.db-txid 2>/dev/null)
-  held=$(newest cliproxyapi-home)
-  before=$(cat "$state/cliproxyapi-home-txid" 2>/dev/null)
-  if [ -z "$held" ]; then
-    report "cliproxyapi home follower" fail "the relay's mirror of Home's copy on $home_node is missing or over 2 min old: it has not reached $home_node over SFTP (docker logs litestream-cliproxyapi-home-relay); ours is at $(tx "$home_copy")" 5
-  else
-    echo "$held" >"$state/cliproxyapi-home-txid"
-    if [ -z "$home_copy" ]; then
-      report "cliproxyapi home follower" fail "no local copy yet (its restore has not finished); Home on $home_node is at $(tx "$held")" 5
-    elif [[ $home_copy > $held ]]; then
-      report "cliproxyapi home follower" fail "ours is at $(tx "$home_copy"), past the newest on $home_node ($(tx "$held")): its copy started over, so ours needs a fresh restore" 5
-    elif [ -n "$before" ] && [[ $home_copy < $before ]]; then
-      report "cliproxyapi home follower" fail "ours is stuck at $(tx "$home_copy"), behind where Home on $home_node was a minute ago ($(tx "$before"))" 5
-    else
-      report "cliproxyapi home follower" ok "ours is at $(tx "$home_copy"), Home on $home_node at $(tx "$held")"
-    fi
-  fi
 fi
 
 # --- 4. AppSec
@@ -371,21 +317,59 @@ if [ -s "$appsec_key" ]; then
       http://172.31.254.1:7422/) || true
   [[ $appsec =~ ^[0-9]{3}$ ]] || appsec=000
 fi
-lapi_where=$(cat "$state/lapi" 2>/dev/null)
-[ "$lapi_where" = here ] && lapi_where=$NODE
-lapi_where=${lapi_where:-unsettled}
 if [ ! -s "$appsec_key" ]; then
   report "crowdsec appsec" fail "no bouncer key at $appsec_key"
 elif [ "$appsec" = 200 ]; then
   report "crowdsec appsec" ok "AppSec on 172.31.254.1:7422 accepts Traefik's key"
 elif [ "$appsec" = 401 ]; then
-  report "crowdsec appsec" fail "AppSec refused Traefik's bouncer key (HTTP 401): it could not check it with the LAPI on $lapi_where"
+  report "crowdsec appsec" fail "AppSec refused Traefik's bouncer key (HTTP 401): it could not check it with the LAPI"
 elif [ "$appsec" = 000 ]; then
-  # 5: CrowdSec is stopped on a node while the LAPI moves with the writer (platform/crowdsec/lapi.sh,
-  # the old writer's lease runs out first), like the "crowdsec lapi" check above.
+  # 5: CrowdSec restarts on a node while the LAPI moves with the PostgreSQL leader
+  # (platform/crowdsec/lapi.sh), like the "crowdsec lapi" check below.
   report "crowdsec appsec" fail "AppSec does not answer on 172.31.254.1:7422" 5
 else
   report "crowdsec appsec" fail "AppSec answered HTTP $appsec"
+fi
+
+# --- 5. PostgreSQL (platform/postgres), on its nodes. Patroni and etcd on this node's mesh
+# address (127.0.45.<n> for n<n>, group_vars postgres_mesh).
+mesh=127.0.45.${NODE#n}
+if [ -s /etc/platform/postgres/patroni.yml ]; then
+  if cluster=$(curl -fsS -m 5 "http://$mesh:8008/cluster") &&
+    leader=$(jq -er '.members[] | select(.role == "leader") | .name' <<<"$cluster"); then
+    report postgres ok "Patroni answers; the leader is $leader"
+    if [ "$leader" = "$NODE" ]; then
+      standby=$(jq -r '[.members[] | select(.role == "sync_standby" and .state == "streaming") | .name] | join(", ")' <<<"$cluster")
+      if [ -n "$standby" ]; then
+        report "postgres standby" ok "$standby confirms every write with $NODE"
+      else
+        report "postgres standby" fail "no synchronous standby streams from $NODE: $(jq -c '[.members[] | {name, role, state}]' <<<"$cluster")" 3
+      fi
+      # 90: a node that just became the leader dumps within the hour (backup.sh).
+      dumped=$(cat /var/lib/platform-postgres-backups/ok 2>/dev/null)
+      if [[ $dumped =~ ^[0-9]+$ ]] && (($(date +%s) - dumped < 26 * 3600)); then
+        report "postgres backup" ok "the last complete run was at $(date -u -d "@$dumped" '+%F %H:%M') UTC"
+      else
+        report "postgres backup" fail "no complete run of backup.sh in 26 h" 90
+      fi
+    fi
+    # 5: lapi.sh follows a new leader within seconds, but its restart may take a minute.
+    lapi=$(cat "$state/lapi" 2>/dev/null)
+    if [ "$lapi" = "$([ "$leader" = "$NODE" ] && echo here || echo agent)" ]; then
+      report "crowdsec lapi" ok "the LAPI is on $leader"
+    else
+      report "crowdsec lapi" fail "the leader is $leader, but this node's LAPI state is ${lapi:-unset}" 5
+    fi
+  else
+    report postgres fail "Patroni does not answer on $mesh:8008, or names no leader"
+  fi
+fi
+if [ -d /var/lib/platform-etcd ]; then
+  if curl -fsS -m 5 "http://$mesh:2379/health" | jq -e '.health == "true"' >/dev/null; then
+    report etcd ok "etcd on $mesh:2379 is healthy"
+  else
+    report etcd fail "etcd on $mesh:2379 is not healthy"
+  fi
 fi
 
 # Metrics for the monitoring agent's node-exporter (platform/monitor), written atomically. No lag

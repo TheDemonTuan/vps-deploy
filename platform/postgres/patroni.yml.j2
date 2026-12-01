@@ -1,0 +1,55 @@
+# Patroni on {{ edge_id }}: /etc/platform/postgres/patroni.yml (the postgres role), read by the container
+# `postgres` (compose.yml.j2). Credentials come from PATRONI_* in patroni.env. bootstrap.dcs only
+# seeds the cluster's settings in etcd: change them later with `patronictl edit-config`.
+{% set me = postgres_mesh[inventory_hostname] %}
+scope: platform
+name: {{ edge_id }}
+restapi:
+  listen: {{ me }}:8008
+  connect_address: {{ me }}:8008
+etcd3:
+  hosts: [{% for h in postgres_etcd_nodes %}"{{ postgres_mesh[h] }}:2379"{{ ', ' if not loop.last }}{% endfor %}]
+bootstrap:
+  dcs:
+    # A lost leader's key expires after ttl; its standby takes over in about that long.
+    ttl: 20
+    loop_wait: 5
+    retry_timeout: 7
+    # A commit is confirmed once the standby has it, so a failover loses no confirmed write. With
+    # the standby down the leader confirms alone (not strict) rather than stop writing.
+    synchronous_mode: true
+    # etcd lost (two of its three nodes): the leader stays while it still reaches the standby.
+    failsafe_mode: true
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        max_connections: 200
+        shared_buffers: 512MB
+        effective_cache_size: 2GB
+        wal_keep_size: 1GB
+        max_wal_size: 2GB
+        # The standby reports its position every second, and a dead one is dropped in 10 s.
+        wal_receiver_status_interval: 1s
+        wal_sender_timeout: 10s
+  # Collation from PostgreSQL itself, never glibc: an image's newer glibc cannot reorder an index.
+  initdb:
+    - encoding: UTF8
+    - locale: C
+    - locale-provider: builtin
+    - builtin-locale: C.UTF-8
+    - data-checksums
+postgresql:
+  listen: {{ me }}:5432
+  connect_address: {{ me }}:5432
+  data_dir: /var/lib/postgresql/patroni/data
+  bin_dir: /usr/lib/postgresql/17/bin
+  pgpass: /tmp/pgpass
+  use_unix_socket: true
+  # Every TCP client arrives from lo: this node's, and the other node's through its forward.
+  pg_hba:
+    - local all postgres peer
+    - host replication replicator 127.0.0.0/8 scram-sha-256
+    - host all all 127.0.0.0/8 scram-sha-256
+watchdog:
+  mode: "off"

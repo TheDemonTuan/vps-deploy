@@ -1,8 +1,0 @@
-# CLIProxyAPI Home's cluster settings: /data/cluster.yaml, read-only (compose.yml).
-sqlite:
-  path: /data/home.db
-node:
-  # The address every CLIProxyAPI node dials (HOME_JWT) and Home's certificate names: the
-  # edge-cliproxyapi gateway here, the tunnel's end on the other nodes.
-  external-ip: 172.31.246.1
-  port: 8327

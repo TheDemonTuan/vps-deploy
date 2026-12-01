@@ -1,8 +1,7 @@
 # platform/cliproxyapi: CLIProxyAPI on the nodes with `cliproxyapi: true`, each a node of the one
-# CLIProxyAPI Home on cliproxyapi_home (platform/README.md "CLIProxyAPI"). Home holds every account
-# (the only holder refreshing its tokens), client key and setting; a node holds its enrollment.
-# Home's database is followed on every other node (home/litestream.yml), which can take Home over
-# by hand (home/home.sh promote).
+# CLIProxyAPI Home cluster: a Home on each of cliproxyapi_homes, all on one PostgreSQL database
+# (platform/postgres; platform/README.md "CLIProxyAPI"). Home holds every account (its elected
+# master alone refreshes the tokens), client key and setting; a node holds its enrollment.
 - name: CLIProxyAPI directories
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -15,95 +14,103 @@
     - {path: /etc/platform/cliproxyapi, mode: "0700"}
     - {path: /var/lib/cliproxyapi, owner: "10010", mode: "0700"}
     - {path: /opt/platform/cliproxyapi/panel, mode: "0755"}
-    - {path: /opt/platform/cliproxyapi-home, mode: "0755"}
-    # The follower's copy and the relay's mirror (both uid 1000, like platform/sync's relays).
-    - {path: /var/lib/cliproxyapi-home-follow, owner: "1000", mode: "0700"}
-    - {path: /var/lib/platform-relay/cliproxyapi-home, owner: "1000", mode: "0750"}
-  register: cliproxyapi_dirs
 
-# On every node: home.sh promote starts Home from them.
-- name: Home's Compose files, cluster settings, Litestream and home.sh
+# Made on the first Home once, never in git or on the workstation (sudo cat
+# /etc/platform/cliproxyapi/.env); every other node copies it.
+- name: Management key (made once)
+  when: inventory_hostname == cliproxyapi_homes[0]
   ansible.builtin.copy:
-    src: "{{ platform_src }}/cliproxyapi/home/{{ item.name }}"
-    dest: /opt/platform/cliproxyapi-home/{{ item.name }}
+    content: "MANAGEMENT_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}\n"
+    dest: /etc/platform/cliproxyapi/.env
     owner: root
     group: root
-    mode: "{{ item.mode | default('0644') }}"
-  loop:
-    - {name: compose.yml}
-    - {name: cluster.yaml}
-    - {name: litestream.yml}
-    - {name: litestream-primary.yml}
-    - {name: litestream-replica.yml}
-    - {name: home.sh, mode: "0755"}
-  register: cliproxyapi_home_copies
+    mode: "0600"
+    force: false
+  no_log: true
+  diff: false
 
-- name: Home guard units
-  ansible.builtin.copy:
-    src: "{{ platform_src }}/cliproxyapi/home/{{ item }}"
-    dest: /etc/systemd/system/{{ item }}
-    owner: root
-    group: root
-    mode: "0644"
-  loop: [cliproxyapi-home-guard.service, cliproxyapi-home-guard.timer]
-  register: cliproxyapi_guard_units
-
-- name: Home guard at boot (before Docker) and every minute
-  ansible.builtin.systemd_service:
-    name: "{{ item.name }}"
-    enabled: true
-    state: "{{ item.state | default(omit) }}"
-    daemon_reload: "{{ cliproxyapi_guard_units.changed }}"
-  loop:
-    - {name: cliproxyapi-home-guard.service}
-    - {name: cliproxyapi-home-guard.timer, state: started}
-  ignore_errors: "{{ ansible_check_mode }}"  # the unit files are not written in check mode
-
-- name: Home (on cliproxyapi_home)
-  when: inventory_hostname == cliproxyapi_home
+- name: Management key, as on the first Home
+  when: inventory_hostname != cliproxyapi_homes[0] and not ansible_check_mode
   block:
-    - name: Home directories (its data, and the copy it serves the other nodes over SFTP)
-      ansible.builtin.file:
-        path: "{{ item.path }}"
-        state: directory
-        owner: "10011"
-        group: "10011"
-        mode: "{{ item.mode }}"
-      loop:
-        # 0750, no group member: Litestream gives the copy's directories this mode, and the
-        # platform-sync ACL (roles/sync) reads them only through a group class of r-x.
-        - {path: /var/lib/cliproxyapi-home, mode: "0750"}
-        - {path: /srv/platform-sync/litestream/cliproxyapi-home, mode: "0750"}
-      register: cliproxyapi_home_dirs
+    - name: Read it there
+      ansible.builtin.slurp:
+        src: /etc/platform/cliproxyapi/.env
+      delegate_to: "{{ cliproxyapi_homes[0] }}"
+      register: cliproxyapi_home_key
+      no_log: true
 
-    # Made here once, never in git or on the workstation (sudo cat /etc/platform/cliproxyapi/.env).
-    - name: Management key (made once)
+    - name: Write it here
       ansible.builtin.copy:
-        content: "MANAGEMENT_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}\n"
+        content: "{{ cliproxyapi_home_key.content | b64decode }}"
         dest: /etc/platform/cliproxyapi/.env
         owner: root
         group: root
         mode: "0600"
-        force: false
       no_log: true
       diff: false
 
-    - name: Home database and this node's copy of it
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop: [/var/lib/cliproxyapi-home/home.db, /var/lib/cliproxyapi-home-follow/home.db]
-      register: cliproxyapi_home_files
+- name: Home (on cliproxyapi_homes)
+  when: inventory_hostname in cliproxyapi_homes
+  vars:
+    cliproxyapi_home_port: "{{ 8327 + cliproxyapi_homes.index(inventory_hostname) }}"
+  block:
+    - name: Home directories (its files, its accounts as signed in and logs)
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner | default('root') }}"
+        group: "{{ item.owner | default('root') }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/platform/cliproxyapi-home, mode: "0755"}
+        - {path: /var/lib/cliproxyapi-home, owner: "10011", mode: "0750"}
+      register: cliproxyapi_home_dirs
 
-    # A node that followed Home takes it over by hand (it checks the old Home is gone first).
-    - name: Home's database is this node's copy until promoted
-      when: not cliproxyapi_home_files.results[0].stat.exists and cliproxyapi_home_files.results[1].stat.exists
-      ansible.builtin.fail:
-        msg: "Home's database here is the follower's copy: sudo /opt/platform/cliproxyapi-home/home.sh promote"
+    - name: Home's database password (from platform/postgres's credentials)
+      ansible.builtin.slurp:
+        src: /etc/platform/postgres/patroni.env
+      register: cliproxyapi_db_env
+      no_log: true
+
+    - name: Home's Compose file and port
+      ansible.builtin.copy:
+        src: "{{ item.src | default(omit) }}"
+        content: "{{ item.content | default(omit) }}"
+        dest: /opt/platform/cliproxyapi-home/{{ item.dest }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - {src: "{{ platform_src }}/cliproxyapi/home/compose.yml", dest: compose.yml}
+        - {content: "HOME_PORT={{ cliproxyapi_home_port }}\n", dest: .env}
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Home's cluster settings
+      ansible.builtin.template:
+        src: "{{ platform_src }}/cliproxyapi/home/cluster.yaml.j2"
+        dest: /opt/platform/cliproxyapi-home/cluster.yaml
+        owner: "10011"
+        group: "10011"
+        mode: "0400"
+      vars:
+        cliproxyapi_db_password: >-
+          {{ cliproxyapi_db_env.content | b64decode | regex_findall('(?m)^HOME_DB_PASSWORD=(\S+)$') | first }}
+      diff: false
 
     # A new database starts from config.yaml.j2: settings, no client key (until one is added in the
-    # panel, every request answers 401).
+    # panel, every request answers 401). Home creates its tables at its first start.
+    - name: Home's tables
+      when: not ansible_check_mode
+      ansible.builtin.command: >-
+        docker exec postgres sh -c 'PGPASSWORD=$PATRONI_SUPERUSER_PASSWORD exec psql -AtX
+        "host={{ postgres_nodes | map('extract', postgres_mesh) | join(',') }} dbname=home user=postgres target_session_attrs=read-write"
+        -c "select count(*) from pg_tables where schemaname = current_schema()"'
+      register: cliproxyapi_home_tables
+      changed_when: false
+
     - name: Home database (made once, from the first settings)
-      when: not cliproxyapi_home_files.results[0].stat.exists and not ansible_check_mode
+      when: not ansible_check_mode and cliproxyapi_home_tables.stdout | trim == '0'
       block:
         - name: First settings
           ansible.builtin.template:
@@ -124,37 +131,6 @@
             path: /var/lib/cliproxyapi-home/seed.yaml
             state: absent
 
-    # 1 for the first Home; home.sh promote writes its time.
-    - name: Home's epoch (made once)
-      ansible.builtin.copy:
-        content: "1\n"
-        dest: /etc/platform/cliproxyapi/home-epoch
-        owner: root
-        group: root
-        mode: "0600"
-        force: false
-
-    # Publishes the epoch; steps aside (and stops this play) if another node holds a newer Home.
-    - name: No newer Home elsewhere
-      when: not ansible_check_mode
-      ansible.builtin.command: /opt/platform/cliproxyapi-home/home.sh guard
-      changed_when: false
-
-    - name: Home still here
-      when: not ansible_check_mode
-      ansible.builtin.stat:
-        path: /etc/platform/cliproxyapi/home-epoch
-      register: cliproxyapi_home_epoch
-      failed_when: not cliproxyapi_home_epoch.stat.exists
-
-    # A node that took Home over had reached it through this address before.
-    - name: No tunnel to another Home here
-      ansible.builtin.systemd_service:
-        name: cliproxyapi-home-tunnel.service
-        enabled: false
-        state: stopped
-      failed_when: false
-
     # --wait: until its panel answers. Skipped by --check on a first run: its directory does not exist yet.
     - name: Home container
       when: not (ansible_check_mode and cliproxyapi_home_dirs.changed)
@@ -164,91 +140,18 @@
       register: cliproxyapi_home_up
       changed_when: cliproxyapi_home_up.stderr is search('Creat|Recreat|Start')
 
-    - name: Litestream replicates Home's database
-      when: not ansible_check_mode
-      ansible.builtin.shell: |
-        set -e
-        docker compose -f litestream.yml --profile replica down 2>&1
-        docker compose -f litestream.yml --profile primary up -d {{ '--force-recreate' if cliproxyapi_home_copies.results | selectattr('item.name', 'equalto', 'litestream-primary.yml') | selectattr('changed') | list else '' }} 2>&1
-      args:
-        chdir: /opt/platform/cliproxyapi-home
-      register: cliproxyapi_home_litestream
-      changed_when: cliproxyapi_home_litestream.stdout is search('Creat|Recreat|Start|Removed')
-
-- name: Not Home here (the other CLIProxyAPI nodes)
-  when: inventory_hostname != cliproxyapi_home and not ansible_check_mode
+# Every node reaches each Home on another node at 172.31.246.1:<its port> (the address in Home's
+# certificate) through an SSH forward that the Home's node allows to that Home only, from that
+# node's address only (from its own sshd on 127.0.0.1 for a Home's fallback to itself).
+- name: Tunnels to the Homes
   block:
-    # The same key once this node takes Home over (home.sh promote).
-    - name: Home's management key, from its node
-      ansible.builtin.slurp:
-        src: /etc/platform/cliproxyapi/.env
-      delegate_to: "{{ cliproxyapi_home }}"
-      register: cliproxyapi_home_key
-      no_log: true
-
-    - name: Home's management key, here
-      ansible.builtin.copy:
-        content: "{{ cliproxyapi_home_key.content | b64decode }}"
-        dest: /etc/platform/cliproxyapi/.env
-        owner: root
-        group: root
-        mode: "0600"
-      no_log: true
-      diff: false
-
-    # This node held Home before cliproxyapi_home moved: it steps aside only for a newer Home.
-    - name: A Home that ran here steps aside for the newer one
-      ansible.builtin.command: /opt/platform/cliproxyapi-home/home.sh guard
-      changed_when: false
-
-    - name: No Home left here
-      ansible.builtin.stat:
-        path: /etc/platform/cliproxyapi/home-epoch
-      register: cliproxyapi_old_home
-      failed_when: cliproxyapi_old_home.stat.exists
-
-    - name: No Home container here
-      ansible.builtin.command: docker compose -f /opt/platform/cliproxyapi-home/compose.yml down
-      register: cliproxyapi_home_down
-      changed_when: cliproxyapi_home_down.stderr is search('Remov')
-
-    # Its node's address and pinned host key from /etc/platform/nodes (ansible's sync role); a new
-    # Home's node means a new copy from scratch.
-    - name: Follow Home's database
-      ansible.builtin.shell: |
-        set -eu
-        line=$(awk -v n={{ hostvars[cliproxyapi_home].edge_id }} '$1 == n && NF >= 4 {print $2, $3, $4}' /etc/platform/nodes)
-        [ -n "$line" ] || { echo '{{ hostvars[cliproxyapi_home].edge_id }} is not in /etc/platform/nodes' >&2; exit 1; }
-        set -- $line
-        want=$(printf 'PRIMARY_SSH=%s:22\nPRIMARY_HOST_KEY=%s %s' "$1" "$2" "$3")
-        env=/etc/platform/cliproxyapi-home-follow.env
-        if [ "$(cat $env 2>/dev/null)" != "$want" ]; then
-          docker compose -f litestream.yml --profile replica down
-          find /var/lib/cliproxyapi-home-follow /var/lib/platform-relay/cliproxyapi-home -mindepth 1 -delete
-          printf '%s\n' "$want" >$env.tmp && mv -f $env.tmp $env
-          echo 'new Home node'
-        fi
-        docker compose -f litestream.yml --profile primary down 2>&1
-        docker compose -f litestream.yml --profile replica up -d 2>&1
-      args:
-        chdir: /opt/platform/cliproxyapi-home
-      register: cliproxyapi_follow
-      changed_when: cliproxyapi_follow.stdout is search('new Home node|Creat|Recreat|Start')
-
-# The other nodes reach Home at the same 172.31.246.1:8327 (the address in its certificate) through
-# an SSH forward that Home's node allows to that address only, from their own address only.
-- name: Tunnel to Home (on the other CLIProxyAPI nodes)
-  when: inventory_hostname != cliproxyapi_home
-  block:
-    - name: Forward-only SSH user, here and on Home's node
+    - name: Forward-only SSH user
       ansible.builtin.user:
         name: cpa-home
         system: true
         create_home: false
         home: /
         shell: /sbin/nologin
-      delegate_to: "{{ item }}"
-      loop: ["{{ inventory_hostname }}", "{{ cliproxyapi_home }}"]
 
     - name: Tunnel key
       ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C cpa-home@{{ edge_id }} -f /etc/platform/cpa_home_key
@@ -269,61 +172,74 @@
         src: /etc/platform/cpa_home_key.pub
       register: cliproxyapi_tunnel_key
 
-    - name: "Home's node: the key may forward to Home only, from this node's address only"
+    - name: "Each Home's node: the key may forward to that Home only, from this node only"
       when: not ansible_check_mode
       ansible.builtin.lineinfile:
         path: /etc/ssh/cpa-home.keys
         create: true
         regexp: ' cpa-home@{{ edge_id }}$'
-        line: restrict,port-forwarding,permitopen="172.31.246.1:8327",from="{{ edge_ip }}" {{ cliproxyapi_tunnel_key.content | b64decode | trim }}
+        line: >-
+          restrict,port-forwarding,permitopen="172.31.246.1:{{ 8327 + cliproxyapi_homes.index(item) }}",from="{{ '127.0.0.1' if item == inventory_hostname else edge_ip }}"
+          {{ cliproxyapi_tunnel_key.content | b64decode | trim }}
         owner: root
         group: root
         mode: "0644"
-      delegate_to: "{{ cliproxyapi_home }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ cliproxyapi_homes }}"
       register: cliproxyapi_home_keys
+      throttle: 1  # one writer at a time per keys file
 
-    - name: "Home's node: the cpa-home user may only forward to Home"
-      ansible.builtin.copy:
-        src: "{{ platform_src }}/cliproxyapi/61-cpa-home.conf"
+    - name: "Each Home's node: the cpa-home user may only forward to its Home"
+      ansible.builtin.template:
+        src: "{{ platform_src }}/cliproxyapi/61-cpa-home.conf.j2"
         dest: /etc/ssh/sshd_config.d/61-cpa-home.conf
         owner: root
         group: root
         mode: "0600"
-      delegate_to: "{{ cliproxyapi_home }}"
+      when: inventory_hostname in cliproxyapi_homes
       register: cliproxyapi_home_sshd
 
-    - name: "Home's node: reload sshd"
-      when: cliproxyapi_home_keys.changed or cliproxyapi_home_sshd.changed
+    - name: "Each Home's node: reload sshd"
+      when: not ansible_check_mode and (cliproxyapi_home_keys.results | selectattr('item', 'equalto', item) | selectattr('changed') | list
+            or (item == inventory_hostname and cliproxyapi_home_sshd.changed))
       ansible.builtin.shell: restorecon /etc/ssh/cpa-home.keys /etc/ssh/sshd_config.d/61-cpa-home.conf && /usr/sbin/sshd -t && systemctl reload sshd
-      delegate_to: "{{ cliproxyapi_home }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ cliproxyapi_homes }}"
       changed_when: true
 
-    - name: Tunnel unit
+    - name: Tunnel units (one per Home on another node)
       ansible.builtin.template:
         src: "{{ platform_src }}/cliproxyapi/cliproxyapi-home-tunnel.service.j2"
-        dest: /etc/systemd/system/cliproxyapi-home-tunnel.service
+        dest: /etc/systemd/system/cliproxyapi-home-tunnel-{{ hostvars[cliproxyapi_home_target].edge_id }}.service
         owner: root
         group: root
         mode: "0644"
-      register: cliproxyapi_tunnel_unit
+      loop: "{{ cliproxyapi_homes | difference([inventory_hostname]) }}"
+      loop_control:
+        loop_var: cliproxyapi_home_target
+      register: cliproxyapi_tunnel_units
 
-    - name: Tunnel running, at boot too
+    - name: Tunnels running, at boot too
       ansible.builtin.systemd_service:
-        name: cliproxyapi-home-tunnel.service
+        name: cliproxyapi-home-tunnel-{{ hostvars[item.cliproxyapi_home_target].edge_id }}.service
         enabled: true
-        state: "{{ 'restarted' if cliproxyapi_tunnel_unit.changed else 'started' }}"
-        daemon_reload: "{{ cliproxyapi_tunnel_unit.changed }}"
-      ignore_errors: "{{ ansible_check_mode }}"  # the unit file is not written in check mode
+        state: "{{ 'restarted' if item.changed else 'started' }}"
+        daemon_reload: "{{ item.changed }}"
+      loop: "{{ cliproxyapi_tunnel_units.results }}"
+      loop_control:
+        label: cliproxyapi-home-tunnel-{{ hostvars[item.cliproxyapi_home_target].edge_id }}.service
+      ignore_errors: "{{ ansible_check_mode }}"  # the unit files are not written in check mode
 
-    - name: Home answers through the tunnel
+    - name: Every Home answers here
       when: not ansible_check_mode
       ansible.builtin.wait_for:
         host: 172.31.246.1
-        port: 8327
+        port: "{{ 8327 + item }}"
         timeout: 60
+      loop: "{{ range(cliproxyapi_homes | length) | list }}"
 
-# HOME_JWT: Home's address, its CA fingerprint and a one-time secret for this node's client
-# certificate (written to /var/lib/cliproxyapi/.cli-proxy-api/ at the first start). Made once.
+# HOME_JWT: the Home master's address, its CA fingerprint and a one-time secret for this node's
+# client certificate (written to /var/lib/cliproxyapi/.cli-proxy-api/ at the first start). Made once.
 - name: Enrollment present
   ansible.builtin.stat:
     path: /etc/platform/cliproxyapi/home.env
@@ -335,7 +251,6 @@
     - name: Home's management key
       ansible.builtin.slurp:
         src: /etc/platform/cliproxyapi/.env
-      delegate_to: "{{ cliproxyapi_home }}"
       register: cliproxyapi_home_env
       no_log: true
 
@@ -348,7 +263,6 @@
         body_format: json
         body: {node_name: "{{ edge_id }}"}
         status_code: [200, 201]
-      delegate_to: "{{ cliproxyapi_home }}"
       register: cliproxyapi_enrol
       no_log: true
 

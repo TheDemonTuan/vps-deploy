@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly: the PostgreSQL leader's daily dumps and their uploads (platform/postgres/backup.sh)
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -19,7 +19,7 @@
   ansible.builtin.command: systemctl try-restart crowdsec-telegram-controller.service  # noqa: command-instead-of-module
   changed_when: true
 
-# Its loop runs the lapi.sh it started with.
-- name: Restart copy publisher
-  ansible.builtin.command: systemctl try-restart crowdsec-follow-position.service  # noqa: command-instead-of-module
+# Where it runs (every node but the LAPI node): it reads its env file at start.
+- name: Restart LAPI tunnel
+  ansible.builtin.command: systemctl try-restart crowdsec-lapi.service  # noqa: command-instead-of-module
   changed_when: true

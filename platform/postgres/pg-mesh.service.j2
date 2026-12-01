@@ -1,0 +1,22 @@
+{% set peer = hostvars[pg_mesh_peer] %}
+{% set ip = postgres_mesh[pg_mesh_peer] %}
+{% set ports = [2379, 2380] + ([5432, 8008] if pg_mesh_peer in postgres_nodes else []) %}
+[Unit]
+Description={{ peer.edge_id }}'s etcd{{ ' and PostgreSQL' if pg_mesh_peer in postgres_nodes }} at {{ ip }} over SSH (platform/postgres)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pg-mesh
+# Through sh: SELinux does not let systemd exec ssh directly. The key on {{ peer.edge_id }} only forwards
+# to its own mesh address; the host key is pinned (ansible/, hosts/*.yml). Dead in 6 s, back in 2.
+ExecStart=/bin/sh -c 'exec /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/pg_mesh_key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=2 -o ServerAliveCountMax=3 -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null{% for port in ports %} -L {{ ip }}:{{ port }}:{{ ip }}:{{ port }}{% endfor %} pg-mesh@{{ peer.edge_ip }}'
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

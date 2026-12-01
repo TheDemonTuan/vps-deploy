@@ -1,5 +1,5 @@
 # CLIProxyAPI (router-for-me/CLIProxyAPI): the client API on the nodes with `cliproxyapi: true`
-# (host_vars), a node of CLIProxyAPI Home (home/compose.yml, on cliproxyapi_home), which holds the
+# (host_vars), a node of CLIProxyAPI Home (home/compose.yml, on cliproxyapi_homes), which holds the
 # accounts, client keys and settings and picks the account of each request. Copied by the
 # cliproxyapi role to /opt/platform/cliproxyapi/ (platform/README.md "CLIProxyAPI").
 # Upgrade: the image tag and digest below, with Home's, one node at a time.

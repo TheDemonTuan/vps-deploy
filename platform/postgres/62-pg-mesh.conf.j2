@@ -1,0 +1,15 @@
+{% set me = postgres_mesh[inventory_hostname] %}
+# /etc/ssh/sshd_config.d/62-pg-mesh.conf on {{ edge_id }} (root 0600, ansible/roles/postgres).
+# The other database nodes' pg-mesh-{{ edge_id }}.service forward to this node's mesh address here: nothing else.
+Match User pg-mesh
+    AuthorizedKeysFile /etc/ssh/pg-mesh.keys
+    AllowTcpForwarding local
+    PermitOpen{% for port in [2379, 2380] + ([5432, 8008] if inventory_hostname in postgres_nodes else []) %} {{ me }}:{{ port }}{% endfor %}
+
+    PermitListen none
+    ForceCommand /sbin/nologin
+    AllowAgentForwarding no
+    AllowStreamLocalForwarding no
+    PermitTunnel no
+    PermitTTY no
+    X11Forwarding no

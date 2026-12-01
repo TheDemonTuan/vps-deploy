@@ -1,7 +1,7 @@
 # The CrowdSec controller (/opt/crowdsec-telegram-controller: Telegram bot and ban notifications,
 # Cloudflare edge list; no source repository, its releases are the source) on every node, as on
-# secrets_source. peer.sh starts it on the LAPI node only, and only while the lease confirms that
-# node (two would fight over the bot and the list), so it is not enabled at boot.
+# secrets_source. peer.sh starts it on the LAPI node only and lapi.sh stops it once the LAPI leaves
+# (two would fight over the bot and the list), so it is not enabled at boot.
 - name: Controller release on {{ secrets_source }}
   ansible.builtin.command: readlink -f /opt/crowdsec-telegram-controller/current
   delegate_to: "{{ secrets_source }}"
@@ -123,7 +123,7 @@
     - {src: /opt/crowdsec-telegram-controller/current/deploy/crowdsec-telegram-controller.service, dest: /etc/systemd/system/}
     - {src: /opt/crowdsec-telegram-controller/current/deploy/crowdsec-telegram-health.service, dest: /etc/systemd/system/}
     - {src: /opt/crowdsec-telegram-controller/current/deploy/crowdsec-telegram-health.timer, dest: /etc/systemd/system/}
-    # The controller's copy checks (it starts the path unit; replica.py runs as root).
+    # The controller's copy checks (it starts the path unit; replica.py, as root, asks Patroni).
     - {src: /opt/crowdsec-telegram-controller/current/deploy/crowdsec-telegram-replica.path, dest: /etc/systemd/system/}
     - {src: /opt/crowdsec-telegram-controller/current/deploy/crowdsec-telegram-replica.service, dest: /etc/systemd/system/}
     - src: "{{ platform_src }}/crowdsec/controller-cloudflare.conf"

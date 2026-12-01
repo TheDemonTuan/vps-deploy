@@ -67,9 +67,9 @@ crowdsec_collections:
   - crowdsecurity/sshd
   - crowdsecurity/traefik
   - crowdsecurity/whitelist-good-actors
-# The fleet's one CrowdSec LAPI (roles/crowdsec): decisions, allowlists, profiles, console. It runs
-# on the edge lease's writer (platform/crowdsec/lapi.sh); roles/crowdsec sets crowdsec_lapi_host to
-# that node's inventory name.
+# The fleet's one CrowdSec LAPI (roles/crowdsec): decisions, allowlists, profiles, console, in
+# PostgreSQL (below). It runs on the PostgreSQL leader (platform/crowdsec/lapi.sh); roles/crowdsec
+# sets crowdsec_lapi_host to that node's inventory name.
 crowdsec_hub: "{{ inventory_hostname == crowdsec_lapi_host }}"
 crowdsec_allowlists: []
 # Cloudflare's source address for every Worker's subrequests to another zone (edge-lb's health
@@ -150,13 +150,26 @@ hermes_agent_profiles: "{{ hermes_agents | rejectattr('profiles', 'defined') | m
 # containers are capped at about 4 GB in total.
 hermes_memory_max: 10
 
+# PostgreSQL (platform/postgres, platform/README.md "PostgreSQL"): Patroni keeps a leader and a
+# synchronous standby on postgres_nodes (one architecture: a physical copy needs the same), etcd on
+# postgres_etcd_nodes is its quorum (n5 the third vote). CLIProxyAPI Home's and the CrowdSec LAPI's
+# databases live there.
+postgres_nodes: [n1-oci-sin1-arm-4c24g, n2-oci-sin2-arm-4c24g]
+postgres_etcd_nodes: "{{ postgres_nodes + ['n5-nxs-nl-x86-4c12g'] }}"
+# Each node's mesh address, 127.0.45.<n> for n<n> (all of 127.0.0.0/8 is lo's): its own etcd,
+# PostgreSQL and Patroni listen there, and on the other database nodes the SSH forwards to them
+# (pg-mesh-<n>.service), so one address names one node's services everywhere. platform/crowdsec/lapi.sh,
+# platform/peer/peer.sh and platform/postgres/backup.sh derive it the same way.
+postgres_mesh: "{{ dict(groups['edge'] | zip(groups['edge'] | map('extract', hostvars, 'edge_id') | map('regex_replace', '^n', '127.0.45.'))) }}"
+
 # CLIProxyAPI (platform/cliproxyapi, platform/README.md "CLIProxyAPI") on the nodes whose host_vars
 # set `cliproxyapi: true` (cloudflare/tofu/cliproxyapi.tf lists the same nodes), each a node of the
-# one CLIProxyAPI Home on cliproxyapi_home, which holds the accounts, keys and settings. Every node
-# serves the shared hosts: API https://cpa-api.thedemontuan.dev/v1 (a client key), panel
-# https://cpa.thedemontuan.dev (Access).
+# one CLIProxyAPI Home cluster: a Home on each of cliproxyapi_homes, all on one PostgreSQL database,
+# holding the accounts, keys and settings. Home on the n-th listens on 172.31.246.1:8327+n-1 (the
+# first is the address in every enrollment). Every node serves the shared hosts: API
+# https://cpa-api.thedemontuan.dev/v1 (a client key), panel https://cpa.thedemontuan.dev (Access).
 cliproxyapi: false
-cliproxyapi_home: n1-oci-sin1-arm-4c24g
+cliproxyapi_homes: "{{ postgres_nodes }}"
 # The standalone panel served beside Home's at https://cpa.thedemontuan.dev/cpamc.html (its
 # quota page resets Codex and Claude limits): a release of router-for-me/Cli-Proxy-API-Management-Center
 # and the SHA-256 of its management.html.

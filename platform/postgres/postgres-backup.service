@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily dump of each PostgreSQL database on the leader, here and in OCI (platform/postgres/backup.sh)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/platform/postgres/backup.sh
+TimeoutStartSec=30min
+Nice=10

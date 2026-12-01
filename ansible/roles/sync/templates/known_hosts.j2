@@ -1,3 +1,4 @@
-{% for host in groups['edge'] if host != inventory_hostname %}
+{# Every node's, this one's too: a CLIProxyAPI Home tunnel may fall back to this node's own Home (HostKeyAlias). #}
+{% for host in groups['edge'] %}
 {{ hostvars[host].edge_ip }} {{ hostvars[host].ssh_host_key }}
 {% endfor %}

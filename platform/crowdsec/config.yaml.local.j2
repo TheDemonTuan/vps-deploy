@@ -1,5 +1,5 @@
 {% if crowdsec_mode == 'lapi' %}
-# The fleet's one LAPI, on the edge lease's writer (platform/crowdsec/lapi.sh installs this as
+# The fleet's one LAPI, on the PostgreSQL leader (platform/crowdsec/lapi.sh installs this as
 # /etc/crowdsec/config.yaml.local there): every node's agent and bouncers use it, the other
 # nodes through crowdsec-lapi.service (SSH), which arrives from 172.31.254.1 like local callers.
 api:
@@ -15,11 +15,21 @@ api:
     - 127.0.0.1
     - ::1
     - 172.31.254.1
+# Its database in PostgreSQL (platform/postgres), on whichever node leads: both nodes' mesh
+# addresses, the writable one taken. CrowdSec's connection string has no field for
+# target_session_attrs, so it rides on sslmode's.
 db_config:
+  type: pgx
+  host: {{ postgres_nodes | map('extract', postgres_mesh) | join(',') }}
+  port: 5432
+  user: crowdsec
+  password: {{ crowdsec_db_password }}
+  db_name: crowdsec
+  sslmode: disable target_session_attrs=read-write
+  max_open_conns: 30
   flush:
     max_age: 744h
     max_items: 20000
-  use_wal: true
 {% else %}
 # Agent only (log processor + AppSec on 172.31.254.1:7422): alerts go to the LAPI node through
 # crowdsec-lapi.service, which listens on 172.31.254.1:8080 here (platform/crowdsec/lapi.sh).

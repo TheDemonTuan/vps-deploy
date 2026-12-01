@@ -2,7 +2,7 @@
 # every CLIProxyAPI node's tunnel (cloudflare/tofu cliproxyapi.tf; the Worker edge-lb picks the node):
 # - cpa-api: the client API only (a client key on every request); the management API, the panel
 #   and /v1/tunnel (a packet relay nobody here uses) answer 403.
-# - cpa: CLIProxyAPI Home's panel and management API (the same Home from every node), and at
+# - cpa: CLIProxyAPI Home's panel and management API (any Home, one database), and at
 #   /cpamc.html the standalone panel (cliproxyapi-panel) on that same API, behind Cloudflare Access
 #   (the owner's email), then Home's management key.
 {% set api = "Host(`cpa-api.thedemontuan.dev`)" %}
@@ -49,10 +49,15 @@ http:
           path: /healthz
           interval: 10s
           timeout: 2s
-    # Home: on this node's edge-cliproxyapi gateway, or the forward to it there.
+    # Every Home: this node's on its edge-cliproxyapi gateway, the others' through the forwards to
+    # them there; one that fails its check gets no requests.
     cliproxyapi-home:
       loadBalancer:
-        servers: [{url: "http://172.31.246.1:8327"}]
+        servers: [{% for h in cliproxyapi_homes %}{url: "http://172.31.246.1:{{ 8327 + loop.index0 }}"}{{ ', ' if not loop.last }}{% endfor %}]
+        healthCheck:
+          path: /management.html
+          interval: 10s
+          timeout: 2s
     cliproxyapi-panel:
       loadBalancer:
         servers: [{url: "http://cliproxyapi-panel:8080"}]

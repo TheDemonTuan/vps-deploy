@@ -1,0 +1,239 @@
+# platform/postgres (platform/README.md "PostgreSQL"): etcd on postgres_etcd_nodes, PostgreSQL with
+# Patroni on postgres_nodes, meeting over SSH forwards between those nodes only (port 22 is all a
+# node lets in). Before crowdsec and cliproxyapi: the CrowdSec LAPI and CLIProxyAPI Home keep their
+# databases here.
+- name: Mesh user (forward-only SSH between the database nodes)
+  ansible.builtin.user:
+    name: pg-mesh
+    system: true
+    create_home: false
+    home: /
+    shell: /sbin/nologin
+
+- name: Mesh key (the other database nodes let it forward to their mesh address only)
+  ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C pg-mesh@{{ edge_id }} -f /etc/platform/pg_mesh_key
+  args:
+    creates: /etc/platform/pg_mesh_key
+
+- name: Mesh key owner
+  when: not ansible_check_mode  # the key and user exist only after a real run
+  ansible.builtin.file:
+    path: /etc/platform/pg_mesh_key
+    owner: pg-mesh
+    group: pg-mesh
+    mode: "0600"
+
+- name: The other database nodes' mesh keys
+  ansible.builtin.slurp:
+    src: /etc/platform/pg_mesh_key.pub
+  delegate_to: "{{ item }}"
+  loop: "{{ postgres_etcd_nodes | difference([inventory_hostname]) }}"
+  register: postgres_mesh_keys
+  failed_when: not ansible_check_mode and postgres_mesh_keys.content is not defined
+
+- name: Keys allowed to forward here, each only from its node's address
+  vars:
+    ports: "{{ [2379, 2380] + ([5432, 8008] if inventory_hostname in postgres_nodes else []) }}"
+    opens: "{{ ports | map('regex_replace', '^', 'permitopen=\"' ~ postgres_mesh[inventory_hostname] ~ ':') | map('regex_replace', '$', '\"') | join(',') }}"
+  ansible.builtin.copy:
+    dest: /etc/ssh/pg-mesh.keys
+    content: |
+      # ansible/roles/postgres: the other database nodes' pg-mesh-{{ edge_id }}.service keys.
+      {% for r in postgres_mesh_keys.results if r.content is defined %}
+      restrict,port-forwarding,{{ opens }},from="{{ hostvars[r.item].edge_ip }}" {{ r.content | b64decode | trim }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+  register: postgres_mesh_authorized
+
+- name: "Sshd: the pg-mesh user may only forward to this node's mesh address"
+  ansible.builtin.template:
+    src: "{{ platform_src }}/postgres/62-pg-mesh.conf.j2"
+    dest: /etc/ssh/sshd_config.d/62-pg-mesh.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: postgres_mesh_sshd
+
+# Now, not as a handler: the other nodes connect a few tasks later.
+- name: Reload sshd for them
+  when: postgres_mesh_authorized.changed or postgres_mesh_sshd.changed
+  ansible.builtin.shell: restorecon /etc/ssh/pg-mesh.keys /etc/ssh/sshd_config.d/62-pg-mesh.conf && /usr/sbin/sshd -t && systemctl reload sshd
+  changed_when: true
+
+- name: Forwards to the other database nodes
+  ansible.builtin.template:
+    src: "{{ platform_src }}/postgres/pg-mesh.service.j2"
+    dest: /etc/systemd/system/pg-mesh-{{ hostvars[pg_mesh_peer].edge_id }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ postgres_etcd_nodes | difference([inventory_hostname]) }}"
+  loop_control:
+    loop_var: pg_mesh_peer
+  register: postgres_mesh_units
+
+- name: Forwards running, at boot too
+  ansible.builtin.systemd_service:
+    name: pg-mesh-{{ hostvars[item.pg_mesh_peer].edge_id }}.service
+    enabled: true
+    state: "{{ 'restarted' if item.changed else 'started' }}"
+    daemon_reload: "{{ item.changed }}"
+  loop: "{{ postgres_mesh_units.results }}"
+  loop_control:
+    label: pg-mesh-{{ hostvars[item.pg_mesh_peer].edge_id }}.service
+  ignore_errors: "{{ ansible_check_mode }}"  # the unit files are not written in check mode
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ common + (database if inventory_hostname in postgres_nodes else []) }}"
+  vars:
+    common:
+      - {path: /opt/platform/postgres, mode: "0755"}
+      - {path: /etc/platform/postgres, mode: "0700"}
+      # etcd's uid (compose.yml.j2).
+      - {path: /var/lib/platform-etcd, owner: "10012", mode: "0700"}
+    database:
+      # The postgres image's uid.
+      - {path: /var/lib/platform-postgres, owner: "999", mode: "0700"}
+      - {path: /var/lib/platform-postgres-backups, mode: "0700"}
+
+# Made here once, never in git or on the workstation; the other database node copies them.
+- name: Credentials (made once on the first database node)
+  when: inventory_hostname == postgres_nodes[0]
+  ansible.builtin.copy:
+    content: |
+      PATRONI_SUPERUSER_USERNAME=postgres
+      PATRONI_SUPERUSER_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}
+      PATRONI_REPLICATION_USERNAME=replicator
+      PATRONI_REPLICATION_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}
+      PATRONI_RESTAPI_USERNAME=patroni
+      PATRONI_RESTAPI_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}{# ggignore: made on the node +#}
+      HOME_DB_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}
+      CROWDSEC_DB_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}
+    dest: /etc/platform/postgres/patroni.env
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+  no_log: true
+  diff: false
+  ignore_errors: "{{ ansible_check_mode }}"  # no directory yet in check mode
+
+- name: Credentials, as on the first database node
+  when: inventory_hostname in postgres_nodes[1:] and not ansible_check_mode
+  block:
+    - name: Read them there
+      ansible.builtin.slurp:
+        src: /etc/platform/postgres/patroni.env
+      delegate_to: "{{ postgres_nodes[0] }}"
+      register: postgres_credentials
+      no_log: true
+
+    - name: Write them here
+      ansible.builtin.copy:
+        content: "{{ postgres_credentials.content | b64decode }}"
+        dest: /etc/platform/postgres/patroni.env
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+
+- name: Compose file
+  ansible.builtin.template:
+    src: "{{ platform_src }}/postgres/compose.yml.j2"
+    dest: /opt/platform/postgres/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Image, Patroni settings and backups (database nodes)
+  when: inventory_hostname in postgres_nodes
+  block:
+    - name: The image's Dockerfile and the backup script
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/postgres/{{ item.name }}"
+        dest: /opt/platform/postgres/{{ item.name }}
+        owner: root
+        group: root
+        mode: "{{ item.mode | default('0644') }}"
+      loop:
+        - {name: Dockerfile}
+        - {name: backup.sh, mode: "0755"}
+
+    - name: Patroni settings
+      ansible.builtin.template:
+        src: "{{ platform_src }}/postgres/patroni.yml.j2"
+        dest: /etc/platform/postgres/patroni.yml
+        owner: root
+        group: root
+        mode: "0644"
+      register: postgres_patroni_config
+
+    - name: Backup units
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/postgres/{{ item }}"
+        dest: /etc/systemd/system/{{ item }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [postgres-backup.service, postgres-backup.timer]
+      register: postgres_backup_units
+
+    - name: Backups hourly (backup.sh acts on the leader only)
+      ansible.builtin.systemd_service:
+        name: postgres-backup.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ postgres_backup_units.changed }}"
+      ignore_errors: "{{ ansible_check_mode }}"
+
+# The image builds here when its tag is new. etcd waits for a second member before it answers:
+# run the database nodes together on a new cluster.
+- name: Containers
+  when: not ansible_check_mode
+  ansible.builtin.command: docker compose up -d
+  args:
+    chdir: /opt/platform/postgres
+  register: postgres_up
+  changed_when: postgres_up.stderr is search('Built|Creat|Recreat|Start')
+
+# Patroni rereads its file on SIGHUP (only what may change at runtime; the rest at a restart).
+- name: Patroni rereads changed settings
+  when: not ansible_check_mode and postgres_patroni_config.changed | default(false) and postgres_up.stderr is not search('Creat|Recreat')
+  ansible.builtin.command: docker kill -s HUP postgres
+  changed_when: true
+
+- name: Patroni answers (PostgreSQL runs here, leader or standby)
+  when: inventory_hostname in postgres_nodes and not ansible_check_mode
+  ansible.builtin.uri:
+    url: http://{{ postgres_mesh[inventory_hostname] }}:8008/health
+  register: postgres_health
+  until: postgres_health.status == 200
+  retries: 60
+  delay: 10
+
+# On the leader, whichever node holds it. Passwords from patroni.env, inside the container only.
+- name: Each app's role and database
+  when: inventory_hostname == postgres_nodes[0] and not ansible_check_mode
+  ansible.builtin.shell: |
+    docker exec -i -e DB={{ item.name }} -e PW={{ item.password }} postgres sh -c '
+      PGPASSWORD=$PATRONI_SUPERUSER_PASSWORD exec psql -AtX -v ON_ERROR_STOP=1 -v name="$DB" -v pw="$(printenv "$PW")" \
+        "host={{ postgres_nodes | map('extract', postgres_mesh) | join(',') }} dbname=postgres user=postgres target_session_attrs=read-write"' <<'SQL'
+    SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'name', :'pw') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'name') \gexec
+    SELECT format('CREATE DATABASE %I OWNER %I', :'name', :'name') WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'name') \gexec
+    SQL
+  loop:
+    - {name: home, password: HOME_DB_PASSWORD}
+    - {name: crowdsec, password: CROWDSEC_DB_PASSWORD}
+  loop_control:
+    label: "{{ item.name }}"
+  register: postgres_apps
+  changed_when: postgres_apps.stdout is search('CREATE')

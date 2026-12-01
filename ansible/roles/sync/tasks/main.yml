@@ -1,5 +1,5 @@
 # platform/sync: every node serves /srv/platform-sync read-only over SFTP to the other nodes, and
-# reads the writer's copies from it through relay.sh (the Litestream followers' local mirrors).
+# reads the writer's copy from it through relay.sh (the Litestream follower's local mirror).
 # Each node's client key is generated here;
 # the other nodes' keys and host keys are read over the pinned SSH session of this play.
 - name: SFTP-only user
@@ -10,8 +10,8 @@
     home: /srv/platform-sync
     shell: /sbin/nologin
 
-# Before crowdsec: lapi.sh starts the crowdsec relay there. The relays run as uid 1000.
-- name: Sync directories (the chroot must be root-owned; Litestream's replica volume and the relays' mirrors are uid 1000's)
+# The relay runs as uid 1000.
+- name: Sync directories (the chroot must be root-owned; Litestream's replica volume and the relay's mirror are uid 1000's)
   ansible.builtin.file:
     path: "{{ item.path }}"
     state: directory
@@ -25,7 +25,6 @@
     - {path: /opt/platform/sync}
     - {path: /var/lib/platform-relay}
     - {path: /var/lib/platform-relay/mc-hub-api, owner: "1000", mode: "0750"}
-    - {path: /var/lib/platform-relay/crowdsec, owner: "1000", mode: "0750"}
   notify: Restore SELinux contexts
 
 - name: Relay (run by the followers' rclone containers)
