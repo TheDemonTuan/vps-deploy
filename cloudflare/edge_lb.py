@@ -579,6 +579,42 @@ def rollback(client, script, version=None):
             'note': 'main still holds what was rolled back: revert it before the next push to main, or that push delivers it again'}
 
 
+def unroute(client, script):
+    """Every host of `script` back on edge-lb, then their check. Only while edge-lb serves its version from
+    before the split (one Worker for every host): its bindings have LIVE_ZONES and no DEPLOY_DIGEST,
+    which every split edge-lb version has. A later edge-lb would pass those hosts by (no Worker)."""
+    wanted = routes(plan())
+    zone_ids = zones(client, set(wanted))
+    path = script_path(client, SCRIPT)
+    serving = result(client, 'GET', path + '/deployments')['deployments'][0]['versions']
+    version = serving[0]['version_id'] if len(serving) == 1 else 'two versions at once'
+    found = result(client, 'GET', path + '/versions/' + version).get('resources', {}).get('bindings') if len(serving) == 1 else None
+    names = {binding.get('name') for binding in found} if isinstance(found, list) else set()
+    if 'LIVE_ZONES' not in names or DIGEST in names:
+        raise Failure('EDGE_UNROUTE_REFUSED: edge-lb serves ' + version + ', not its version from before the split, so it would not serve ' +
+                      script + "'s hosts. Return edge-lb to that version first (operation=rollback worker=edge-lb, with its version id if it "
+                      "is not the one before), or fix " + script + ' and run operation=apply worker=' + script)
+    changes = []
+    for zone, patterns in wanted.items():
+        listing = '/zones/' + zone_ids[zone] + '/workers/routes'
+        changes += [('PUT', listing + '/' + route['id'], {'pattern': route['pattern'], 'request_limit_fail_open': True, 'script': SCRIPT}, script)
+                    for route in inventory_list(client.get(listing)) if route.get('script') == script and patterns.get(route['pattern']) == script]
+    if not changes:
+        raise Failure('EDGE_NOTHING_TO_UNROUTE:' + script + ' holds none of its routes')
+    applied = []
+    try:
+        for change in changes:
+            client.request('PUT', change[1], change[2])
+            applied.append(change)
+        # By status: edge-lb's version from before the split stamps nothing.
+        smoke(script, None)
+    except Failure as error:
+        failed = revert(client, applied)
+        raise Failure(str(error) + ('; routes NOT restored: ' + ', '.join(failed) if failed else '; routes restored')) from None
+    return {'operation': 'unroute', 'worker': script, 'edge_lb_version': version, 'routes': [change[2]['pattern'] for change in changes],
+            'note': 'a push to main or apply moves them again: fix ' + script + ', then run operation=apply worker=' + script}
+
+
 def offline(base):
     """Which Workers a change uploads, from two checkouts alone (no Cloudflare): each Worker's digest
     here and at `base`. Zone ids (LIVE_ZONES) and migrations are left out: apply sees those."""
@@ -615,8 +651,9 @@ def stats(client):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--operation', choices=('render', 'plan', 'survey', 'apply', 'rollback', 'stats'), required=True)
-    parser.add_argument('--worker', choices=tuple(WORKERS), help='apply: only this Worker and its hosts; rollback: which Worker')
+    parser.add_argument('--operation', choices=('render', 'plan', 'survey', 'apply', 'rollback', 'unroute', 'stats'), required=True)
+    parser.add_argument('--worker', choices=tuple(WORKERS),
+                        help='apply: only this Worker and its hosts; rollback: which Worker; unroute: whose hosts go back to edge-lb')
     parser.add_argument('--version', help='rollback: this version id (default: the one it served before)')
     parser.add_argument('--force', action='store_true', help='apply --worker: deliver it even when unchanged')
     parser.add_argument('--strict', action='store_true', help='survey: fail on any drift')
@@ -624,7 +661,8 @@ def main():
     parser.add_argument('--base', type=Path, help='plan: the checkout to compare with (no Cloudflare access)')
     args = parser.parse_args()
     operation = args.operation
-    if ((args.worker and operation not in ('apply', 'rollback')) or (operation == 'rollback' and not args.worker)
+    if ((args.worker and operation not in ('apply', 'rollback', 'unroute')) or (operation in ('rollback', 'unroute') and not args.worker)
+            or (operation == 'unroute' and args.worker == SCRIPT)
             or (args.version and operation != 'rollback') or (args.force and not (operation == 'apply' and args.worker))
             or (args.strict and operation != 'survey') or (args.steady and (operation != 'apply' or args.worker))
             or ((args.base is None) == (operation == 'plan'))):
@@ -642,6 +680,8 @@ def main():
         value = stats(client)
     elif operation == 'rollback':
         value = rollback(client, args.worker, args.version)
+    elif operation == 'unroute':
+        value = unroute(client, args.worker)
     else:
         value = run(client, operation, args.worker, args.force, args.strict, args.steady)
     print(json.dumps(value, sort_keys=True))

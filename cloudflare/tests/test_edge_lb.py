@@ -34,15 +34,15 @@ class Cloudflare:
         self.queue, self.consumer = queue, consumer
         self.events, self.uploads = [], 0
 
-    def script(self, name, version, digest=None, source='api', migration_tag=None, secrets=(), schedules=()):
-        self.scripts[name] = {'deployments': [[(version, 100)]], 'versions': [{'id': version, 'source': source, 'digest': digest}],
+    def script(self, name, version, digest=None, source='api', migration_tag=None, secrets=(), schedules=(), names=()):
+        self.scripts[name] = {'deployments': [[(version, 100)]], 'versions': [{'id': version, 'source': source, 'digest': digest, 'names': list(names)}],
                               'migration_tag': migration_tag, 'secrets': set(secrets), 'schedules': list(schedules)}
 
     def send_worker(self, client, method, path, metadata, files):
         name = path.split('/workers/scripts/')[1].split('/')[0]
         self.uploads += 1
         text = next((b['text'] for b in metadata['bindings'] if b.get('name') == edge_lb.DIGEST), None)
-        version = {'id': name + '-' + str(self.uploads), 'source': 'api', 'digest': text}
+        version = {'id': name + '-' + str(self.uploads), 'source': 'api', 'digest': text, 'names': [b['name'] for b in metadata['bindings']]}
         script = self.scripts.setdefault(name, {'deployments': [], 'versions': [], 'migration_tag': None, 'secrets': set(), 'schedules': []})
         script['versions'].insert(0, version)
         if method == 'PUT':
@@ -91,6 +91,9 @@ class Cloudflare:
                 value = {'deployments': [{'versions': [{'version_id': v, 'percentage': p} for v, p in d]} for d in script['deployments']]}
             elif rest == 'versions':
                 value = {'items': [{'id': v['id'], 'metadata': {'source': v['source']}} for v in script['versions']]}
+            elif rest.startswith('versions/'):
+                version = next(v for v in script['versions'] if v['id'] == rest[len('versions/'):])
+                value = {'id': version['id'], 'resources': {'bindings': [{'name': n} for n in version['names']]}}
             elif rest == 'settings':
                 newest = script['versions'][0]
                 value = {'bindings': [{'type': 'plain_text', 'name': edge_lb.DIGEST, 'text': newest['digest']}] if newest['digest'] else []}
@@ -106,6 +109,8 @@ class Cloudflare:
 
 
 TAGS = {'edge-lb': 'v2', 'edge-lb-live': 'v1', 'edge-lb-cpa': None}
+# Binding names of edge-lb's version from before the split (one Worker for every host).
+MONOLITH = ['MEDIA', 'METRICS', 'WRITE_LIMIT', 'LIVE', 'LIVE_ZONES', 'LEASE', 'WRITES']
 
 
 def settled():
@@ -113,8 +118,10 @@ def settled():
     edge = edge_lb.plan()
     cf = Cloudflare(routes=edge_lb.routes(edge)['thedemontuan.dev'])
     for script, tag in TAGS.items():
-        cf.script(script, script + '-v0', digest=edge_lb.digest(edge_lb.bindings(edge, tag, ['z'], script), edge_lb.parts(edge, script)),
-                  migration_tag=tag, secrets=edge_lb.SECRETS[script], schedules=[] if script == 'edge-lb-cpa' else [edge_lb.CRON])
+        metadata = edge_lb.bindings(edge, tag, ['z'], script)
+        cf.script(script, script + '-v0', digest=edge_lb.digest(metadata, edge_lb.parts(edge, script)), migration_tag=tag,
+                  secrets=edge_lb.SECRETS[script], schedules=[] if script == 'edge-lb-cpa' else [edge_lb.CRON],
+                  names=[b['name'] for b in metadata['bindings']] + [edge_lb.DIGEST])
     return cf
 
 
@@ -122,7 +129,7 @@ def before_rollout():
     """Cloudflare today: one edge-lb (uploaded before digests existed) on every host."""
     edge = edge_lb.plan()
     cf = Cloudflare(routes={host + '/*': 'edge-lb' for host in [*edge['worker']['sites'], edge_lb.LIVE['host']]})
-    cf.script('edge-lb', 'old', migration_tag='v2', secrets=edge_lb.SECRETS['edge-lb'], schedules=[edge_lb.CRON])
+    cf.script('edge-lb', 'old', migration_tag='v2', secrets=edge_lb.SECRETS['edge-lb'], schedules=[edge_lb.CRON], names=MONOLITH)
     return cf
 
 
@@ -519,6 +526,41 @@ class EdgeLb(unittest.TestCase):
             self.apply(cf, worker='edge-lb-cpa')
         self.assertFalse(any(t.startswith(('put ', 'version ')) for t in trace(cf)))
 
+    def test_unroute_hands_a_workers_hosts_back_to_edge_lb_only_while_edge_lb_still_serves_them(self):
+        cf = before_rollout()
+        self.apply(cf, worker='edge-lb-cpa')
+        cf.events.clear()
+        summary = edge_lb.unroute(cf, 'edge-lb-cpa')
+        self.assertEqual((sorted(summary['routes']), summary['edge_lb_version']), (['cpa-api.thedemontuan.dev/*', 'cpa.thedemontuan.dev/*'], 'old'))
+        self.assertEqual([cf.routes['cpa.thedemontuan.dev/*'], cf.routes['cpa-api.thedemontuan.dev/*']], ['edge-lb', 'edge-lb'])
+        # Its hosts checked through edge-lb, whose version from before the split stamps nothing: by status.
+        self.assertEqual(cf.events[-1], ('smoke', 'edge-lb-cpa', None))
+        with self.assertRaisesRegex(Failure, 'worker=edge-lb-cpa'):
+            self.apply(cf, steady=True)
+        with self.assertRaisesRegex(Failure, 'EDGE_NOTHING_TO_UNROUTE:edge-lb-cpa'):
+            edge_lb.unroute(cf, 'edge-lb-cpa')
+
+        # edge-lb's split version does not serve the live map any more: refused, nothing written.
+        cf = settled()
+        with self.assertRaisesRegex(Failure, 'EDGE_UNROUTE_REFUSED: edge-lb serves edge-lb-v0, .*operation=rollback worker=edge-lb'):
+            edge_lb.unroute(cf, 'edge-lb-live')
+        self.assertEqual(cf.events, [])
+        # Rolled back to its version from before the split, it serves them again.
+        cf.scripts['edge-lb']['versions'].append({'id': 'old', 'source': 'api', 'digest': None, 'names': MONOLITH})
+        cf.scripts['edge-lb']['deployments'].insert(0, [('old', 100)])
+        self.smokes(cf)
+        edge_lb.unroute(cf, 'edge-lb-live')
+        self.assertEqual((cf.routes['live.thedemontuan.dev/*'], cf.routes['live.thedemontuan.dev/ingest/*']), ('edge-lb', 'edge-lb'))
+
+        # A failed check leaves the routes as they were.
+        cf = settled()
+        cf.scripts['edge-lb']['versions'].append({'id': 'old', 'source': 'api', 'digest': None, 'names': MONOLITH})
+        cf.scripts['edge-lb']['deployments'].insert(0, [('old', 100)])
+        self.smokes(cf, failing={'edge-lb-cpa'})
+        with self.assertRaisesRegex(Failure, 'EDGE_SMOKE_FAILED:edge-lb-cpa.*routes restored'):
+            edge_lb.unroute(cf, 'edge-lb-cpa')
+        self.assertEqual(cf.routes['cpa.thedemontuan.dev/*'], 'edge-lb-cpa')
+
     def test_rollback_returns_to_the_previous_single_version(self):
         cf = settled()
         cf.scripts['edge-lb']['deployments'][:0] = [[('v3', 100)], [('edge-lb-v0', 100), ('v3', 0)]]
@@ -551,7 +593,8 @@ class EdgeLb(unittest.TestCase):
     def test_the_command_line_refuses_options_that_do_not_fit_and_plans_offline(self):
         self.addCleanup(setattr, sys, 'argv', sys.argv)
         for argv in (['rollback'], ['survey', '--worker', 'edge-lb'], ['apply', '--steady', '--worker', 'edge-lb'], ['apply', '--force'],
-                     ['plan'], ['survey', '--base', '.'], ['rollback', '--worker', 'edge-lb', '--version', 'x'], ['apply', '--strict']):
+                     ['plan'], ['survey', '--base', '.'], ['rollback', '--worker', 'edge-lb', '--version', 'x'], ['apply', '--strict'],
+                     ['unroute'], ['unroute', '--worker', 'edge-lb']):
             sys.argv = ['edge_lb.py', '--operation', *argv]
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 edge_lb.main()
