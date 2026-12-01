@@ -102,7 +102,11 @@ def plan(root=ROOT):
                 raise Failure('EDGE_NODE_REQUIRED:cliproxyapi@' + path.stem)
             cpa.append(node(record))
     if cpa:
-        rules['cliproxyapi'] = {'any_node': True}
+        # The database nodes (ansible group_vars postgres_nodes) take CLIProxyAPI clients only while
+        # the others fail: losing one then cuts no client's stream (Home and PostgreSQL fail over).
+        databases = parse_yaml((root / 'ansible/group_vars/edge.yml').read_bytes()).get('postgres_nodes', [])
+        last = [hosts[name]['edge']['id'] for name in databases if 'edge' in hosts.get(name, {}) and hosts[name]['edge']['id'] in cpa]
+        rules['cliproxyapi'] = {'any_node': True, 'last': last}
         for site in CLIPROXYAPI_SITES:
             sites[site] = {'zone': 'thedemontuan.dev', 'primary': cpa[0], 'nodes': cpa, 'rules': 'cliproxyapi', 'lease': None}
             for node_id in cpa:
