@@ -341,7 +341,7 @@ Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live
   redirect, `/api/`, the writer's paths or a signed-in admin), with `request.cf`'s city, coordinates
   and network and the node that served it (none: the edge cache). Each isolate posts them once a
   second: 20 in full, the rest merged per country, node and outcome with their count.
-  Crawlers (by user agent) show on the map but count in no total. The site's speculation rules
+  Crawlers (by user agent) and other Workers' `fetch()` (`CF-Worker`) show on the map but count in no total. The site's speculation rules
   prefetch a link on hover: that prefetch is the view (a click on it sends nothing more), so a
   hover without a click counts too.
 - **CrowdSec**: the LAPI's profiles notify `http_livemap` on every ban (ssh-bf, http-*, …) and

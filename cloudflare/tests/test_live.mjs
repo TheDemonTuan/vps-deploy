@@ -91,8 +91,11 @@ test("a reader's page load becomes one visit; assets, redirects, admin pages, se
   visit(page('/', { cookie: '__Host-mch_session=x' }), new URL('https://thedemontuan.dev/'), site, env, c, { node: NODE, outcome: 'origin' }, 200);
   visit(page('/posts/gojo'), new URL('https://thedemontuan.dev/posts/gojo'), site, env, c, { node: NODE, outcome: 'origin' }, 301);
   visit(page('/missing'), new URL('https://thedemontuan.dev/missing'), site, env, c, { node: NODE, outcome: 'origin' }, 404);
+  visit(page('/', { 'cf-worker': 'example.com' }), new URL('https://thedemontuan.dev/'), site, env, c, { node: NODE, outcome: 'hit' }, 200);
   await c.settle();
   assert.equal(posted.length, 1);
+  // Another zone's Worker fetching the page: on the map as a machine, in no reader total.
+  assert.equal(posted[0].body[1].bot, 1);
   assert.deepEqual(posted[0].body[0], { t: posted[0].body[0].t, k: 'v', ip: '198.51.100.7', cc: 'VN', city: 'Hanoi', org: 'Viettel', node: NODE, out: 'origin',
     host: 'thedemontuan.dev', path: '/posts/gojo/', ua: 'Mozilla/5.0', la: 21.0285, lo: 105.8542, asn: 7552 });
 });

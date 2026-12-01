@@ -45,8 +45,11 @@ export function visit(request, url, site, env, ctx, meta, status) {
     rules.primary_cookies.some((name) => cookie.includes(name + "="))) return;
   const cf = request.cf ?? {};
   const ua = request.headers.get("user-agent") || "";
+  // A Worker's fetch() (CF-Worker: its zone) is a machine, and its cf.country is the Cloudflare
+  // location it ran in, not a reader's.
   const event = clean({ t: Date.now(), k: "v", ip: request.headers.get("cf-connecting-ip"), cc: cf.country, city: cf.city, la: cf.latitude, lo: cf.longitude,
-    asn: cf.asn, org: cf.asOrganization, node: meta.node, out: meta.outcome, host: url.hostname, path: url.pathname, ua, bot: BOT.test(ua) || !ua });
+    asn: cf.asn, org: cf.asOrganization, node: meta.node, out: meta.outcome, host: url.hostname, path: url.pathname, ua,
+    bot: BOT.test(ua) || !ua || request.headers.has("cf-worker") });
   if (!visits) {
     const batch = (visits = { list: [], merged: new Map() });
     ctx.waitUntil(new Promise((done) => setTimeout(done, 1000)).then(() => {
