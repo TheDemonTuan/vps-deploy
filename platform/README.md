@@ -776,14 +776,13 @@ request. Each node serves the client API itself, with every account; nothing is 
 | <https://cpa.thedemontuan.dev/management.html> | Home's panel (and `/cpamc.html`) | Access (the owner's email), then the management key |
 
 - **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb`
-  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: always the same one for the same
-  client key, by weight (rendezvous hashing; the address without a key), so a client stays on one
-  node, even on two lines. Location is left out (the hop that counts is the node's to the
-  providers), and the database nodes (`postgres_nodes`: n1, n2, the rule's `last`) take clients
-  only while n3–n5 fail: a stream dies with the node serving it, so losing a database node cuts
-  no client's stream. Only while that node fails before answering (no connection, a gateway's
-  502/503/504/52x) does a request, body and all, go to the next, and the node is tried last for
-  30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. While
+  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: the client's nearest ones, then
+  always the same one of those for the same client key (rendezvous hashing; the address without a
+  key), so a client stays on one node, even on two lines. A stream dies with the node serving it;
+  only that node's clients move, at their next request. Only while that node fails before
+  answering (no connection, a gateway's 502/503/504/52x) does a request, body and all, go to the
+  next, nearest first, and the node is tried last for 30 s; a `524` (the node took the request,
+  Cloudflare stopped waiting) is never sent again. While
   every node fails before answering (both Homes without their database, say), the request waits
   5 s and goes round again, for up to 2 min: the client sees a slow answer, not an error (5 s
   apart keeps a client's waiting requests under Traefik's `public-api-rate-limit`). A 5xx in JSON

@@ -151,7 +151,7 @@ export default {
 async function route(request, url, site, env, ctx, meta) {
   const rules = config.rules[site.rules];
   const client = request.headers.get("cf-connecting-ip") || "";
-  if (rules.any_node) return anyNode(request, site, rules, client, meta);
+  if (rules.any_node) return anyNode(request, site, client, meta);
   const leaseCall = LEASE_PATH.exec(url.pathname);
   if (leaseCall) return nodeLease(request, leaseCall[1], client, env);
   if (url.pathname === "/api/_replication") return new Response("Not Found", { status: 404 });
@@ -316,19 +316,20 @@ async function route(request, url, site, env, ctx, meta) {
 // only while that node fails before answering (no connection, a gateway's 502/503/504/52x), its
 // body sent again; the account (and the provider's prompt cache) stays Home's choice either way. No
 // header deadline: a model may think for minutes. A 524 is never resent: that node took the request.
-// The nodes in rules.last (the database nodes) take clients only while the others fail, so losing
-// one cuts no stream. Location is left out: the hop that counts is the node's to the providers.
+// Nearest first, as for reads (pickOrder): a stream dies with the node serving it, and only that
+// node's clients move, at their next request.
 // While every node fails before answering (a PostgreSQL failover leaves both Homes without their
 // database for about a minute: CLIProxyAPI then answers 503 with no body, Traefik and the tunnel their own pages),
 // the request waits and goes round again: the client sees a slow answer, not an error. An error
 // in JSON is CLIProxyAPI's own answer (no account for that model, say): the client gets it at once.
-async function anyNode(request, site, rules, client, meta) {
+async function anyNode(request, site, client, meta) {
   const body = SAFE.has(request.method) ? null : await request.arrayBuffer();
+  const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
   const who = request.headers.get("authorization") || request.headers.get("x-api-key") || request.headers.get("x-goog-api-key") || client;
   const until = Date.now() + timing.holdMs;
   for (;;) {
     let failed, answer;
-    for (const node of pickOrder(site.nodes, who, Date.now(), [], {}, null, rules.last)) {
+    for (const node of pickOrder(site.nodes, who, Date.now(), [], {}, at.every(Number.isFinite) ? at : null)) {
       if (failed instanceof Response && failed !== answer) await failed.body?.cancel();
       try {
         const response = await send(body === null ? request : new Request(request, { body }), node, site);
@@ -386,17 +387,16 @@ function needsPrimary(request, url, rules) {
 // requests (not a share) and its reads come from one replica; nodes get clients in proportion to
 // weight (times the lease's load factor, so a busy node sheds only part of its clients), and a
 // node leaving moves only its own clients. Nodes marked down (here, or by the cron's checks) go
-// last, after the `last` ones (taken only while the others fail); weight 0 is a fallback too
-// (retries only).
+// last; weight 0 is a fallback too (retries only).
 const NEAR_KM = 2_000;
-export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null, last = []) {
+export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null) {
   const isDown = (n) => downUntil.get(n) > now || down.includes(n);
   const km = (n) => (where && config.nodes[n].location ? distance(where, config.nodes[n].location) : 0);
   const nearest = Math.min(...nodes.filter((n) => config.nodes[n].weight > 0 && !isDown(n)).map(km));
   const score = (n) => (config.nodes[n].weight > 0 && !(km(n) > nearest + NEAR_KM) ? (-config.nodes[n].weight * (load?.[n] ?? 1)) / Math.log(unit(n + "|" + client)) : 0);
   return nodes
-    .map((n) => [n, score(n), isDown(n), km(n), last.includes(n)])
-    .sort((a, b) => a[2] - b[2] || a[4] - b[4] || b[1] - a[1] || a[3] - b[3])
+    .map((n) => [n, score(n), isDown(n), km(n)])
+    .sort((a, b) => a[2] - b[2] || b[1] - a[1] || a[3] - b[3])
     .map(([n]) => n);
 }
 
