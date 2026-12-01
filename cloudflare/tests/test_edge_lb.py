@@ -410,15 +410,13 @@ class EdgeLb(unittest.TestCase):
         self.owner_sets_secret(cf, 'edge-lb-live', 'LIVE_ANALYTICS_TOKEN')
         cf.events.clear()
         summary = self.apply(cf)
-        self.assertEqual(trace(cf)[2:], [
+        self.assertEqual(trace(cf), [
             'version edge-lb-live', 'deploy edge-lb-live 100',
             'POST live.thedemontuan.dev/ingest/* edge-lb', 'PUT cpa-api.thedemontuan.dev/* edge-lb-cpa',
             'PUT live.thedemontuan.dev/* edge-lb-live', 'PUT cpa.thedemontuan.dev/* edge-lb-cpa',
             'smoke edge-lb-cpa', 'smoke edge-lb-live',
             'version edge-lb', 'deploy edge-lb 100,0', 'smoke edge-lb', 'deploy edge-lb 100',
             'schedules edge-lb-live * * * * *'])
-        # First the write-permission check: identical schedules and an identical route.
-        self.assertEqual(trace(cf)[:2], ['schedules edge-lb * * * * *', 'PUT api.thedemontuan.dev/* edge-lb'])
         self.assertEqual(cf.routes, edge_lb.routes(edge_lb.plan())['thedemontuan.dev'])
         self.assertEqual(summary['delivered']['edge-lb'], {'version': 'edge-lb-4', 'previous': 'old', 'via': 'versions'})
         cf.events.clear()
@@ -488,8 +486,7 @@ class EdgeLb(unittest.TestCase):
         cf = settled()
         cf.scripts['edge-lb-cpa']['versions'][0]['digest'] = 'older'
         self.apply(cf, steady=True)
-        self.assertEqual([t for t in trace(cf) if not t.startswith(('schedules edge-lb ', 'PUT api.thedemontuan'))],
-                         ['version edge-lb-cpa', 'deploy edge-lb-cpa 100,0', 'smoke edge-lb-cpa', 'deploy edge-lb-cpa 100'])
+        self.assertEqual(trace(cf), ['version edge-lb-cpa', 'deploy edge-lb-cpa 100,0', 'smoke edge-lb-cpa', 'deploy edge-lb-cpa 100'])
         for setup, reason in ((lambda c: c.routes.pop('cpa.thedemontuan.dev/*'), 'route cpa.thedemontuan.dev'),
                               (lambda c: c.scripts.pop('edge-lb-live'), 'new Worker edge-lb-live'),
                               (lambda c: c.scripts['edge-lb-live']['secrets'].clear(), 'secrets'),
@@ -513,7 +510,7 @@ class EdgeLb(unittest.TestCase):
             self.apply(cf, steady=True)
         self.assertEqual(cf.events, [])
 
-    def test_preflight_needs_write_permission_before_any_change(self):
+    def test_a_token_without_route_rights_moves_no_route_and_names_the_permission(self):
         cf = before_rollout()
         respond = cf._response
 
@@ -524,7 +521,48 @@ class EdgeLb(unittest.TestCase):
         cf._response = refuse_route_writes
         with self.assertRaisesRegex(Failure, 'required permission: Workers Routes: Edit'):
             self.apply(cf, worker='edge-lb-cpa')
-        self.assertFalse(any(t.startswith(('put ', 'version ')) for t in trace(cf)))
+        self.assertTrue(all(script == 'edge-lb' for script in cf.routes.values()))
+        # No write that only tests a permission: the new Worker (no traffic yet) is the only change.
+        self.assertEqual(trace(cf), ['put edge-lb-cpa'])
+
+    def test_a_delivered_worker_missing_a_secret_is_not_delivered(self):
+        cf = settled()
+        cf.scripts['edge-lb']['versions'][0]['digest'] = 'older'
+        cf.scripts['edge-lb']['secrets'].discard('REPLAY_KEY')
+        with self.assertRaisesRegex(Failure, 'EDGE_SECRETS_MISSING:edge-lb:REPLAY_KEY'):
+            self.apply(cf, worker='edge-lb')
+        self.assertEqual(cf.events, [])
+        with self.assertRaisesRegex(Failure, r'EDGE_NEEDS_ROLLOUT: secrets edge-lb:REPLAY_KEY\. Next: set these secrets on edge-lb in the dashboard: '
+                                             r'REPLAY_KEY; then run the edge-lb workflow \(workflow_dispatch\) on main with operation=apply worker=edge-lb\.$'):
+            self.apply(cf, steady=True)
+        self.assertEqual(cf.events, [])
+
+    def test_a_refused_two_version_deployment_names_the_direct_dispatch_and_direct_goes_through_a_check(self):
+        cf = settled()
+        cf.scripts['edge-lb']['versions'][0]['digest'] = 'older'
+        respond = cf._response
+
+        def refuse_splits(method, path, body):
+            if method == 'POST' and path.endswith('/deployments') and len(body['versions']) > 1:
+                cf.events.append((method, path, copy.deepcopy(body)))
+                raise Failure('Cloudflare POST ' + path + ' HTTP 400; error_codes=[10211]')
+            return respond(method, path, body)
+        cf._response = refuse_splits
+        with self.assertRaisesRegex(Failure, r'EDGE_SMOKE_DEPLOYMENT_REFUSED:edge-lb: .*run the edge-lb workflow \(workflow_dispatch\) on main '
+                                             r'with operation=apply worker=edge-lb direct=true'):
+            self.apply(cf, steady=True)
+        self.assertEqual(cf.scripts['edge-lb']['deployments'][0], [('edge-lb-v0', 100)])
+        cf.events.clear()
+        self.apply(cf, worker='edge-lb', direct=True)
+        self.assertEqual([t for t in trace(cf) if t.split(' ')[0] in ('version', 'deploy', 'smoke')],
+                         ['version edge-lb', 'deploy edge-lb 100,0', 'deploy edge-lb 100', 'smoke edge-lb'])
+        # A failed check gives all traffic back to the previous version at once.
+        cf.scripts['edge-lb']['versions'][0]['digest'] = 'older'
+        cf.events.clear()
+        with self.assertRaisesRegex(Failure, 'EDGE_SMOKE_FAILED:edge-lb'):
+            self.apply(cf, failing={'edge-lb'}, worker='edge-lb', direct=True)
+        self.assertEqual([t for t in trace(cf) if t.startswith('deploy')], ['deploy edge-lb 100,0', 'deploy edge-lb 100', 'deploy edge-lb 100'])
+        self.assertEqual(cf.scripts['edge-lb']['deployments'][0], [('edge-lb-2', 100)])
 
     def test_unroute_hands_a_workers_hosts_back_to_edge_lb_only_while_edge_lb_still_serves_them(self):
         cf = before_rollout()
@@ -594,7 +632,8 @@ class EdgeLb(unittest.TestCase):
         self.addCleanup(setattr, sys, 'argv', sys.argv)
         for argv in (['rollback'], ['survey', '--worker', 'edge-lb'], ['apply', '--steady', '--worker', 'edge-lb'], ['apply', '--force'],
                      ['plan'], ['survey', '--base', '.'], ['rollback', '--worker', 'edge-lb', '--version', 'x'], ['apply', '--strict'],
-                     ['unroute'], ['unroute', '--worker', 'edge-lb']):
+                     ['unroute'], ['unroute', '--worker', 'edge-lb'], ['apply', '--direct'], ['apply', '--steady', '--direct'],
+                     ['survey', '--direct']):
             sys.argv = ['edge_lb.py', '--operation', *argv]
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 edge_lb.main()

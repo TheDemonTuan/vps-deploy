@@ -388,9 +388,11 @@ def smoke(script, version):
             time.sleep(2)
 
 
-def deliver(client, script, metadata, files, state, routed):
+def deliver(client, script, metadata, files, state, routed, direct=False):
     """One Worker's upload. Routed: a version at 0% beside the serving one, smoke-checked through the
-    version override, then all traffic (or back to the old one). Unrouted: straight to all traffic."""
+    version override, then all traffic (or back to the old one). Unrouted: straight to all traffic.
+    direct: if Cloudflare refuses the two-version deployment, all traffic at once, then checked,
+    and the previous version back at once if the check fails."""
     path = script_path(client, script)
     previous = state and state['version']
     if state is None or 'migrations' in metadata:
@@ -407,8 +409,18 @@ def deliver(client, script, metadata, files, state, routed):
     try:
         deploy(client, script, [(previous, 100), (new, SMOKE_PERCENT)])
     except Failure as error:
-        raise Failure('EDGE_SMOKE_DEPLOYMENT_REFUSED:' + script + ': ' + str(error) + ' (SMOKE_PERCENT ' + str(SMOKE_PERCENT) +
-                      '; the API reference lists 0.01 as the least share)') from None
+        if not direct:
+            raise Failure('EDGE_SMOKE_DEPLOYMENT_REFUSED:' + script + ': ' + str(error) + ' (SMOKE_PERCENT ' + str(SMOKE_PERCENT) +
+                          '; the API reference lists 0.01 as the least share). Nothing changed. To deliver it without the 0% stage: '
+                          'run the edge-lb workflow (workflow_dispatch) on main with operation=apply worker=' + script + ' direct=true '
+                          '(all traffic at once, then checked; the previous version back at once if the check fails)') from None
+        deploy(client, script, [(new, 100)])
+        try:
+            smoke(script, new)
+        except Failure:
+            deploy(client, script, [(previous, 100)])
+            raise
+        return {'version': new, 'previous': previous, 'via': 'direct'}
     try:
         smoke(script, new)
     except Failure:
@@ -418,22 +430,7 @@ def deliver(client, script, metadata, files, state, routed):
     return {'version': new, 'previous': previous, 'via': 'versions'}
 
 
-def preflight(client, crons, zone_ids, wanted):
-    """Write permissions before any change, with writes that leave everything as it is: edge-lb's
-    cron triggers as they are (Workers Scripts: Edit) and one of our routes as it is (Workers Routes: Edit)."""
-    if crons is not None:
-        result(client, 'PUT', script_path(client, SCRIPT) + '/schedules', [{'cron': cron} for cron in crons])
-    for zone in wanted:
-        path = '/zones/' + zone_ids[zone] + '/workers/routes'
-        ours = sorted((r for r in inventory_list(client.get(path)) if r.get('script') in WORKERS), key=lambda r: r['pattern'])
-        if ours:
-            route = ours[0]
-            client.request('PUT', path + '/' + route['id'], {'pattern': route['pattern'], 'script': route['script'],
-                                                             'request_limit_fail_open': route.get('request_limit_fail_open', True)})
-            return
-
-
-def run(client, operation, worker=None, force=False, strict=False, steady=False):
+def run(client, operation, worker=None, force=False, strict=False, steady=False, direct=False):
     """survey: what apply would do. apply: deliver each Worker whose contents changed, move routes to
     their Worker; with `worker`, only that Worker and its hosts; `steady` (push to main): only
     changed Workers that already serve, anything a rollout does (Worker, route, secret, migration,
@@ -515,19 +512,25 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False)
             (s, 'schedules ' + s) for s in crons] + ([(SCRIPT, 'queue ' + QUEUE)] if setup else [])
         if needs:
             step = next(s for s in WORKERS if s in {who for who, _ in needs})
-            secrets = ('; it stops at EDGE_SECRETS_MISSING until these secrets are set on ' + step + ' in the dashboard: ' +
-                       ','.join(workers[step]['missing']) + '; then run it again') if workers[step]['missing'] else ''
-            raise Failure('EDGE_NEEDS_ROLLOUT: ' + '; '.join(what for _, what in needs) + '. Next: run the edge-lb workflow '
-                          '(workflow_dispatch) on main with operation=apply worker=' + step + secrets + '.')
+            dispatch = 'run the edge-lb workflow (workflow_dispatch) on main with operation=apply worker=' + step
+            missing = ','.join(workers[step]['missing'])
+            if missing and step in scripts:
+                dispatch = 'set these secrets on ' + step + ' in the dashboard: ' + missing + '; then ' + dispatch
+            elif missing:
+                dispatch += '; it stops at EDGE_SECRETS_MISSING until these secrets are set on ' + step + ' in the dashboard: ' + missing + '; then run it again'
+            raise Failure('EDGE_NEEDS_ROLLOUT: ' + '; '.join(what for _, what in needs) + '. Next: ' + dispatch + '.')
     if not (uploads or route_plan or crons or setup):
         return summary
-    preflight(client, workers[SCRIPT]['crons'], zone_ids, wanted)
+    # A Worker that exists gets no new version while a secret it needs is missing (a new one must exist first).
+    missing = [s + ':' + ','.join(workers[s]['missing']) for s in uploads if s in scripts and workers[s]['missing']]
+    if missing:
+        raise Failure('EDGE_SECRETS_MISSING:' + ';'.join(missing) + ' (set them on the Worker, then apply again; nothing changed)')
     if setup and not queue:
         queue = result(client, 'POST', account + '/queues', {'queue_name': QUEUE})
     delivered = {}
     for script in uploads:
         if script not in moved:
-            delivered[script] = deliver(client, script, workers[script]['metadata'], workers[script]['files'], workers[script]['state'], script in held)
+            delivered[script] = deliver(client, script, workers[script]['metadata'], workers[script]['files'], workers[script]['state'], script in held, direct)
     gaining = list(dict.fromkeys(c[2]['script'] for c in route_plan if c[0] != 'DELETE'))
     missing = [s + ':' + ','.join(workers[s]['missing']) for s in gaining if workers[s]['missing']]
     if missing:
@@ -551,7 +554,7 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False)
     after = holders(client, zone_ids, wanted)
     for script in uploads:
         if script in moved:
-            delivered[script] = deliver(client, script, workers[script]['metadata'], workers[script]['files'], workers[script]['state'], script in after)
+            delivered[script] = deliver(client, script, workers[script]['metadata'], workers[script]['files'], workers[script]['state'], script in after, direct)
     if setup and not consumer:
         result(client, 'POST', account + '/queues/' + queue['queue_id'] + '/consumers',
                {'script_name': SCRIPT, 'type': 'worker', 'settings': {'batch_size': 10, 'max_retries': 100, 'max_wait_time_ms': 5000}})
@@ -658,12 +661,15 @@ def main():
     parser.add_argument('--force', action='store_true', help='apply --worker: deliver it even when unchanged')
     parser.add_argument('--strict', action='store_true', help='survey: fail on any drift')
     parser.add_argument('--steady', action='store_true', help='apply: only changed Workers that already serve; anything else fails')
+    parser.add_argument('--direct', action='store_true',
+                        help='apply --worker: if Cloudflare refuses the 0%% stage, all traffic at once, checked, the previous version back on failure')
     parser.add_argument('--base', type=Path, help='plan: the checkout to compare with (no Cloudflare access)')
     args = parser.parse_args()
     operation = args.operation
     if ((args.worker and operation not in ('apply', 'rollback', 'unroute')) or (operation in ('rollback', 'unroute') and not args.worker)
             or (operation == 'unroute' and args.worker == SCRIPT)
             or (args.version and operation != 'rollback') or (args.force and not (operation == 'apply' and args.worker))
+            or (args.direct and not (operation == 'apply' and args.worker))
             or (args.strict and operation != 'survey') or (args.steady and (operation != 'apply' or args.worker))
             or ((args.base is None) == (operation == 'plan'))):
         parser.error('these options do not go with --operation ' + operation)
@@ -683,7 +689,7 @@ def main():
     elif operation == 'unroute':
         value = unroute(client, args.worker)
     else:
-        value = run(client, operation, args.worker, args.force, args.strict, args.steady)
+        value = run(client, operation, args.worker, args.force, args.strict, args.steady, args.direct)
     print(json.dumps(value, sort_keys=True))
 
 
