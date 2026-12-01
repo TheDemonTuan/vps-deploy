@@ -1,5 +1,5 @@
 # Fleet monitoring (replaces Beszel): every node runs the `agent` profile, one node (the hub,
-# n1, monitor_hub in ansible/host_vars) also runs `hub`. From /opt/platform/monitor:
+# n2, monitor_hub in ansible/host_vars) also runs `hub`. From /opt/platform/monitor:
 #   docker compose --env-file /etc/platform/monitor.env --profile agent [--profile hub] up -d
 # agent: node-exporter (host), cAdvisor (containers) and Traefik's metrics, scraped every 30 s by
 #   vmagent and pushed to the hub with the label node=<host id>: the hub's own agent writes to it
@@ -118,7 +118,7 @@ services:
     ports: ["127.0.0.1:8428:8428"]
     volumes: [victoriametrics:/storage]
     networks: [edge-monitor, monitor-local]
-    mem_limit: 512m
+    mem_limit: 1g
   victorialogs:
     <<: *hardening
     profiles: [hub]
@@ -130,7 +130,8 @@ services:
     ports: ["127.0.0.1:9428:9428"]
     volumes: [victorialogs:/storage]
     networks: [edge-monitor, monitor-local]
-    mem_limit: 512m
+    # Peaked at 507 MiB of 512m (2026-12-01).
+    mem_limit: 1g
   grafana:
     <<: *hardening
     profiles: [hub]
