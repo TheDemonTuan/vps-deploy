@@ -24,6 +24,7 @@ Adding a node: hosts/<node>.yml with `edge` and the apps it runs, the host in ea
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -189,25 +190,52 @@ def zones(client, wanted=None):
 
 
 def route_changes(client, zone_ids, wanted):
-    changes = []
+    """Route writes that make the zones match `wanted`, (method, path, body, previous Worker), the most
+    specific pattern first; and our Workers that hand a route over to another of ours."""
+    changes, moved, ours = [], set(), (None, '', *WORKERS)
     for zone, patterns in wanted.items():
         path = '/zones/' + zone_ids[zone] + '/workers/routes'
         existing = {route['pattern']: route for route in inventory_list(client.get(path))}
         for pattern, script in patterns.items():
             route = existing.get(pattern)
-            if route and route.get('script') not in (None, '', SCRIPT):
+            if route and route.get('script') not in ours:
                 raise Failure('ROUTE_OWNERSHIP_CONFLICT:' + pattern)
             body = {'pattern': pattern, 'request_limit_fail_open': True, 'script': script}
             if not route:
-                changes.append(('POST', path, body))
+                changes.append(('POST', path, body, None))
             elif (route.get('script'), route.get('request_limit_fail_open')) != (script, True):
-                changes.append(('PUT', path + '/' + route['id'], body))
+                changes.append(('PUT', path + '/' + route['id'], body, route.get('script')))
+                if route.get('script') in WORKERS and route.get('script') != script:
+                    moved.add(route['script'])
         # A narrower route on a balanced hostname would take its paths away from the Worker.
         hosts = tuple(pattern[:-1] for pattern in patterns)
         for pattern, route in existing.items():
-            if pattern not in patterns and pattern.startswith(hosts) and route.get('script') in (None, '', SCRIPT):
-                changes.append(('DELETE', path + '/' + route['id'], {'pattern': pattern}))
-    return changes
+            if pattern not in patterns and pattern.startswith(hosts) and route.get('script') in ours:
+                changes.append(('DELETE', path + '/' + route['id'], {'pattern': pattern}, route.get('script')))
+    # live.<zone>/ingest/* is in place before live.<zone>/* changes hands.
+    changes.sort(key=lambda change: -len(change[2]['pattern']))
+    return changes, moved
+
+
+def holders(client, zone_ids, wanted):
+    """Our Workers that hold a route now."""
+    return {route.get('script') for zone in wanted
+            for route in inventory_list(client.get('/zones/' + zone_ids[zone] + '/workers/routes'))} & set(WORKERS)
+
+
+def revert(client, applied):
+    """Routes back as they were after a failed check (deleted narrower routes stay deleted)."""
+    failed = []
+    for method, path, body, previous in reversed(applied):
+        try:
+            if method == 'PUT':
+                client.request('PUT', path, dict(body, script=previous))
+            elif method == 'POST':
+                route = next(r for r in inventory_list(client.get(path)) if r['pattern'] == body['pattern'])
+                client.request('DELETE', path + '/' + route['id'])
+        except (Failure, StopIteration) as error:
+            failed.append(body['pattern'] + ' (' + (str(error) or 'gone') + ')')
+    return failed
 
 
 def result(client, method, path, body=None):
@@ -372,48 +400,179 @@ def deliver(client, script, metadata, files, state, routed):
     return {'version': new, 'previous': previous, 'via': 'versions'}
 
 
-def run(client, operation):
+def preflight(client, crons, zone_ids, wanted):
+    """Write permissions before any change, with writes that leave everything as it is: edge-lb's
+    cron triggers as they are (Workers Scripts: Edit) and one of our routes as it is (Workers Routes: Edit)."""
+    if crons is not None:
+        result(client, 'PUT', script_path(client, SCRIPT) + '/schedules', [{'cron': cron} for cron in crons])
+    for zone in wanted:
+        path = '/zones/' + zone_ids[zone] + '/workers/routes'
+        ours = sorted((r for r in inventory_list(client.get(path)) if r.get('script') in WORKERS), key=lambda r: r['pattern'])
+        if ours:
+            route = ours[0]
+            client.request('PUT', path + '/' + route['id'], {'pattern': route['pattern'], 'script': route['script'],
+                                                             'request_limit_fail_open': route.get('request_limit_fail_open', True)})
+            return
+
+
+def run(client, operation, worker=None, force=False, strict=False, steady=False):
+    """survey: what apply would do. apply: deliver each Worker whose contents changed, move routes to
+    their Worker; with `worker`, only that Worker and its hosts; `steady` (push to main): only
+    changed Workers that already serve, anything a rollout does (Worker, route, secret, migration,
+    cron, queue) fails instead."""
     edge = plan()
     if (WORKER / 'config.mjs').read_text() != rendered():
         raise Failure('EDGE_CONFIG_STALE: run --operation render and commit')
     sites = edge['worker']['sites']
-    zone_ids = zones(client, {site['zone'] for site in sites.values()} | {LIVE['host'].split('.', 1)[1]})
+    wanted = routes(edge)
+    zone_ids = zones(client, set(wanted))
     for host, site in sites.items():
         if not (host == site['zone'] or host.endswith('.' + site['zone'])):
             raise Failure('EDGE_ZONE_POLICY:' + host)
-    routes = {}
-    for host, site in sites.items():
-        routes.setdefault(site['zone'], {})[host + '/*'] = SCRIPT
-    routes.setdefault(LIVE['host'].split('.', 1)[1], {})[LIVE['host'] + '/*'] = SCRIPT
-    route_plan = route_changes(client, zone_ids, routes)
     account = '/accounts/' + client.account
-    script = account + '/workers/scripts/' + SCRIPT
-    deployed = next((s for s in result(client, 'GET', account + '/workers/scripts') if s.get('id') == SCRIPT), {})
+    scripts = {s['id']: s for s in result(client, 'GET', account + '/workers/scripts')}
     queue = next((q for q in result(client, 'GET', account + '/queues') if q.get('queue_name') == QUEUE), None)
-    schedules = [s['cron'] for s in result(client, 'GET', script + '/schedules')['schedules']] if deployed else []
-    secrets = {s['name'] for s in result(client, 'GET', script + '/secrets')} if deployed else set()
-    summary = {'operation': operation, 'nodes': edge['worker']['nodes'], 'sites': sorted(sites), 'missing_dns': [],
-               'tunnel_changes': [],
-               'route_changes': [(method, body['pattern']) for method, _, body in route_plan],
-               'missing_secrets': sorted(set(SECRETS) - secrets) if edge['leased'] else [],
-               'queue': bool(queue), 'schedules': schedules}
-    if operation == 'apply':
-        if edge['leased'] and not queue:
-            queue = result(client, 'POST', account + '/queues', {'queue_name': QUEUE})
-        upload(client, edge, bindings(edge, deployed.get('migration_tag'), zones(client).values()))
-        if edge['leased']:
-            consumers = result(client, 'GET', account + '/queues/' + queue['queue_id'] + '/consumers')
-            if not any(c.get('script') == SCRIPT or c.get('script_name') == SCRIPT for c in consumers):
-                result(client, 'POST', account + '/queues/' + queue['queue_id'] + '/consumers',
-                       {'script_name': SCRIPT, 'type': 'worker', 'settings': {'batch_size': 10, 'max_retries': 100, 'max_wait_time_ms': 5000}})
-        if schedules != ([CRON] if edge['leased'] else []):
-            result(client, 'PUT', script + '/schedules', [{'cron': CRON}] if edge['leased'] else [])
-        # Routes last: traffic reaches the Worker only once every origin answers.
-        for method, path, body in route_plan:
+    consumer = bool(queue) and any(c.get('script') == SCRIPT or c.get('script_name') == SCRIPT
+                                   for c in result(client, 'GET', account + '/queues/' + queue['queue_id'] + '/consumers'))
+    live_zones = list(zones(client).values())
+    held = holders(client, zone_ids, wanted)
+    workers = {}
+    for script in WORKERS:
+        exists, path = script in scripts, script_path(client, script)
+        metadata = bindings(edge, scripts.get(script, {}).get('migration_tag'), live_zones, script)
+        files = parts(edge, script)
+        content = digest(metadata, files)
+        state = deployed(client, script) if exists else None
+        metadata['bindings'].append({'type': 'plain_text', 'name': DIGEST, 'text': content})
+        secrets = {s['name'] for s in result(client, 'GET', path + '/secrets')} if exists else set()
+        workers[script] = {
+            'metadata': metadata, 'files': files, 'state': state,
+            'changed': (force and script == worker) or state is None or state['split'] or state['digest'] != content
+            or state['source'] != 'api' or 'migrations' in metadata,
+            'missing': sorted(set(SECRETS[script] if script != SCRIPT or edge['leased'] else ()) - secrets),
+            'crons': [s['cron'] for s in result(client, 'GET', path + '/schedules')['schedules']] if exists else None,
+            'want_crons': [CRON] if script == LIVE_SCRIPT or (script == SCRIPT and edge['leased']) else []}
+    every_change, moved = route_changes(client, zone_ids, wanted)
+    uploads = [s for s in WORKERS if workers[s]['changed']]
+    own = {pattern[:-2] for zone in wanted.values() for pattern, script in zone.items() if script == worker and pattern.count('/') == 1}
+
+    def scoped(changes):
+        # --worker: the routes it gets, and every route on a host that is wholly its own.
+        return changes if not worker else [c for c in changes if c[2].get('script') == worker or c[2]['pattern'].split('/', 1)[0] in own]
+
+    route_plan = scoped(every_change)
+    if worker:
+        uploads = [worker] if worker in uploads else []
+    crons = {s: w['want_crons'] for s, w in workers.items() if (w['crons'] or []) != w['want_crons'] and worker in (None, s)}
+    summary = {'operation': operation, 'worker': worker, 'nodes': edge['worker']['nodes'],
+               'sites': {host: owner(site) for host, site in sites.items()}, 'uploads': uploads,
+               'route_changes': [[method, body['pattern'], previous] for method, _, body, previous in route_plan],
+               'deployed': {s: w['state'] and {'version': w['state']['version'], 'source': w['state']['source'], 'split': w['state']['split'],
+                                               'changed': w['changed']} for s, w in workers.items()},
+               'missing_secrets': {s: w['missing'] for s, w in workers.items() if w['missing']},
+               'schedule_changes': crons, 'queue': bool(queue), 'queue_consumer': consumer}
+    setup = edge['leased'] and worker in (None, SCRIPT) and not (queue and consumer)
+    if strict:
+        drift = {key: summary[key] for key in ('uploads', 'route_changes', 'missing_secrets', 'schedule_changes') if summary[key]}
+        split = [s for s, w in workers.items() if w['state'] and w['state']['split']]
+        if split:
+            drift['split'] = split
+        if setup:
+            drift['queue'] = QUEUE
+        if drift:
+            raise Failure('EDGE_DRIFT: ' + json.dumps(drift, sort_keys=True))
+    if operation != 'apply':
+        return summary
+    giving = [c[2]['pattern'] for c in every_change if c[3] == worker and c[0] == 'PUT' and c[2]['script'] != worker and c not in route_plan]
+    if worker in uploads and giving:
+        raise Failure('EDGE_ROUTES_STILL_ON:' + worker + ':' + ','.join(giving) + ': apply the Workers that take them first')
+    if steady:
+        needs = (['routes ' + ','.join(c[2]['pattern'] for c in route_plan)] if route_plan else []) + [
+            'new Worker ' + s for s in WORKERS if s not in scripts] + [
+            'secrets ' + s + ':' + ','.join(w['missing']) for s, w in workers.items() if w['missing']] + [
+            'migration ' + s for s in uploads if s in scripts and 'migrations' in workers[s]['metadata']] + [
+            'unrouted ' + s for s in uploads if s in scripts and s not in held] + [
+            'schedules ' + s for s in crons] + (['queue ' + QUEUE] if setup else [])
+        if needs:
+            raise Failure('EDGE_NEEDS_ROLLOUT: ' + '; '.join(needs) +
+                          ' (a person rolls this out: the edge-lb workflow by hand, workflow_dispatch, operation apply, one worker at a time)')
+    if not (uploads or route_plan or crons or setup):
+        return summary
+    preflight(client, workers[SCRIPT]['crons'], zone_ids, wanted)
+    if setup and not queue:
+        queue = result(client, 'POST', account + '/queues', {'queue_name': QUEUE})
+    delivered = {}
+    for script in uploads:
+        if script not in moved:
+            delivered[script] = deliver(client, script, workers[script]['metadata'], workers[script]['files'], workers[script]['state'], script in held)
+    gaining = list(dict.fromkeys(c[2]['script'] for c in route_plan if c[0] != 'DELETE'))
+    missing = [s + ':' + ','.join(workers[s]['missing']) for s in gaining if workers[s]['missing']]
+    if missing:
+        raise Failure('EDGE_SECRETS_MISSING:' + ';'.join(missing) + ' (set them on the Worker, then apply again; no route moved)')
+    applied = []
+    try:
+        for method, path, body, previous in route_plan:
             client.request(method, path, None if method == 'DELETE' else body)
-        if route_changes(client, zone_ids, routes):
+            applied.append((method, path, body, previous))
+        if scoped(route_changes(client, zone_ids, wanted)[0]):
             raise Failure('EDGE_VERIFY_FAILED')
+        # Each Worker that took a route answers it; one delivered below is checked by its delivery.
+        for script in gaining:
+            if not (script in uploads and script in moved):
+                state = workers[script]['state']
+                smoke(script, delivered[script]['version'] if script in delivered else state['version'] if state and state['digest'] else None)
+    except Failure as error:
+        failed = revert(client, applied)
+        raise Failure(str(error) + ('; routes NOT restored: ' + ', '.join(failed) if failed else '; routes restored')) from None
+    # The Workers that gave routes away go last: until then they still served those hosts.
+    after = holders(client, zone_ids, wanted)
+    for script in uploads:
+        if script in moved:
+            delivered[script] = deliver(client, script, workers[script]['metadata'], workers[script]['files'], workers[script]['state'], script in after)
+    if setup and not consumer:
+        result(client, 'POST', account + '/queues/' + queue['queue_id'] + '/consumers',
+               {'script_name': SCRIPT, 'type': 'worker', 'settings': {'batch_size': 10, 'max_retries': 100, 'max_wait_time_ms': 5000}})
+    for script, want in crons.items():
+        result(client, 'PUT', script_path(client, script) + '/schedules', [{'cron': cron} for cron in want])
+    summary.update(delivered=delivered, routes_applied=[[method, body['pattern'], previous] for method, _, body, previous in applied])
     return summary
+
+
+def rollback(client, script, version=None):
+    """All of `script`'s traffic back to `version` (default: the one it served before), then the hosts checked."""
+    deployments = result(client, 'GET', script_path(client, script) + '/deployments')['deployments']
+    serving = deployments[0]['versions'] if deployments else []
+    if len(serving) != 1:
+        raise Failure('EDGE_SPLIT_DEPLOYMENT:' + script + ': its deployment serves ' + str(len(serving)) + ' versions')
+    current = serving[0]['version_id']
+    target = version or next((d['versions'][0]['version_id'] for d in deployments[1:]
+                              if len(d['versions']) == 1 and d['versions'][0]['version_id'] != current), None)
+    if not target:
+        raise Failure('EDGE_NO_PREVIOUS_VERSION:' + script)
+    deploy(client, script, [(target, 100)])
+    # By status: an older version may predate the X-Edge-Version stamp.
+    smoke(script, None)
+    return {'operation': 'rollback', 'worker': script, 'from': current, 'to': target,
+            'note': 'main still holds what was rolled back: revert it before the next push to main, or that push delivers it again'}
+
+
+def offline(base):
+    """Which Workers a change uploads, from two checkouts alone (no Cloudflare): each Worker's digest
+    here and at `base`. Zone ids (LIVE_ZONES) and migrations are left out: apply sees those."""
+    def of(root):
+        try:
+            edge = plan(root)
+        except Exception:  # an older or broken checkout: every Worker counts as changed
+            return {}
+        found = {}
+        for script in WORKERS:
+            try:
+                found[script] = digest(bindings(edge, None, (), script), parts(edge, script, root / 'cloudflare' / 'edge-lb'))
+            except OSError:
+                pass
+        return found
+    here, before = of(ROOT), of(Path(base))
+    return {'operation': 'plan', 'uploads': [s for s in WORKERS if s not in here or here[s] != before.get(s)], 'digests': here}
 
 
 def stats(client):
@@ -433,12 +592,36 @@ def stats(client):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--operation', choices=('render', 'survey', 'apply', 'stats'), required=True)
+    parser.add_argument('--operation', choices=('render', 'plan', 'survey', 'apply', 'rollback', 'stats'), required=True)
+    parser.add_argument('--worker', choices=tuple(WORKERS), help='apply: only this Worker and its hosts; rollback: which Worker')
+    parser.add_argument('--version', help='rollback: this version id (default: the one it served before)')
+    parser.add_argument('--force', action='store_true', help='apply --worker: deliver it even when unchanged')
+    parser.add_argument('--strict', action='store_true', help='survey: fail on any drift')
+    parser.add_argument('--steady', action='store_true', help='apply: only changed Workers that already serve; anything else fails')
+    parser.add_argument('--base', type=Path, help='plan: the checkout to compare with (no Cloudflare access)')
     args = parser.parse_args()
-    if args.operation == 'render':
+    operation = args.operation
+    if ((args.worker and operation not in ('apply', 'rollback')) or (operation == 'rollback' and not args.worker)
+            or (args.version and operation != 'rollback') or (args.force and not (operation == 'apply' and args.worker))
+            or (args.strict and operation != 'survey') or (args.steady and (operation != 'apply' or args.worker))
+            or ((args.base is None) == (operation == 'plan'))):
+        parser.error('these options do not go with --operation ' + operation)
+    if args.version and not re.fullmatch(r'[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', args.version):
+        parser.error('--version takes a version id')
+    if operation == 'render':
         (WORKER / 'config.mjs').write_text(rendered())
         return
-    print(json.dumps(stats(Client()) if args.operation == 'stats' else run(Client(), args.operation), sort_keys=True))
+    if operation == 'plan':
+        print(json.dumps(offline(args.base), sort_keys=True))
+        return
+    client = Client()
+    if operation == 'stats':
+        value = stats(client)
+    elif operation == 'rollback':
+        value = rollback(client, args.worker, args.version)
+    else:
+        value = run(client, operation, args.worker, args.force, args.strict, args.steady)
+    print(json.dumps(value, sort_keys=True))
 
 
 if __name__ == '__main__':

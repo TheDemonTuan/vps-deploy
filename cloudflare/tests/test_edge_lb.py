@@ -1,4 +1,7 @@
+import contextlib
 import copy
+import io
+import json
 import re
 import shutil
 import sys
@@ -100,6 +103,47 @@ class Cloudflare:
         return {'result': value}, 0
 
 
+TAGS = {'edge-lb': 'v2', 'edge-lb-live': 'v1', 'edge-lb-cpa': None}
+
+
+def settled():
+    """Cloudflare after the rollout: every Worker serving what this checkout uploads, routes in place."""
+    edge = edge_lb.plan()
+    cf = Cloudflare(routes=edge_lb.routes(edge)['thedemontuan.dev'])
+    for script, tag in TAGS.items():
+        cf.script(script, script + '-v0', digest=edge_lb.digest(edge_lb.bindings(edge, tag, ['z'], script), edge_lb.parts(edge, script)),
+                  migration_tag=tag, secrets=edge_lb.SECRETS[script], schedules=[] if script == 'edge-lb-cpa' else [edge_lb.CRON])
+    return cf
+
+
+def before_rollout():
+    """Cloudflare today: one edge-lb (uploaded before digests existed) on every host."""
+    edge = edge_lb.plan()
+    cf = Cloudflare(routes={host + '/*': 'edge-lb' for host in [*edge['worker']['sites'], edge_lb.LIVE['host']]})
+    cf.script('edge-lb', 'old', migration_tag='v2', secrets=edge_lb.SECRETS['edge-lb'], schedules=[edge_lb.CRON])
+    return cf
+
+
+def trace(cf):
+    """Each write, shortly: uploads, deployments (percentages), routes, schedules, smokes."""
+    out = []
+    for event in cf.events:
+        if event[0] in ('put', 'version', 'smoke'):
+            out.append(event[0] + ' ' + event[1])
+            continue
+        method, path, body = event
+        script = path.split('/workers/scripts/')[1].split('/')[0] if '/workers/scripts/' in path else ''
+        if '/workers/routes' in path:
+            out.append(method + ' ' + (body['pattern'] + ' ' + body['script'] if body else path.rsplit('/', 1)[1]))
+        elif path.endswith('/deployments'):
+            out.append('deploy ' + script + ' ' + ','.join(str(v['percentage']) for v in body['versions']))
+        elif path.endswith('/schedules'):
+            out.append('schedules ' + script + ' ' + ','.join(s['cron'] for s in body))
+        else:
+            out.append(method + ' ' + path)
+    return out
+
+
 def digests(edge, worker_dir=None, live_zones=('z1',)):
     """Each Worker's digest with its migrations done, as apply computes it once they are."""
     tags = {'edge-lb': 'v2', 'edge-lb-live': 'v1', 'edge-lb-cpa': None}
@@ -140,12 +184,26 @@ class EdgeLb(unittest.TestCase):
                 return [{'id': 'a', 'pattern': 'thedemontuan.dev/*', 'script': 'edge-lb', 'request_limit_fail_open': True},
                         {'id': 'b', 'pattern': 'thedemontuan.dev/_astro/*', 'script': None},
                         {'id': 'c', 'pattern': 'other.thedemontuan.dev/*', 'script': None}]
-        changes = edge_lb.route_changes(Routes(), {'z': 'zone'}, {'z': {'thedemontuan.dev/*': 'edge-lb'}})
-        self.assertEqual(changes, [('DELETE', '/zones/zone/workers/routes/b', {'pattern': 'thedemontuan.dev/_astro/*'})])
+        changes, moved = edge_lb.route_changes(Routes(), {'z': 'zone'}, {'z': {'thedemontuan.dev/*': 'edge-lb'}})
+        self.assertEqual(changes, [('DELETE', '/zones/zone/workers/routes/b', {'pattern': 'thedemontuan.dev/_astro/*'}, None)])
+        self.assertEqual(moved, set())
         class Foreign(Routes):
             def get(self, path):
                 return super().get(path) + [{'id': 'd', 'pattern': 'thedemontuan.dev/x/*', 'script': 'someone-else'}]
-        self.assertEqual(len(edge_lb.route_changes(Foreign(), {'z': 'zone'}, {'z': {'thedemontuan.dev/*': 'edge-lb'}})), 1)
+        self.assertEqual(len(edge_lb.route_changes(Foreign(), {'z': 'zone'}, {'z': {'thedemontuan.dev/*': 'edge-lb'}})[0]), 1)
+
+    def test_route_changes_name_the_worker_giving_up_a_route_and_go_most_specific_first(self):
+        cf = Cloudflare(routes={'cpa.thedemontuan.dev/*': 'edge-lb', 'live.thedemontuan.dev/*': 'edge-lb', 'x.thedemontuan.dev/*': 'edge-lb-cpa'})
+        changes, moved = edge_lb.route_changes(cf, {'thedemontuan.dev': 'z'}, {'thedemontuan.dev': {
+            'cpa.thedemontuan.dev/*': 'edge-lb-cpa', 'live.thedemontuan.dev/*': 'edge-lb-live', 'live.thedemontuan.dev/ingest/*': 'edge-lb',
+            'x.thedemontuan.dev/*': 'edge-lb-cpa'}})
+        self.assertEqual([(m, body['pattern'], body['script'], previous) for m, _, body, previous in changes],
+                         [('POST', 'live.thedemontuan.dev/ingest/*', 'edge-lb', None), ('PUT', 'live.thedemontuan.dev/*', 'edge-lb-live', 'edge-lb'),
+                          ('PUT', 'cpa.thedemontuan.dev/*', 'edge-lb-cpa', 'edge-lb')])
+        self.assertEqual(moved, {'edge-lb'})
+        cf.routes['y.thedemontuan.dev/*'] = 'someone-else'
+        with self.assertRaisesRegex(Failure, 'ROUTE_OWNERSHIP_CONFLICT:y.thedemontuan.dev'):
+            edge_lb.route_changes(cf, {'thedemontuan.dev': 'z'}, {'thedemontuan.dev': {'y.thedemontuan.dev/*': 'edge-lb'}})
 
     def test_each_worker_gets_only_its_own_hosts_and_inputs(self):
         worker = edge_lb.plan()['worker']
@@ -320,6 +378,162 @@ class EdgeLb(unittest.TestCase):
         answers[:] = [(500, 'v2')]
         with self.assertRaisesRegex(Failure, r'EDGE_SMOKE_FAILED:edge-lb-cpa:GET https://cpa-api.thedemontuan.dev/v1/models: HTTP 500'):
             edge_lb.smoke('edge-lb-cpa', 'v2')
+
+    def apply(self, cf, failing=(), **options):
+        self.patch('send_worker', cf.send_worker)
+        self.smokes(cf, failing)
+        return edge_lb.run(cf, 'apply', **options)
+
+    def owner_sets_secret(self, cf, script, name):
+        """A secret set in the dashboard: a new version (source dash) carrying the same bindings."""
+        state = cf.scripts[script]
+        state['secrets'].add(name)
+        state['versions'].insert(0, dict(state['versions'][0], id=script + '-dash', source='dash'))
+        state['deployments'].insert(0, [(script + '-dash', 100)])
+
+    def test_first_rollout_hands_hosts_over_before_the_old_owner_changes(self):
+        cf = before_rollout()
+        with self.assertRaisesRegex(Failure, 'EDGE_SECRETS_MISSING:edge-lb-live:LIVE_ANALYTICS_TOKEN'):
+            self.apply(cf)
+        # Both new Workers exist (so their secrets can be set), and no route moved.
+        self.assertEqual([t for t in trace(cf) if t.split(' ')[0] in ('put', 'version', 'deploy', 'smoke', 'POST')], ['put edge-lb-cpa', 'put edge-lb-live'])
+        self.assertTrue(all(script == 'edge-lb' for script in cf.routes.values()))
+        self.owner_sets_secret(cf, 'edge-lb-live', 'LIVE_ANALYTICS_TOKEN')
+        cf.events.clear()
+        summary = self.apply(cf)
+        self.assertEqual(trace(cf)[2:], [
+            'version edge-lb-live', 'deploy edge-lb-live 100',
+            'POST live.thedemontuan.dev/ingest/* edge-lb', 'PUT cpa-api.thedemontuan.dev/* edge-lb-cpa',
+            'PUT live.thedemontuan.dev/* edge-lb-live', 'PUT cpa.thedemontuan.dev/* edge-lb-cpa',
+            'smoke edge-lb-cpa', 'smoke edge-lb-live',
+            'version edge-lb', 'deploy edge-lb 100,0', 'smoke edge-lb', 'deploy edge-lb 100',
+            'schedules edge-lb-live * * * * *'])
+        # First the write-permission check: identical schedules and an identical route.
+        self.assertEqual(trace(cf)[:2], ['schedules edge-lb * * * * *', 'PUT api.thedemontuan.dev/* edge-lb'])
+        self.assertEqual(cf.routes, edge_lb.routes(edge_lb.plan())['thedemontuan.dev'])
+        self.assertEqual(summary['delivered']['edge-lb'], {'version': 'edge-lb-4', 'previous': 'old', 'via': 'versions'})
+        cf.events.clear()
+        self.assertEqual(self.apply(cf)['uploads'], [])
+        self.assertEqual(cf.events, [])
+
+    def test_a_failed_smoke_after_a_route_move_puts_the_routes_back(self):
+        cf = before_rollout()
+        with self.assertRaisesRegex(Failure, 'EDGE_SMOKE_FAILED:edge-lb-cpa'):
+            self.apply(cf, failing={'edge-lb-cpa'}, worker='edge-lb-cpa')
+        self.assertEqual(cf.routes['cpa.thedemontuan.dev/*'], 'edge-lb')
+        self.assertEqual(cf.routes['cpa-api.thedemontuan.dev/*'], 'edge-lb')
+        self.assertFalse(any(t.startswith('version edge-lb') or t == 'put edge-lb' for t in trace(cf)))
+
+    def test_nothing_changed_writes_nothing(self):
+        cf = settled()
+        summary = self.apply(cf)
+        self.assertEqual((summary['uploads'], summary['route_changes'], cf.events), ([], [], []))
+        self.assertEqual(edge_lb.run(cf, 'survey', strict=True)['uploads'], [])
+
+    def test_an_undeployed_newer_version_or_a_dashboard_edit_counts_as_changed(self):
+        cf = settled()
+        cf.scripts['edge-lb-cpa']['versions'].insert(0, {'id': 'failed', 'source': 'api', 'digest': 'x'})
+        cf.scripts['edge-lb-live']['versions'][0]['source'] = 'dash'
+        self.assertEqual(edge_lb.run(cf, 'survey')['uploads'], ['edge-lb-cpa', 'edge-lb-live'])
+
+    def test_worker_flag_moves_only_its_hosts_and_refuses_an_old_owner_still_serving_others(self):
+        cf = before_rollout()
+        with self.assertRaisesRegex(Failure, 'EDGE_ROUTES_STILL_ON:edge-lb:'):
+            self.apply(cf, worker='edge-lb')
+        self.assertEqual(cf.events, [])
+        self.apply(cf, worker='edge-lb-cpa')
+        self.assertEqual(cf.routes['live.thedemontuan.dev/*'], 'edge-lb')
+        cf.events.clear()
+        with self.assertRaisesRegex(Failure, 'EDGE_SECRETS_MISSING:edge-lb-live'):
+            self.apply(cf, worker='edge-lb-live')
+        self.owner_sets_secret(cf, 'edge-lb-live', 'LIVE_ANALYTICS_TOKEN')
+        cf.events.clear()
+        self.apply(cf, worker='edge-lb-live')
+        # The ingest route goes to edge-lb (its old version: checked by status, it stamps nothing) before live.<zone>/* moves.
+        self.assertEqual([t for t in trace(cf) if 'thedemontuan.dev/' in t and t.startswith(('POST', 'PUT live'))],
+                         ['POST live.thedemontuan.dev/ingest/* edge-lb', 'PUT live.thedemontuan.dev/* edge-lb-live'])
+        self.assertIn(('smoke', 'edge-lb', None), cf.events)
+        self.assertFalse(any(t.startswith('version edge-lb ') or t == 'version edge-lb' for t in trace(cf)))
+        cf.events.clear()
+        self.apply(cf, worker='edge-lb')
+        self.assertEqual([t for t in trace(cf) if t.split(' ')[0] in ('version', 'deploy', 'smoke')],
+                         ['version edge-lb', 'deploy edge-lb 100,0', 'smoke edge-lb', 'deploy edge-lb 100'])
+        self.assertEqual(edge_lb.run(cf, 'survey', strict=True)['uploads'], [])
+        with self.assertRaisesRegex(Failure, 'EDGE_DRIFT'):
+            cf.scripts['edge-lb']['secrets'].discard('REPLAY_KEY')
+            edge_lb.run(cf, 'survey', strict=True)
+
+    def test_steady_apply_delivers_changed_workers_but_leaves_rollouts_to_a_person(self):
+        cf = settled()
+        cf.scripts['edge-lb-cpa']['versions'][0]['digest'] = 'older'
+        self.apply(cf, steady=True)
+        self.assertEqual([t for t in trace(cf) if not t.startswith(('schedules edge-lb ', 'PUT api.thedemontuan'))],
+                         ['version edge-lb-cpa', 'deploy edge-lb-cpa 100,0', 'smoke edge-lb-cpa', 'deploy edge-lb-cpa 100'])
+        for setup, reason in ((lambda c: c.routes.pop('cpa.thedemontuan.dev/*'), 'routes'),
+                              (lambda c: c.scripts.pop('edge-lb-live'), 'new Worker edge-lb-live'),
+                              (lambda c: c.scripts['edge-lb-live']['secrets'].clear(), 'secrets'),
+                              (lambda c: c.scripts['edge-lb-live'].update(migration_tag=None), 'migration'),
+                              (lambda c: c.scripts['edge-lb-live'].update(schedules=[]), 'schedules')):
+            cf = settled()
+            setup(cf)
+            with self.assertRaisesRegex(Failure, 'EDGE_NEEDS_ROLLOUT: .*' + reason + '.*workflow_dispatch'):
+                self.apply(cf, steady=True)
+            self.assertEqual(cf.events, [])
+
+    def test_preflight_needs_write_permission_before_any_change(self):
+        cf = before_rollout()
+        respond = cf._response
+
+        def refuse_route_writes(method, path, body):
+            if method != 'GET' and '/workers/routes' in path:
+                raise Failure('Cloudflare PUT ' + path + ' HTTP 403; error_codes=[10000]; required permission: ' + permission(path, method))
+            return respond(method, path, body)
+        cf._response = refuse_route_writes
+        with self.assertRaisesRegex(Failure, 'required permission: Workers Routes: Edit'):
+            self.apply(cf, worker='edge-lb-cpa')
+        self.assertFalse(any(t.startswith(('put ', 'version ')) for t in trace(cf)))
+
+    def test_rollback_returns_to_the_previous_single_version(self):
+        cf = settled()
+        cf.scripts['edge-lb']['deployments'][:0] = [[('v3', 100)], [('edge-lb-v0', 100), ('v3', 0)]]
+        self.smokes(cf)
+        summary = edge_lb.rollback(cf, 'edge-lb')
+        self.assertEqual((summary['from'], summary['to']), ('v3', 'edge-lb-v0'))
+        self.assertEqual(self.deployments(cf), [[{'version_id': 'edge-lb-v0', 'percentage': 100}]])
+        self.assertIn(('smoke', 'edge-lb', None), cf.events)
+        edge_lb.rollback(cf, 'edge-lb', 'v1')
+        self.assertEqual(self.deployments(cf)[-1], [{'version_id': 'v1', 'percentage': 100}])
+        cf.scripts['edge-lb-cpa']['deployments'] = [[('only', 100)]]
+        with self.assertRaisesRegex(Failure, 'EDGE_NO_PREVIOUS_VERSION:edge-lb-cpa'):
+            edge_lb.rollback(cf, 'edge-lb-cpa')
+
+    def test_offline_plan_names_the_workers_a_change_uploads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for name in ('hosts', 'registry', 'ansible/host_vars', 'cloudflare/edge-lb'):
+                shutil.copytree(edge_lb.ROOT / name, base / name)
+            self.assertEqual(edge_lb.offline(base)['uploads'], [])
+            (base / 'cloudflare/edge-lb/cpa.mjs').write_text('// older\n')
+            self.assertEqual(edge_lb.offline(base)['uploads'], ['edge-lb-cpa'])
+            (base / 'cloudflare/edge-lb/cpa.mjs').unlink()
+            (base / 'cloudflare/edge-lb/live.html').write_text('older')
+            self.assertEqual(edge_lb.offline(base)['uploads'], ['edge-lb-cpa', 'edge-lb-live'])
+            # A base this code cannot read (no hosts for the registry's apps): every Worker counts as changed.
+            shutil.rmtree(base / 'hosts')
+            self.assertEqual(edge_lb.offline(base)['uploads'], list(edge_lb.WORKERS))
+
+    def test_the_command_line_refuses_options_that_do_not_fit_and_plans_offline(self):
+        self.addCleanup(setattr, sys, 'argv', sys.argv)
+        for argv in (['rollback'], ['survey', '--worker', 'edge-lb'], ['apply', '--steady', '--worker', 'edge-lb'], ['apply', '--force'],
+                     ['plan'], ['survey', '--base', '.'], ['rollback', '--worker', 'edge-lb', '--version', 'x'], ['apply', '--strict']):
+            sys.argv = ['edge_lb.py', '--operation', *argv]
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                edge_lb.main()
+        sys.argv = ['edge_lb.py', '--operation', 'plan', '--base', str(edge_lb.ROOT)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            edge_lb.main()
+        self.assertEqual(json.loads(out.getvalue())['uploads'], [])
 
     def test_permission_names_the_worker_route_and_queue_scopes(self):
         self.assertEqual(permission('/accounts/a/workers/scripts/edge-lb/versions', 'POST'), 'Workers Scripts: Edit')
