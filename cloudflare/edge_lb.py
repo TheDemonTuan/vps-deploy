@@ -322,13 +322,25 @@ def send_worker(client, method, path, metadata, files):
                     for name, filename, kind, data in parts) + b'--%s--\r\n' % boundary.encode()
     request = urllib.request.Request('https://api.cloudflare.com/client/v4' + path, data=body, method=method,
                                      headers={'Authorization': 'Bearer ' + client.token, 'Content-Type': 'multipart/form-data; boundary=' + boundary})
+    def short(raw):
+        return raw[:200].decode(errors='replace')
+
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            value = json.loads(response.read(1 << 20))
+            raw = response.read(1 << 20)
     except urllib.error.HTTPError as error:
-        codes = [item.get('code') for item in json.loads(error.read(1 << 20) or b'{}').get('errors', [])][:8]
+        raw = error.read(1 << 20)
+        try:
+            codes = [item.get('code') for item in json.loads(raw or b'{}').get('errors', [])][:8]
+        except (ValueError, AttributeError):
+            # An error page from in front of the API (a gateway, maintenance), not the API's JSON.
+            raise Failure('WORKER_UPLOAD_FAILED: HTTP ' + str(error.code) + ' ' + short(raw)) from None
         detail = '; required permission: ' + permission(path, method) if error.code in (401, 403) else ''
         raise Failure('WORKER_UPLOAD_FAILED: HTTP ' + str(error.code) + ' error_codes=' + json.dumps(codes) + detail) from None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        raise Failure('WORKER_UPLOAD_FAILED: not JSON: ' + short(raw)) from None
     if value.get('success') is not True:
         raise Failure('WORKER_UPLOAD_FAILED')
     return value['result']

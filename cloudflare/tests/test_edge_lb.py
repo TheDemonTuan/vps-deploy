@@ -7,7 +7,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -546,6 +548,21 @@ class EdgeLb(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             edge_lb.main()
         self.assertEqual(json.loads(out.getvalue())['uploads'], [])
+
+    def test_an_upload_answered_by_an_error_page_reports_its_status_and_a_short_body(self):
+        def gateway(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 502, 'Bad Gateway', None, io.BytesIO(b'<html>' + b'x' * 500 + b'</html>'))
+        self.patch('urllib', type('U', (), {'request': type('R', (), {'urlopen': staticmethod(gateway), 'Request': urllib.request.Request}),
+                                            'error': urllib.error}))
+        with self.assertRaisesRegex(Failure, r'^WORKER_UPLOAD_FAILED: HTTP 502 <html>x{100,200}$'):
+            edge_lb.send_worker(Cloudflare(), 'PUT', '/accounts/a/workers/scripts/edge-lb', {'bindings': []}, [])
+
+        def page(request, timeout):
+            return io.BytesIO(b'<html>maintenance</html>')
+        self.patch('urllib', type('U', (), {'request': type('R', (), {'urlopen': staticmethod(page), 'Request': urllib.request.Request}),
+                                            'error': urllib.error}))
+        with self.assertRaisesRegex(Failure, r'^WORKER_UPLOAD_FAILED: not JSON: <html>maintenance</html>$'):
+            edge_lb.send_worker(Cloudflare(), 'PUT', '/accounts/a/workers/scripts/edge-lb', {'bindings': []}, [])
 
     def test_permission_names_the_worker_route_and_queue_scopes(self):
         self.assertEqual(permission('/accounts/a/workers/scripts/edge-lb/versions', 'POST'), 'Workers Scripts: Edit')
