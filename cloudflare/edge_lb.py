@@ -22,6 +22,7 @@ Adding a node: hosts/<node>.yml with `edge` and the apps it runs, the host in ea
 `replica_hosts`, node bootstrap (platform/README.md); then render, commit, apply.
 """
 import argparse
+import hashlib
 import json
 import sys
 import urllib.error
@@ -35,16 +36,28 @@ from core import Failure as CoreFailure, app_hosts, app_registration, host_regis
 from tunnel_api import Client, Failure, inventory_list  # noqa: E402
 
 WORKER = Path(__file__).with_name('edge-lb')
-SCRIPT = 'edge-lb'
+SCRIPT = 'edge-lb'            # mc-hub, mc-hub-api, and the live map's CrowdSec ingest (Lease, queue, cron)
+CPA_SCRIPT = 'edge-lb-cpa'    # CLIProxyAPI
+LIVE_SCRIPT = 'edge-lb-live'  # the live map (Durable Object Live, its own cron)
+# Each Worker's modules, its entry first (config.mjs, filtered to its hosts, is always added). In
+# delivery order: a Worker bound to another's Durable Object goes after it.
+WORKERS = {CPA_SCRIPT: ('cpa.mjs', 'balance.mjs', 'version.mjs'),
+           LIVE_SCRIPT: ('live.mjs', 'clean.mjs', 'version.mjs', 'live.html'),
+           SCRIPT: ('index.mjs', 'balance.mjs', 'feed.mjs', 'clean.mjs', 'version.mjs')}
 COMPATIBILITY_DATE = '2025-09-01'
 QUEUE = 'edge-lb-writes'
 DATASET = 'edge_lb'
 # Durable Object classes in creation order: an upload applies the steps after the deployed tag.
-MIGRATIONS = (('v1', ['Lease']), ('v2', ['Live']))
-SECRETS = ('NODE_KEY', 'REPLAY_KEY', 'TELEGRAM_TOKEN', 'TELEGRAM_CHAT_ID', 'LIVE_ANALYTICS_TOKEN')
+MIGRATIONS = {SCRIPT: (('v1', ['Lease']), ('v2', ['Live'])), LIVE_SCRIPT: (('v1', ['Live']),)}
+# Secrets each Worker needs (set by hand, kept across uploads); edge-lb's only with a lease.
+SECRETS = {SCRIPT: ('NODE_KEY', 'REPLAY_KEY', 'TELEGRAM_CHAT_ID', 'TELEGRAM_TOKEN'), CPA_SCRIPT: (), LIVE_SCRIPT: ('LIVE_ANALYTICS_TOKEN',)}
 CRON = '* * * * *'
 # Namespace ids are account-wide integers; readers' writes peaked at 28 a minute per address.
 WRITE_LIMIT = {'type': 'ratelimit', 'name': 'WRITE_LIMIT', 'namespace_id': '1101', 'simple': {'limit': 60, 'period': 60}}
+METRICS = {'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}
+VERSION = {'type': 'version_metadata', 'name': 'VERSION'}
+# The digest of what apply uploaded rides along as a binding of that version (apply's read-back: deployed()).
+DIGEST = 'DEPLOY_DIGEST'
 
 
 # CLIProxyAPI's two hosts (platform/README.md "CLIProxyAPI"): every node whose ansible host_vars set
@@ -54,6 +67,14 @@ CLIPROXYAPI_SITES = ('cpa-api.thedemontuan.dev', 'cpa.thedemontuan.dev')
 # The live map: its host and the Access app that guards /full (AUD: `tofu output live_full_aud`).
 LIVE = {'host': 'live.thedemontuan.dev', 'access': {'team': 'thedemontuan.cloudflareaccess.com',
                                                    'aud': '88100c28b58f8b6ca6ac8b0b1985fbf7ba3808fbf42b85c97a70ea93084102fa'}}
+# CrowdSec's alerts (key derived from NODE_KEY) stay with edge-lb: the more specific route wins.
+INGEST = LIVE['host'] + '/ingest/*'
+# What apply checks on the real hosts before a version gets traffic (and after a route moves):
+# (method, URL, status). cpa. and live.../full/ answer from Access before any Worker runs.
+SMOKE = {SCRIPT: (('GET', 'https://thedemontuan.dev/', 200), ('GET', 'https://thedemontuan.dev/api/posts?limit=1', 200),
+                  ('GET', 'https://api.thedemontuan.dev/healthz', 200), ('POST', 'https://live.thedemontuan.dev/ingest/crowdsec', 403)),
+         CPA_SCRIPT: (('GET', 'https://cpa-api.thedemontuan.dev/v1/models', 401),),
+         LIVE_SCRIPT: (('GET', 'https://live.thedemontuan.dev/', 200),)}
 
 
 def plan(root=ROOT):
@@ -122,6 +143,36 @@ def rendered(root=ROOT):
     return module(plan(root)['worker'])
 
 
+def owner(site):
+    return CPA_SCRIPT if site['rules'] == 'cliproxyapi' else SCRIPT
+
+
+def routes(edge):
+    """The routes apply wants: zone -> pattern -> Worker."""
+    wanted = {}
+    for host, site in edge['worker']['sites'].items():
+        wanted.setdefault(site['zone'], {})[host + '/*'] = owner(site)
+    live_zone = LIVE['host'].split('.', 1)[1]
+    wanted.setdefault(live_zone, {}).update({LIVE['host'] + '/*': LIVE_SCRIPT, INGEST: SCRIPT})
+    return wanted
+
+
+def worker_config(worker, script):
+    """config.mjs of one Worker: only its sites, their rules and nodes (the committed file has all)."""
+    if script == LIVE_SCRIPT:
+        # Nodes for the map's labels and the event filter; no weight, so a weight change leaves it alone.
+        return {'nodes': {node: {key: value for key, value in record.items() if key in ('ip', 'name', 'location')}
+                          for node, record in worker['nodes'].items()}, 'live': worker['live']}
+    sites = {host: site for host, site in worker['sites'].items() if owner(site) == script}
+    if script == CPA_SCRIPT:
+        nodes = {node for site in sites.values() for node in site['nodes']}
+        return {'nodes': {node: record for node, record in worker['nodes'].items() if node in nodes}, 'sites': sites,
+                'rules': {site['rules']: worker['rules'][site['rules']] for site in sites.values()}}
+    # Every node: the ingest takes CrowdSec's alerts from any node's address.
+    return {'nodes': worker['nodes'], 'sites': sites, 'rules': {site['rules']: worker['rules'][site['rules']] for site in sites.values()},
+            'live': {'host': worker['live']['host']}}
+
+
 def zones(client, wanted=None):
     """Zone ids by name in this account: the wanted ones (all must exist), or every one."""
     found = {zone['name']: zone['id'] for zone in inventory_list(client.get('/zones?per_page=50'))
@@ -159,21 +210,45 @@ def result(client, method, path, body=None):
     return client._response(method, path, body)[0]['result']
 
 
-def bindings(edge, migration_tag, live_zones=()):
-    metadata = {'main_module': 'index.mjs', 'compatibility_date': COMPATIBILITY_DATE, 'keep_bindings': ['secret_text'],
-                'bindings': [{'type': 'r2_bucket', 'name': name, 'bucket_name': bucket} for name, bucket in sorted(edge['buckets'].items())] +
-                [{'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}, WRITE_LIMIT,
-                 {'type': 'durable_object_namespace', 'name': 'LIVE', 'class_name': 'Live'},
-                 {'type': 'plain_text', 'name': 'LIVE_ZONES', 'text': json.dumps(sorted(live_zones))}]}
-    if edge['leased']:
-        metadata['bindings'] += [{'type': 'durable_object_namespace', 'name': 'LEASE', 'class_name': 'Lease'},
-                                 {'type': 'queue', 'name': 'WRITES', 'queue_name': QUEUE}]
-    tags = [tag for tag, _ in MIGRATIONS]
+def bindings(edge, migration_tag, live_zones=(), script=SCRIPT):
+    """Upload metadata of one Worker (without its DEPLOY_DIGEST); migrations past the deployed tag."""
+    if script == CPA_SCRIPT:
+        own = [METRICS]
+    elif script == LIVE_SCRIPT:
+        own = [{'type': 'durable_object_namespace', 'name': 'LIVE', 'class_name': 'Live'},
+               {'type': 'plain_text', 'name': 'LIVE_ZONES', 'text': json.dumps(sorted(live_zones))}]
+    else:
+        own = [{'type': 'r2_bucket', 'name': name, 'bucket_name': bucket} for name, bucket in sorted(edge['buckets'].items())] + [
+            METRICS, WRITE_LIMIT, {'type': 'durable_object_namespace', 'name': 'LIVE', 'class_name': 'Live', 'script_name': LIVE_SCRIPT}]
+        if edge['leased']:
+            own += [{'type': 'durable_object_namespace', 'name': 'LEASE', 'class_name': 'Lease'},
+                    {'type': 'queue', 'name': 'WRITES', 'queue_name': QUEUE}]
+    metadata = {'main_module': WORKERS[script][0], 'compatibility_date': COMPATIBILITY_DATE, 'keep_bindings': ['secret_text'],
+                'bindings': own + [VERSION]}
+    steps = MIGRATIONS.get(script, ())
+    tags = [tag for tag, _ in steps]
     done = tags.index(migration_tag) + 1 if migration_tag in tags else 0
     if done < len(tags):
-        metadata['migrations'] = {'new_tag': tags[-1], 'steps': [{'new_sqlite_classes': classes} for _, classes in MIGRATIONS[done:]],
+        metadata['migrations'] = {'new_tag': tags[-1], 'steps': [{'new_sqlite_classes': classes} for _, classes in steps[done:]],
                                   **({'old_tag': migration_tag} if done else {})}
     return metadata
+
+
+def parts(edge, script, worker_dir=WORKER):
+    """The modules one Worker uploads: (name, content type, bytes), config.mjs filtered to it."""
+    files = [('config.mjs', 'application/javascript+module', module(worker_config(edge['worker'], script)).encode())]
+    # text/plain: a Text module, imported as a string
+    return files + [(name, 'text/plain' if name.endswith('.html') else 'application/javascript+module', (worker_dir / name).read_bytes())
+                    for name in WORKERS[script]]
+
+
+def digest(metadata, files):
+    """What a Worker's upload holds, migrations aside (they depend on the deployed tag, not on the Worker)."""
+    content = hashlib.sha256(json.dumps({key: value for key, value in metadata.items() if key != 'migrations'},
+                                        sort_keys=True, separators=(',', ':')).encode())
+    for name, kind, data in files:
+        content.update(b'\0'.join((name.encode(), kind.encode(), str(len(data)).encode(), data)))
+    return content.hexdigest()
 
 
 def upload(client, edge, metadata):
