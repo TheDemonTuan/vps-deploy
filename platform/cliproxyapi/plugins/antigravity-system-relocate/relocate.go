@@ -19,6 +19,11 @@ var antigravitySystemParts = func() []byte {
 	return []byte(`[{"text":` + string(text) + `}]`)
 }()
 
+// hermesMarker opens the help paragraph every Hermes Agent system prompt carries, with its own
+// persona too. Hermes keeps its system prompt where it is, made acceptable by Home's
+// sensitive-patterns-replace rules (they rewrite systemInstruction only).
+const hermesMarker = "For help with Hermes Agent itself"
+
 // applies limits the plugin to Gemini models served by the Antigravity provider; every other
 // provider and model passes through untouched.
 func applies(toFormat, model string) bool {
@@ -27,7 +32,7 @@ func applies(toFormat, model string) bool {
 
 // relocate moves the client's system instruction to the start of the first user turn and leaves
 // Antigravity's own identity in systemInstruction: Google answers other agents' system prompts
-// (Claude Code, omp, Hermes, ...) with a bare 429 RESOURCE_EXHAUSTED, user turns it lets through
+// (Claude Code, omp, ...) with a bare 429 RESOURCE_EXHAUSTED, user turns it lets through
 // (OmniRoute PR #9701, CLIProxyAPI #7608). Returns nil when the body stays as it is.
 func relocate(body []byte) []byte {
 	prefix := ""
@@ -46,7 +51,7 @@ func relocate(body []byte) []byte {
 		return nil
 	}
 	moved := parts.Array()
-	if !hasText(moved) || (len(moved) == 1 && moved[0].Get("text").String() == antigravitySystem) {
+	if !hasText(moved) || mentions(moved, hermesMarker) || (len(moved) == 1 && moved[0].Get("text").String() == antigravitySystem) {
 		return nil
 	}
 
@@ -72,6 +77,15 @@ func relocate(body []byte) []byte {
 func hasText(parts []ojson.Result) bool {
 	for _, part := range parts {
 		if strings.TrimSpace(part.Get("text").String()) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func mentions(parts []ojson.Result, s string) bool {
+	for _, part := range parts {
+		if strings.Contains(part.Get("text").String(), s) {
 			return true
 		}
 	}

@@ -77,12 +77,14 @@ func TestRelocateBeforeLeadingModelTurn(t *testing.T) {
 	}
 }
 
-func TestRelocateLeavesBodiesWithoutClientSystem(t *testing.T) {
+func TestRelocateLeavesBodiesAsTheyAre(t *testing.T) {
 	for name, body := range map[string]string{
 		"no system":       `{"request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`,
 		"blank system":    `{"request":{"systemInstruction":{"parts":[{"text":"  "}]},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`,
 		"no contents":     `{"request":{"systemInstruction":{"parts":[{"text":"sys"}]}}}`,
 		"already handled": `{"request":{"systemInstruction":{"parts":[{"text":` + string(must(json.Marshal(antigravitySystem))) + `}]},"contents":[]}}`,
+		"hermes persona": `{"request":{"systemInstruction":{"role":"user","parts":[{"text":"You are Mahoraga, a coding bot.\n\nFor help with Hermes Agent itself — configuring, setting up, using, extending, or troubleshooting it — see the docs."}]},` +
+			`"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`,
 	} {
 		if relocate([]byte(body)) != nil {
 			t.Errorf("%s: body changed", name)

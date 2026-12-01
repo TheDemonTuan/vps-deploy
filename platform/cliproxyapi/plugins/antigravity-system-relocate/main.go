@@ -117,7 +117,7 @@ func handleMethod(method string, request []byte) ([]byte, error) {
 		reg.SchemaVersion = pluginabi.SchemaVersion
 		reg.Metadata = pluginapi.Metadata{
 			Name:             "antigravity-system-relocate",
-			Version:          "0.1.0",
+			Version:          "0.2.0",
 			Author:           "TheDemonTuan",
 			GitHubRepository: "https://github.com/TheDemonTuan/vps-deploy",
 		}

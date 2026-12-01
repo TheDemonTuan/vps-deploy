@@ -831,15 +831,16 @@ request. Each node serves the client API itself, with every account; nothing is 
   OMP, Hermes), even with the account's quota full; the same text in a user turn passes (#7608).
   For Gemini models, the plugin `antigravity-system-relocate` (`platform/cliproxyapi/plugins/`)
   moves the client's whole system prompt to the start of its first user turn and leaves
-  Antigravity's own identity as the system instruction (OmniRoute #9701), whatever the client;
-  every other model and provider passes it untouched. The role tests and builds it on each node
-  (`--tags cliproxyapi-plugins` alone) into `/var/lib/cliproxyapi/plugins/`, Home's `plugins.dir`
-  (`~/plugins`), and Home's `plugins.configs` turns it on (also in `config.yaml.j2`); a rebuilt
-  plugin restarts that node's CLIProxyAPI, which loads a file once. Claude and GPT-OSS models on
-  Antigravity still rely on Home's `oauth.providers.antigravity.sensitive-patterns-replace`, which
-  rewrites Hermes' flagged lines, same meaning, and drops other agents' identity sentences
-  (OmniRoute #10420): twelve rules, also in `config.yaml.j2`; a failing prompt there needs a new
-  rule for the line found by dropping lines from it (`logs/error-*.log` on the node).
+  Antigravity's own identity as the system instruction (OmniRoute #9701), except Hermes' (its
+  prompt always holds "For help with Hermes Agent itself"); every other model and provider passes
+  it untouched. The role tests and builds it on each node (`--tags cliproxyapi-plugins` alone)
+  into `/var/lib/cliproxyapi/plugins/`, Home's `plugins.dir` (`~/plugins`), and Home's
+  `plugins.configs` turns it on (also in `config.yaml.j2`); a rebuilt plugin restarts that node's
+  CLIProxyAPI, which loads a file once. Hermes, and Claude and GPT-OSS models on Antigravity, rely
+  on Home's `oauth.providers.antigravity.sensitive-patterns-replace` instead, which rewrites
+  Hermes' flagged lines in the system instruction, same meaning, and drops other agents' identity
+  sentences (OmniRoute #10420): twelve rules, also in `config.yaml.j2`; a failing prompt there
+  needs a new rule for the line found by dropping lines from it (`logs/error-*.log` on the node).
   `tos-pause-window: 6h`: after the first `403` for a ToS violation, every Antigravity account
   pauses 6 h.
 - **Claude compaction**: CLIProxyAPI's Claude Code cloak adds `context_management`, which Anthropic
