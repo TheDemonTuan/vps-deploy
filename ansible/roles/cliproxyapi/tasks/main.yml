@@ -210,6 +210,15 @@
       loop: "{{ cliproxyapi_homes }}"
       changed_when: true
 
+    - name: Tunnel script
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/cliproxyapi/home-tunnel.sh"
+        dest: /opt/platform/cliproxyapi/home-tunnel.sh
+        owner: root
+        group: root
+        mode: "0755"
+      register: cliproxyapi_tunnel_script
+
     - name: Tunnel units (one per Home on another node)
       ansible.builtin.template:
         src: "{{ platform_src }}/cliproxyapi/cliproxyapi-home-tunnel.service.j2"
@@ -226,7 +235,7 @@
       ansible.builtin.systemd_service:
         name: cliproxyapi-home-tunnel-{{ hostvars[item.cliproxyapi_home_target].edge_id }}.service
         enabled: true
-        state: "{{ 'restarted' if item.changed else 'started' }}"
+        state: "{{ 'restarted' if item.changed or cliproxyapi_tunnel_script.changed else 'started' }}"
         daemon_reload: "{{ item.changed }}"
       loop: "{{ cliproxyapi_tunnel_units.results }}"
       loop_control:

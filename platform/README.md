@@ -801,18 +801,19 @@ request. Each node serves the client API itself, with every account; nothing is 
 - **Home** (`platform/cliproxyapi/home`, container `cliproxyapi-home`, host network) listens on
   the `edge-cliproxyapi` gateway: n1's on `172.31.246.1:8327`, n2's on `172.31.246.1:8328`. Every
   node reaches both at those addresses: a Home node its own directly, the rest through
-  `cliproxyapi-home-tunnel-<id>.service`, an SSH forward to that Home (user `cpa-home`, a key
-  that may forward there only, from that node's address only); while that Home's node cannot be
-  reached, the forward goes to the other Home and tries the first again every 10 minutes. Each
-  node dials `HOME_JWT` (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role
-  from an enrollment, then the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`),
-  which names 8327; Home then gives it both Homes, and a running node moves to the other one by
-  itself about a minute and a half after its Home stops answering (503 meanwhile; measured with
-  n1's Home stopped). A node that starts while n1 answers SSH but its Home does not keeps
-  restarting until that Home is back: it starts from 8327 only. Traefik serves the panel from
-  either (health check `/management.html`). Both Homes write the one database, so either takes
-  every request. A PostgreSQL switchover restarts both Homes (they exit without their database):
-  about 20 s of 503.
+  `cliproxyapi-home-tunnel-<id>.service` (`home-tunnel.sh`), an SSH forward to that Home (user
+  `cpa-home`, a key that may forward there only, from that node's address only). While that Home
+  does not answer (no SSH, or `/management.html` failing for 15 s) the forward goes to the other
+  Home, and back within 30 s of the first answering again. Each node dials `HOME_JWT`
+  (`/etc/platform/cliproxyapi/home.env`, root 0600: made once by the role from an enrollment, then
+  the client certificate in `/var/lib/cliproxyapi/.cli-proxy-api/`), which names 8327; Home then
+  gives it both Homes. Measured 2026-12-01: with n1's Home stopped, clients saw no error (edge-lb
+  sends a request a node answers 503 to the next node), n3's forward moved in 15 s and its
+  CLIProxyAPI started while that Home was down. A running node takes about a minute to move: its
+  reconnect backoff (up to 30 s, CLIProxyAPI's own). Only n1's own CLIProxyAPI, which dials its
+  Home directly, does not start while that Home is down. Traefik serves the panel from either
+  (health check `/management.html`). Both Homes write the one database, so either takes every
+  request.
 - **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
   too (a second CLIProxyAPI or another gateway) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The
@@ -847,8 +848,10 @@ request. Each node serves the client API itself, with every account; nothing is 
   (uid 10011, 0750): `cluster.yaml` (the database's address and password, 0400), `auths/`,
   `logs/`; each node's `/var/lib/cliproxyapi/` (uid 10010, 0700): its client certificate, `logs/`.
 - **Home failover**: none to do. A lost Home node leaves the other Home on the same data; a lost
-  PostgreSQL leader is replaced by its synchronous standby within half a minute (below), and Home
-  reconnects (`target_session_attrs=read-write` over both database nodes).
+  PostgreSQL leader is replaced by its synchronous standby in 20 to 30 s (below), and Home
+  reconnects (`target_session_attrs=read-write` over both database nodes). Clients get 503 for
+  about a minute then (measured): the Homes restart without their database, then each CLIProxyAPI
+  waits out its own reconnect backoff. A planned `patronictl switchover`: about 20 s.
 - **Exposure**: on the API hosts Traefik (`dynamic/cliproxyapi.yml`) passes `/v1/` and `/v1beta/`
   except `/v1/tunnel` (a packet relay); everything else, the management API included, answers 403.
   AppSec skips prompt bodies there and the panel's bodies (`local-body-scope.yaml`); the panel is
@@ -882,6 +885,10 @@ from the pinned official image and PGDG's patroni) on `postgres_nodes` (n1, n2),
   confirmed write is never lost. Without an etcd majority nobody is promoted; `failsafe_mode`
   keeps the leader while it still reaches the standby. `docker exec postgres patronictl list`
   shows the members; `patronictl switchover` moves the leader by hand (the LAPI follows it).
+  Tested 2026-12-01 with a write every 0.5 s: the standby killed, no write failed (the longest
+  commit 3.2 s); the leader cut off from the others (its `pg-mesh-*` stopped), it demoted itself
+  in 14 s, n2 led after 28 s, never two leaders, 0 of 180 confirmed writes lost (its one
+  unconfirmed commit was rewound away); the leader killed, the standby led after 20 s, 0 of 167 lost.
 - **Network**: nodes reach each other over SSH only. Each node has its own loopback address
   `127.0.45.<n>` (`postgres_mesh`; the rest of 127/8 is local, Docker's bridges cannot reach it)
   and `pg-mesh-<id>.service` forwards the other nodes' addresses (5432, 8008 on database nodes,
@@ -893,7 +900,8 @@ from the pinned official image and PGDG's patroni) on `postgres_nodes` (n1, n2),
   (`pg_dump -Fc`) to `/var/lib/platform-postgres-backups/<db>-<day>.dump` and to OCI Object
   Storage (`postgres-<db>-<day>.dump`), 14 days each; peer alerts after 26 h without one.
   Restore one into an existing database, on the leader: `docker exec -i postgres pg_restore -d
-  <db> --clean --if-exists < <file>` (the container's own socket, as `postgres`).
+  <db> --clean --if-exists < <file>` (the container's own socket, as `postgres`). Both databases'
+  dumps, restored into a throwaway container, gave the live row counts (tested 2026-12-01).
 - **Data**: `/var/lib/platform-postgres` (the data directory, checksums on) and
   `/var/lib/platform-etcd`. A rebuilt node rejoins as standby by itself (Patroni clones the
   leader with `pg_basebackup`, `pg_rewind` for an old leader).
