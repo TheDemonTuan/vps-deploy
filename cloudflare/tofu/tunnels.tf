@@ -14,6 +14,11 @@ locals {
       { hostname = "minecraft-api.tuannguyenviet.site", origin_server_name = "minecraft-api.tuannguyenviet.site" },
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
       { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
+    ],
+    # The monitoring hub (ansible host_vars monitor_hub): Grafana and the metrics/logs ingest.
+    "n2-oci-sin2-arm-4c24g" = [
+      { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
+      { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
       { hostname = "monitor.thedemontuan.dev", origin_server_name = "monitor.thedemontuan.dev" },
       { hostname = "metrics.thedemontuan.dev", origin_server_name = "metrics.thedemontuan.dev" },
     ],
