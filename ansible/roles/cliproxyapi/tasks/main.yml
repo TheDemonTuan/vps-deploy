@@ -72,19 +72,22 @@
       register: cliproxyapi_db_env
       no_log: true
 
-    - name: Home's Compose file and port
+    - name: Home's Compose file
       ansible.builtin.copy:
-        src: "{{ item.src | default(omit) }}"
-        content: "{{ item.content | default(omit) }}"
-        dest: /opt/platform/cliproxyapi-home/{{ item.dest }}
+        src: "{{ platform_src }}/cliproxyapi/home/compose.yml"
+        dest: /opt/platform/cliproxyapi-home/compose.yml
         owner: root
         group: root
         mode: "0644"
-      loop:
-        - {src: "{{ platform_src }}/cliproxyapi/home/compose.yml", dest: compose.yml}
-        - {content: "HOME_PORT={{ cliproxyapi_home_port }}\n", dest: .env}
-      loop_control:
-        label: "{{ item.dest }}"
+
+    # Not in a loop with the Compose file: a loop's items render before the block's `when`.
+    - name: Home's port (compose.yml reads HOME_PORT)
+      ansible.builtin.copy:
+        content: "HOME_PORT={{ cliproxyapi_home_port }}\n"
+        dest: /opt/platform/cliproxyapi-home/.env
+        owner: root
+        group: root
+        mode: "0644"
 
     - name: Home's cluster settings
       ansible.builtin.template:
