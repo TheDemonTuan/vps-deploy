@@ -826,17 +826,22 @@ request. Each node serves the client API itself, with every account; nothing is 
 - **Retries**: Home's `routing.retry` (upstream's defaults, also in `config.yaml.j2`): once every
   account answered 429 or 5xx, up to three more rounds, each after waiting (at most 30 s) for the
   first account out of its cooldown, before the client sees the error.
-- **Antigravity**: Google answers some prompt text with a bare `429 RESOURCE_EXHAUSTED` that is no
-  quota (upstream #7583, #8521), lines of Hermes' prompt among it, even with the account's quota
-  full; the stricter accounts refuse it every time. Home's
-  `oauth.providers.antigravity.sensitive-patterns-replace` rewrites those lines, same meaning,
-  before they leave, and drops other agents' identity sentences (OmniRoute #10420): twelve rules,
-  also in `platform/cliproxyapi/config.yaml.j2` for a new Home. A new Hermes release or another
-  client's prompt may need more: drop lines from the system prompt of a failing request
-  (`logs/error-*.log` on the node) until it passes, then add a rule for that line; a long,
-  changing prompt (OMP's project context) fails too often for rules, so such a client falls back
-  to GPT, not Gemini. `tos-pause-window: 6h`: after the first `403` for a ToS violation, every
-  Antigravity account pauses 6 h.
+- **Antigravity**: Google answers some system-prompt text with a bare `429 RESOURCE_EXHAUSTED`
+  that is no quota (upstream #7583, #8521, #7904): other agents' identities and rules (Claude Code,
+  OMP, Hermes), even with the account's quota full; the same text in a user turn passes (#7608).
+  For Gemini models, the plugin `antigravity-system-relocate` (`platform/cliproxyapi/plugins/`)
+  moves the client's whole system prompt to the start of its first user turn and leaves
+  Antigravity's own identity as the system instruction (OmniRoute #9701), whatever the client;
+  every other model and provider passes it untouched. The role tests and builds it on each node
+  (`--tags cliproxyapi-plugins` alone) into `/var/lib/cliproxyapi/plugins/`, Home's `plugins.dir`
+  (`~/plugins`), and Home's `plugins.configs` turns it on (also in `config.yaml.j2`); a rebuilt
+  plugin restarts that node's CLIProxyAPI, which loads a file once. Claude and GPT-OSS models on
+  Antigravity still rely on Home's `oauth.providers.antigravity.sensitive-patterns-replace`, which
+  rewrites Hermes' flagged lines, same meaning, and drops other agents' identity sentences
+  (OmniRoute #10420): twelve rules, also in `config.yaml.j2`; a failing prompt there needs a new
+  rule for the line found by dropping lines from it (`logs/error-*.log` on the node).
+  `tos-pause-window: 6h`: after the first `403` for a ToS violation, every Antigravity account
+  pauses 6 h.
 - **Claude compaction**: CLIProxyAPI's Claude Code cloak adds `context_management`, which Anthropic
   refuses beside server-side `compaction` (400; OMP's `/compact` then falls back to its local
   summary). Home's `requests.payload.filter` (also in `config.yaml.j2`) drops it from requests that

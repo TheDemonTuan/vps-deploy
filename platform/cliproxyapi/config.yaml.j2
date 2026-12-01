@@ -70,3 +70,10 @@ oauth:
       - {name: gemini-4-hydrogen-xhigh, alias: claude-hydrogen-xhigh, fork: true}
       - {name: gemini-4-argon-high, alias: claude-argon-high, fork: true}
       - {name: gemini-3.8-flash-high, alias: claude-flash-high, fork: true}
+# Built on each node by the role into /var/lib/cliproxyapi/plugins (~ is /data in the container).
+plugins:
+  enabled: true
+  dir: "~/plugins"
+  configs:
+    # Gemini on Antigravity only: the client's system prompt moves to its first user turn (README).
+    antigravity-system-relocate: {enabled: true, priority: 1}
