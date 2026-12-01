@@ -92,7 +92,7 @@ h2{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:var(--dim);font-weight
     <div class="tile wide sub"><i style="color:var(--b)">CROWDSEC <span id="s-b">0</span></i><i style="color:var(--a)">APPSEC <span id="s-a">0</span></i><i style="color:var(--w)">CF WAF <span id="s-w">0</span></i></div>
     <div class="tile wide"><div class="l">REQUESTS / MIN · ALL HOSTS <span id="s-rpm" style="color:var(--text)"></span></div><canvas id="spark"></canvas></div>
   </section>
-  <section id="feedbox" class="panel" aria-label="Live feed"><h2>LIVE FEED</h2><ol id="feed"></ol></section>
+  <section id="feedbox" class="panel" aria-label="Live feed"><h2>LIVE FEED <span id="rate"></span></h2><ol id="feed"></ol></section>
   <section id="tops" class="panel" aria-label="Top lists, last 24 hours">
     <div><h2>VISITORS BY COUNTRY</h2><ol id="t-visitors" style="--c:var(--v)"></ol></div>
     <div><h2>ATTACK ORIGINS</h2><ol id="t-attackers" style="--c:var(--b)"></ol></div>
@@ -114,14 +114,18 @@ const CENT = "AD42.5,1.6;AE23.4,53.8;AF33.9,67.7;AG17.1,-61.8;AI18.2,-63.1;AL41.
 
 const $ = (id) => document.getElementById(id);
 const bg = $("bg"), fx = $("fx"), gb = bg.getContext("2d"), gx = fx.getContext("2d");
-const RAD = Math.PI / 180, MAX_ARCS = 160, LAT_TOP = 84, LAT_BOTTOM = -58;
+const RAD = Math.PI / 180, LAT_TOP = 84, LAT_BOTTOM = -58;
+// A flood is drawn as it is counted, not as one DOM row and arc per request: every TICK the events due
+// are grouped (kind, country, node, reason); each group is one arc, thicker as it grows, and the feed
+// takes at most ROWS_PER_TICK of them.
+const TICK = 250, MAX_ARCS = 160, LOW_ARCS = 60, MAX_RINGS = 300, ROWS_PER_TICK = 2, FEED_ROWS = 40, QUEUE_MAX = 3000;
 const COLORS = { v: "#29e3ff", h: "#2bffc6", bot: "#a78bfa", b: "#ff3b5c", a: "#ff8a1f", w: "#ffd23f" };
 const store = (k, v) => { try { v === undefined ? 0 : localStorage.setItem("live-" + k, v); return localStorage.getItem("live-" + k); } catch { return null; } };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const st = {
   globe: store("globe") === "1",
   low: store("low") === null ? (navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4 || reduced) : store("low") === "1",
-  paused: false, full: false, nodes: [], arcs: [], rings: [], queue: [], stats: null,
+  paused: false, full: false, nodes: [], arcs: [], rings: [], queue: [], stats: null, dirty: false, tick: 0, seen: [], budget: LOW_ARCS,
   lon0: 105, lat0: 18, dragUntil: 0, W: 0, H: 0, dpr: 1,
 };
 const cent = new Map(CENT.split(";").map((s) => [s.slice(0, 2), s.slice(2).split(",").map(Number)]));
@@ -226,17 +230,21 @@ const nearest = (la, lo) => {
 const jitter = (cc) => { const c = cent.get(cc); return c && [c[0] + (Math.random() - 0.5) * 3, c[1] + (Math.random() - 0.5) * 3]; };
 const tone = (e) => e.k !== "v" ? e.k : e.bot ? "bot" : e.node ? "v" : "h";
 
-function spawn(e, now) {
+function spawn(e, n, now) {
   const src = e.la !== undefined ? [e.la, e.lo] : jitter(e.cc);
   if (!src) return;
-  const c = tone(e);
-  st.rings.push({ p: src, c, t0: now, life: 900, r: 6 });
-  const node = st.nodes.find((n) => n.id === e.node) || (e.k === "v" ? null : nearest(src[0], src[1]));
-  if (!node || st.arcs.length >= MAX_ARCS) return;
+  const c = tone(e), w = Math.min(4, 1 + Math.log2(n)), t0 = now + Math.random() * TICK;
+  if (st.rings.length < MAX_RINGS) st.rings.push({ p: src, c, t0, life: 900, r: 6 * w, label: n >= 10 && !st.low ? "×" + fmt(n) : "" });
+  if (st.arcs.length >= st.budget) return;
+  const node = st.nodes.find((x) => x.id === e.node) || nearest(src[0], src[1]);
+  if (!node) return;
   const dst = node.loc, A = vec(src[0], src[1]), B = vec(dst[0], dst[1]);
   const om = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])));
-  // WAF blocks stop short: Cloudflare refused them before any node.
-  st.arcs.push({ e, c, A, B, om, src, dst, dlo: ((dst[1] - src[1] + 540) % 360) - 180, t0: now, dur: (reduced ? 700 : 1100) + om * 700, end: e.k === "w" ? 0.78 : 1, hit: false });
+  // An edge-cache view never left Cloudflare: a short hop toward the nearest node. WAF blocks stop
+  // short: Cloudflare refused them before any node.
+  const hop = e.k === "v" && !e.node, end = hop ? Math.min(0.6, 0.12 / (om || 1)) : e.k === "w" ? 0.78 : 1;
+  st.arcs.push({ e, c, w, A, B, om, src, dst, dlo: ((dst[1] - src[1] + 540) % 360) - 180, t0, end, hit: false,
+    dur: hop ? 650 / end : (reduced ? 700 : 1100) + om * 700 });
 }
 function point(a, s) {
   if (!st.globe) {
@@ -257,7 +265,9 @@ function frame(now) {
   if (st.low && now - last < 32) { raf = requestAnimationFrame(frame); return; }
   const dt = now - last; last = now;
   if (!st.low && dt < 200 && ++frames > 30) { slow = slow * 0.97 + (dt > 34 ? 0.03 : 0); if (slow > 0.6) setLow(true); }
-  while (st.queue.length && st.queue[0].due <= now) { const q = st.queue.shift(); spawn(feed(q.e, !q.old), now); }
+  // As many arcs as this device draws in time: fewer after a slow frame, slowly more after fast ones.
+  if (dt < 200) st.budget = dt > (st.low ? 45 : 24) ? Math.max(12, st.budget * 0.92) : Math.min(st.low ? LOW_ARCS : MAX_ARCS, st.budget + 0.5);
+  if (now - st.tick >= TICK) { st.tick = now; tick(now); }
   if (st.globe) {
     if (!reduced && now > st.dragUntil) st.lon0 -= (now - spin) * 0.004;
     spin = now; drawBg();
@@ -271,11 +281,14 @@ function draw(now) {
   const g = gx; g.clearRect(0, 0, st.W, st.H); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
   const seg = st.low ? 8 : 18;
   st.arcs = st.arcs.filter((a) => {
-    const p = (now - a.t0) / a.dur, head = Math.min(p, a.end), tail = Math.max(0, Math.min(head, p - 0.32));
+    const p = (now - a.t0) / a.dur;
+    if (p <= 0) return true;
+    const head = Math.min(p, a.end), tail = Math.max(0, Math.min(head, p - 0.32 * a.end));
     if (tail >= a.end) return false;
     if (!a.hit && p >= a.end) {
       a.hit = true;
-      st.rings.push({ p: a.end < 1 ? null : a.dst, at: a.end < 1 ? a : null, c: a.c, t0: now, life: a.e.k === "v" ? 700 : 1300, r: a.e.k === "v" ? 7 : a.end < 1 ? 11 : 16 });
+      if (st.rings.length < MAX_RINGS) st.rings.push({ p: a.end < 1 ? null : a.dst, at: a.end < 1 ? a : null, x: a.e.k === "w", c: a.c, t0: now,
+        life: a.e.k === "v" ? 700 : 1300, r: (a.e.k === "v" ? 7 : a.end < 1 ? 11 : 16) * a.w });
     }
     const pts = [];
     for (let i = 0; i <= seg; i++) pts.push(point(a, tail + (head - tail) * (i / seg)));
@@ -284,70 +297,89 @@ function draw(now) {
     const grad = g.createLinearGradient(first[0], first[1], lastp[0], lastp[1]);
     grad.addColorStop(0, "rgba(0,0,0,0)"); grad.addColorStop(1, COLORS[a.c]);
     g.strokeStyle = grad;
-    for (const [w, alpha] of st.low ? [[1.4, 1]] : [[5, 0.16], [1.6, 1]]) {
+    for (const [w, alpha] of st.low ? [[1.4 * a.w, 1]] : [[4 + 2.5 * a.w, 0.16], [1.2 + 0.6 * a.w, 1]]) {
       g.globalAlpha = alpha; g.lineWidth = w; g.beginPath();
       let pen = false;
       for (const q of pts) { if (!q[2]) { pen = false; continue; } pen ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); pen = true; }
       g.stroke();
     }
     g.globalAlpha = 1;
-    if (p < a.end && lastp[2]) { const s = st.low ? 8 : 14; g.drawImage(sprites[a.c], lastp[0] - s / 2, lastp[1] - s / 2, s, s); }
+    if (p < a.end && lastp[2]) { const s = (st.low ? 8 : 14) * (0.8 + 0.25 * a.w); g.drawImage(sprites[a.c], lastp[0] - s / 2, lastp[1] - s / 2, s, s); }
     return true;
   });
+  g.font = "10px ui-monospace,Menlo,Consolas,monospace";
   st.rings = st.rings.filter((r) => {
     const p = (now - r.t0) / r.life;
     if (p >= 1) return false;
+    if (p < 0) return true;
     const [x, y, vis] = r.p ? where(r.p[0], r.p[1]) : point(r.at, r.at.end);
     if (vis === false) return true;
     g.globalAlpha = 1 - p; g.strokeStyle = COLORS[r.c]; g.lineWidth = r.at ? 2 : 1.4;
     g.beginPath(); g.arc(x, y, 2 + r.r * p, 0, 7); g.stroke();
-    if (r.at) { const s = 4 + 4 * p; g.beginPath(); g.moveTo(x - s, y - s); g.lineTo(x + s, y + s); g.moveTo(x + s, y - s); g.lineTo(x - s, y + s); g.stroke(); }
+    if (r.x) { const s = 4 + 4 * p; g.beginPath(); g.moveTo(x - s, y - s); g.lineTo(x + s, y + s); g.moveTo(x + s, y - s); g.lineTo(x - s, y + s); g.stroke(); }
+    if (r.label) { g.fillStyle = COLORS[r.c]; g.fillText(r.label, x + 7, y - 6); }
     return true;
   });
   g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
 }
 
-// Feed rows, newest first. Every value is text: event fields come from attackers.
+// Feed rows. Every value is text: event fields come from attackers.
 const LABEL = { v: "VIEW", h: "CACHE", bot: "BOT", a: "APPSEC", w: "WAF" };
 const feedEl = $("feed");
-// count: false for history the server's totals already hold.
-function feed(e, count = true) {
-  if (count) {
-    const day = (st.stats ||= { day: {} }).day;
-    day[e.k] = (day[e.k] || 0) + (e.n || 1);
-    tiles();
-  }
-  if (st.paused) return e;
+function row(e, n = e.n || 1) {
   const c = tone(e), li = document.createElement("li"), time = document.createElement("time"), b = document.createElement("b"), wh = document.createElement("span"), wt = document.createElement("span");
   li.style.setProperty("--c", COLORS[c]);
   time.textContent = new Date(e.t).toLocaleTimeString([], { hour12: false });
   b.textContent = e.k === "b" ? (/ssh/.test(e.what) ? "SSH BAN" : /http|appsec|crs/.test(e.what) ? "WEB BAN" : "BAN") : LABEL[c];
   const from = [e.cc, e.city].filter(Boolean).join(" ") || "??", to = e.node || (e.k === "w" ? "edge" : e.k === "v" ? "edge" : "");
   wh.className = "wh"; wh.textContent = `${from} → ${to}${e.ip ? "  " + e.ip : ""}`;
-  wt.className = "wt"; wt.textContent = e.k === "v" ? (e.path || "") : `${short(e.what)}${e.path ? " " + e.path : ""}${e.n > 1 ? " ×" + e.n : ""}`;
+  wt.className = "wt"; wt.textContent = (e.k === "v" ? e.path || "" : `${short(e.what)}${e.path ? " " + e.path : ""}`) + (n > 1 ? `  ×${fmt(n)}` : "");
   li.title = [e.host, e.org && `AS${e.asn || "?"} ${e.org}`, e.ua, e.dur && `ban ${e.dur}`, e.act].filter(Boolean).join("\n");
   li.append(time, b, wh, wt);
-  feedEl.prepend(li);
-  while (feedEl.children.length > 60) feedEl.lastChild.remove();
-  return e;
+  return li;
 }
 
-// Live events: now; Cloudflare's minute batches: spread over the next 50 s, in order.
+// Live events: counted now, drawn at the next tick; Cloudflare's minute batches: spread over the
+// next 50 s, in order. History (the server's totals hold it): rows, and the last ones replayed.
 function take(events, initial) {
   const now = performance.now();
   if (initial) {
-    events.slice(0, -24).forEach((e) => feed(e, false));
-    events.slice(-24).forEach((e, i) => st.queue.push({ e, due: now + i * 140, old: true }));
+    feedEl.prepend(...events.slice(-FEED_ROWS, -24).reverse().map((e) => row(e)));
+    events.slice(-24).forEach((e, i) => st.queue.push({ e, due: now + i * 140 }));
   } else {
-    const waf = events.filter((e) => e.k === "w"), live = events.filter((e) => e.k !== "w");
-    let due = Math.max(now, st.queue.length ? st.queue[st.queue.length - 1].due : 0);
-    for (const e of live) st.queue.push({ e, due: (due = Math.max(now, due + 60)) });
-    const gap = waf.length ? Math.min(2500, 50_000 / waf.length) : 0;
+    const day = (st.stats ||= { day: {} }).day;
+    for (const e of events) if (!e.bot) day[e.k] = (day[e.k] || 0) + (e.n || 1);
+    st.dirty = true;
+    const waf = events.filter((e) => e.k === "w"), gap = waf.length ? Math.min(2500, 50_000 / waf.length) : 0;
     waf.forEach((e, i) => st.queue.push({ e, due: now + i * gap }));
-    st.queue.sort((a, b) => a.due - b.due);
-    if (st.queue.length > 400) st.queue.splice(0, st.queue.length - 400).forEach((q) => feed(q.e, !q.old));
+    for (const e of events) if (e.k !== "w") st.queue.push({ e, due: now });
+    // A hidden tab draws nothing: the oldest go, already counted.
+    if (st.queue.length > QUEUE_MAX) st.queue.splice(0, st.queue.length - QUEUE_MAX);
   }
   wake();
+}
+
+function tick(now) {
+  if (st.dirty) { st.dirty = false; tiles(); }
+  const due = [], later = [];
+  for (const q of st.queue) (q.due <= now ? due : later).push(q);
+  st.queue = later;
+  if (!due.length) return;
+  const groups = new Map();
+  let total = 0;
+  for (const { e } of due) {
+    const key = `${tone(e)}|${e.cc}|${e.node}|${e.k === "v" ? "" : e.what}`, n = e.n || 1, g = groups.get(key);
+    total += n;
+    if (g) { g.n += n; g.e = e; } else groups.set(key, { e, n });
+  }
+  st.seen.push([now, total]);
+  const list = [...groups.values()].sort((a, b) => b.n - a.n);
+  for (const g of list) spawn(g.e, g.n, now);
+  if (st.paused) return;
+  // Attacks before page views; the rest is in the counters and the rate.
+  const shown = list.filter((g) => g.e.k !== "v").concat(list.filter((g) => g.e.k === "v")).slice(0, ROWS_PER_TICK);
+  feedEl.prepend(...shown.map((g) => row(g.e, g.n)));
+  while (feedEl.children.length > FEED_ROWS) feedEl.lastChild.remove();
 }
 
 function tiles() {
@@ -443,15 +475,21 @@ bg.addEventListener("pointermove", (p) => {
 bg.addEventListener("pointerup", () => { drag = null; });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
-  // Back from a hidden tab: what queued meanwhile goes to the feed, not into a burst of arcs.
+  // Back from a hidden tab: what queued meanwhile is counted already, not a burst of arcs.
   const now = performance.now(); spin = now;
-  st.queue.filter((q) => q.due < now - 5000).forEach((q) => feed(q.e, !q.old));
-  st.queue = st.queue.filter((q) => q.due >= now - 5000);
+  st.queue = st.queue.filter((q) => q.due >= now - 2000);
   wake();
 });
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { layout(); if (st.stats) stats(st.stats); wake(); }, 150); });
-const clock = () => { $("clock").textContent = new Date().toISOString().slice(11, 19) + " UTC"; };
+// Each second: the clock, and the events per second drawn over the last 5 s.
+const clock = () => {
+  $("clock").textContent = new Date().toISOString().slice(11, 19) + " UTC";
+  const now = performance.now();
+  st.seen = st.seen.filter((s) => s[0] > now - 5000);
+  const rate = st.seen.reduce((sum, s) => sum + s[1], 0) / 5;
+  $("rate").textContent = rate >= 1 ? `· ${fmt(rate)}/s` : "";
+};
 setInterval(clock, 1000); clock();
 $("view").textContent = st.globe ? "MAP" : "GLOBE"; $("view").setAttribute("aria-pressed", String(st.globe));
 $("power").textContent = st.low ? "FX LOW" : "FX"; $("power").setAttribute("aria-pressed", String(st.low));
