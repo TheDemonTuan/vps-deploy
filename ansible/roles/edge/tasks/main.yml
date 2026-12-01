@@ -67,32 +67,37 @@
       dest: "/opt/platform/edge/certs/{{ cert.0 }}.{{ cert.1 }}"
       mode: "{{ '0644' if cert.1 == 'pem' else '0600' }}"
 
-- name: Look for the bouncer plugin (carries a local security patch, so it is copied, not fetched)
-  ansible.builtin.stat:
-    path: /opt/platform/edge/plugins-local/src
-  register: edge_plugin
+- name: Bouncer plugin inputs (its local security patch, the script that applies it)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/edge/{{ item.name }}"
+    dest: "/opt/platform/edge/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {name: bouncer-plugin.sh, mode: "0755"}
+    - {name: bouncer-plugin.patch, mode: "0644"}
 
-- name: Copy the bouncer plugin from {{ secrets_source }}
-  when: not edge_plugin.stat.exists
-  # One node at a time: they share the archive on secrets_source and in .cache/.
-  throttle: 1
-  block:
-    - name: Pack it on {{ secrets_source }}
-      ansible.builtin.command: tar czf /tmp/edge-plugins-local.tgz -C /opt/platform/edge plugins-local  # noqa: command-instead-of-module
-      delegate_to: "{{ secrets_source }}"
-      changed_when: false
+# shortcut: an upgrade leaves the previous tarball (about 100 kB) behind; prune if they pile up.
+- name: Bouncer plugin {{ edge_bouncer_plugin_version }} source, one tarball per pinned commit (group_vars)
+  ansible.builtin.get_url:
+    url: "https://codeload.github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tar.gz/{{ edge_bouncer_plugin_commit }}"
+    dest: "/opt/platform/edge/bouncer-plugin-{{ edge_bouncer_plugin_commit }}.tar.gz"
+    owner: root
+    group: root
+    mode: "0644"
 
-    - name: Fetch it
-      ansible.builtin.fetch:
-        src: /tmp/edge-plugins-local.tgz
-        dest: "{{ playbook_dir }}/.cache/edge-plugins-local.tgz"
-        flat: true
-      delegate_to: "{{ secrets_source }}"
-
-    - name: Unpack it
-      ansible.builtin.unarchive:
-        src: "{{ playbook_dir }}/.cache/edge-plugins-local.tgz"
-        dest: /opt/platform/edge
+# The same tree as before (the nodes' plugin is this commit with this patch): no change, no restart.
+- name: Bouncer plugin = that source with the patch (Traefik loads it at start)
+  when: not ansible_check_mode  # its inputs exist only after a real run
+  ansible.builtin.command: >-
+    /opt/platform/edge/bouncer-plugin.sh
+    /opt/platform/edge/bouncer-plugin-{{ edge_bouncer_plugin_commit }}.tar.gz
+    /opt/platform/edge/bouncer-plugin.patch
+    /opt/platform/edge/plugins-local/src/github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
+  register: edge_bouncer_plugin
+  changed_when: edge_bouncer_plugin.stdout == 'changed'
+  notify: Restart traefik
 
 - name: Look for the tunnel token
   ansible.builtin.stat:
