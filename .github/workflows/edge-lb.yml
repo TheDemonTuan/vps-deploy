@@ -44,10 +44,10 @@ on:
         options: [survey, apply, rollback, unroute]
         default: survey
       worker:
-        description: apply only this Worker and its hosts (a rollout); required for rollback and unroute (edge-lb-cpa or edge-lb-live)
+        description: apply only this Worker and its hosts (a rollout), or all; rollback and unroute need a real worker (unroute edge-lb-cpa or edge-lb-live)
         type: choice
-        options: ['', edge-lb, edge-lb-cpa, edge-lb-live]
-        default: ''
+        options: [all, edge-lb, edge-lb-cpa, edge-lb-live]
+        default: all
       version:
         description: rollback to this version id (default the one it served before)
         type: string
@@ -112,10 +112,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'survey'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The environment's secrets without a deployment record each hour (read-only).
-    environment:
-      name: production
-      deployment: false
+    # Read-only, with the repository-level secrets: no environment, so no deployment record each hour.
     concurrency:
       group: edge-lb-survey
       cancel-in-progress: true
@@ -131,9 +128,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          STRICT: ${{ github.event_name == 'schedule' && '--strict' || '' }}
+          STRICT: ${{ github.event_name == 'schedule' }}
         run: |
-          python3 cloudflare/edge_lb.py --operation survey $STRICT | tee "$RUNNER_TEMP/edge-lb-survey.json"
+          set -- --operation survey
+          if [ "$STRICT" = true ]; then set -- "$@" --strict; fi
+          python3 cloudflare/edge_lb.py "$@" | tee "$RUNNER_TEMP/edge-lb-survey.json"
           { echo '## edge-lb survey'; echo '```json'; cat "$RUNNER_TEMP/edge-lb-survey.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   apply:
     # rollback and unroute do not wait for (or depend on) the tests: they are the way back.
@@ -170,7 +169,8 @@ jobs:
         run: |
           set -- --operation "$OPERATION"
           if [ "$STEADY" = true ]; then set -- "$@" --steady; fi
-          if [ -n "$WORKER" ]; then set -- "$@" --worker "$WORKER"; fi
+          # all (and a push, which has no inputs): every Worker; edge_lb.py refuses rollback and unroute without one.
+          if [ -n "$WORKER" ] && [ "$WORKER" != all ]; then set -- "$@" --worker "$WORKER"; fi
           if [ -n "$VERSION" ]; then set -- "$@" --version "$VERSION"; fi
           if [ "$FORCE" = true ]; then set -- "$@" --force; fi
           if [ "$DIRECT" = true ]; then set -- "$@" --direct; fi
