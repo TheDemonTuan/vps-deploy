@@ -4,22 +4,28 @@
 Source of truth: hosts/<node>.yml `edge` (id, tunnel, weight) and registry/<app>.yml `balance`, plus
 CLIProxyAPI's two hosts on the nodes with `cliproxyapi: true` in ansible/host_vars (any node, no lease).
 `--operation render` writes edge-lb/config.mjs (committed; a test keeps it equal to the
-registry). `survey` reports and `apply` makes Cloudflare match it:
-- per node and zone, a proxied CNAME <id>-origin.<zone> to the node's tunnel, and the tunnel's
-  ingress for every balanced hostname the node serves;
-- the Worker `edge-lb` with its R2 bindings, routed on <hostname>/* for each balanced hostname
-  (Workers Paid). Routes fail open: if the Worker cannot run, the hostname's own DNS record (the
-  primary node's tunnel) serves everything, as before balancing. Other routes of those hostnames
-  that run no Worker or this one are removed;
-- with a `lease`: the Durable Object class Lease, the queue `edge-lb-writes` and its consumer,
-  and a cron trigger every minute; Analytics Engine dataset `edge_lb` always, and the rate limit
-  WRITE_LIMIT (every write from one address: 60 a minute per Cloudflare location).
-- the live map on LIVE['host'] (platform/README.md "Live map"): the Durable Object class Live, its
-  route and LIVE_ZONES (every zone of the account, whose WAF blocks it shows).
-Worker secrets (set once, kept across uploads): NODE_KEY, REPLAY_KEY, TELEGRAM_TOKEN,
-TELEGRAM_CHAT_ID, LIVE_ANALYTICS_TOKEN; `survey` lists missing ones. `stats` sums the last hour per node.
+registry). Three Workers share it, each uploaded with only its own hosts (worker_config) and
+modules (WORKERS), so a change to one leaves the others alone (platform/README.md "Change
+weights, rules or nodes"):
+- `edge-lb`: the balanced sites (mc-hub, mc-hub-api) with their R2 bindings; with a `lease` the
+  Durable Object class Lease, the queue `edge-lb-writes` and its consumer, a cron trigger every
+  minute; the rate limit WRITE_LIMIT (every write from one address: 60 a minute per Cloudflare
+  location); and the live map's CrowdSec ingest (route INGEST: its key derives from NODE_KEY);
+- `edge-lb-cpa`: CLIProxyAPI's hosts;
+- `edge-lb-live`: the live map on LIVE['host'] (platform/README.md "Live map"): the Durable Object
+  class Live, a cron trigger every minute and LIVE_ZONES (every zone of the account).
+All write the Analytics Engine dataset `edge_lb`. Routes are <hostname>/* (Workers Paid) and fail
+open: if a Worker cannot run, the hostname's own DNS record (the primary node's tunnel) serves
+everything, as before balancing. Other routes of those hostnames that run none of these Workers
+are removed. DNS and tunnels are OpenTofu's (cloudflare/tofu).
+`plan` (no Cloudflare access) names the Workers a change uploads; `survey` reports what `apply`
+would do; `apply` uploads only the Workers whose contents changed (their DEPLOY_DIGEST), each
+smoke-checked on its real hosts before it takes traffic, and moves routes before the Worker that
+gives them up changes; `rollback` returns one Worker to its previous version. Production runs
+them from .github/workflows/edge-lb.yml. Worker secrets (set once, kept across uploads): SECRETS;
+`survey` lists missing ones. `stats` sums the last hour per node.
 Adding a node: hosts/<node>.yml with `edge` and the apps it runs, the host in each app's
-`replica_hosts`, node bootstrap (platform/README.md); then render, commit, apply.
+`replica_hosts`, node bootstrap (platform/README.md); then render, commit, push.
 """
 import argparse
 import hashlib
