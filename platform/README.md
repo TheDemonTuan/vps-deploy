@@ -443,8 +443,11 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   (what `ops ansible …` sends: `site.yml` from the agent's checkout as `hermes-ops`, piped file
   transfers), and on the boss's node n4 `github <METHOD> /<path> [JSON]`: the GitHub API with the
   owner's own token (`/etc/platform/hermes-ops.github`, root 0600, written by hand on n1, copied by
-  the role to n4 only; the `gh` CLI token of the owner's workstation: `repo`, `workflow`; revoke it
-  under GitHub's authorized OAuth apps, then write a new one on n1 and run `--tags ops`), so the agent
+  the role to n4 only): fine-grained token "hermes-ops owner (bot n4)", the bot's alone (not the
+  workstation's `gh` login), all the owner's repositories, read and write on Actions,
+  Administration, Commit statuses, Contents, Environments, Issues, Pull requests, Secrets,
+  Variables and Workflows, expiring 2027-03-01 (GitHub mails before; a new one on n1, then
+  `--tags ops`; leaked: delete it under Settings, Fine-grained tokens), so the agent
   approves its own Cloudflare pull requests, re-runs their plan and does what its App may not
   (workflows, secrets, settings, rulesets), the token never leaving the node. All that for an hour,
   and only for the chat session that unlocked it: `ops` sends Hermes'
