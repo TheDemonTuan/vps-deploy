@@ -117,7 +117,7 @@ test('the public stream hides readers and cuts attackers to their network; the f
   const pub = object.join('public', '192.0.2.1') && env.object.state.getWebSockets('public')[0];
   const full = object.join('full', '192.0.2.2') && env.object.state.getWebSockets('full')[0];
   const reader = clean({ t: Date.now(), k: 'v', ip: '198.51.100.7', ua: 'Mozilla/5.0', org: 'Viettel', asn: 7552, cc: 'VN', la: 21.0285, lo: 105.8542, host: 'thedemontuan.dev', path: '/' });
-  const v6 = clean({ t: Date.now(), k: 'w', ip: '2001:db8::1', host: 'hermes.thedemontuan.dev', path: '/.env', ua: 'zgrab', cc: 'US', what: 'edge-probe-paths' });
+  const v6 = clean({ t: Date.now(), k: 'w', ip: '2001:db8::1', host: 'hermes.thedemontuan.dev', path: '/.env', ua: 'zgrab', cc: 'US', what: 'edge-probe-paths', rid: '8f1c2a3b4d5e6f70' });
   object.add([reader, v6]);
   const seen = pub.sent.at(-1).ev;
   assert.deepEqual(seen[0], { t: reader.t, k: 'v', cc: 'VN', path: '/', la: 21, lo: 105.9 });

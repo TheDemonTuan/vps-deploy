@@ -214,7 +214,7 @@ export class Live {
 
 // What the public page may see of an event.
 export function redact(event) {
-  const { ip, ua, host, asn, org, ...out } = event;
+  const { ip, ua, host, asn, org, rid, ...out } = event;
   if (event.k !== "v") Object.assign(out, { asn, org, ip: ip && mask(ip) });
   if (out.la !== undefined) [out.la, out.lo] = [Math.round(out.la * 10) / 10, Math.round(out.lo * 10) / 10];
   return JSON.parse(JSON.stringify(out));
