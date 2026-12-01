@@ -200,7 +200,7 @@
       register: cliproxyapi_home_sshd
 
     - name: "Each Home's node: reload sshd"
-      when: not ansible_check_mode and (cliproxyapi_home_keys.results | selectattr('item', 'equalto', item) | selectattr('changed') | list
+      when: not ansible_check_mode and (cliproxyapi_home_keys.results | selectattr('item', 'equalto', item) | selectattr('changed') | list | length > 0
             or (item == inventory_hostname and cliproxyapi_home_sshd.changed))
       ansible.builtin.shell: restorecon /etc/ssh/cpa-home.keys /etc/ssh/sshd_config.d/61-cpa-home.conf && /usr/sbin/sshd -t && systemctl reload sshd
       delegate_to: "{{ item }}"

@@ -37,11 +37,17 @@ answers() {
 # use lapi|agent: install that configuration.
 use() { cmp -s "$modes/$1.yaml.local" "$conf" || { cp "$modes/$1.yaml.local" "$conf.tmp" && mv -f "$conf.tmp" "$conf"; }; }
 
-want=agent
-if leader; then want=here; fi
+want=agent mode=agent
+if leader; then want=here mode=lapi; fi
 if [ "$(cat "$state" 2>/dev/null)" = "$want" ]; then
-  # Settled; a crowdsec that stopped (or skipped its start before Patroni answered) starts again.
-  if [ "$want" = here ]; then systemctl is-active --quiet crowdsec || systemctl start crowdsec; fi
+  if ! cmp -s "$modes/$mode.yaml.local" "$conf"; then
+    # Settled, with a new configuration from ansible/roles/crowdsec (the database's address, say).
+    use "$mode"
+    systemctl restart crowdsec
+  elif [ "$want" = here ]; then
+    # A crowdsec that stopped (or skipped its start before Patroni answered) starts again.
+    systemctl is-active --quiet crowdsec || systemctl start crowdsec
+  fi
   exit 0
 fi
 echo "crowdsec LAPI: $(cat "$state" 2>/dev/null || echo unset) -> $want"
