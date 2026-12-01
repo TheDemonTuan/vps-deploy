@@ -5,6 +5,7 @@ hermes_agents:
   # Code, OpenCode, the boss of the other agents, `ops` on every node), each its own sessions,
   # memory, skills, cron jobs and workspace. Coding (default) at @tdt_hermes_n3_bot (it started on
   # n3; the bot keeps its name), daily at @tdt_hermes_daily_bot (until 2026-11-30 its own agent on n2).
+  # desktop: each profile's own browser, signed in by the owner on its Screen in the Webapp.
   - name: hermes
     volume: data
     bridge: br-hermes
@@ -17,6 +18,7 @@ hermes_agents:
     web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}
     boss: true
     mcp: [context7, deepwiki]
+    desktop: true
     profiles:
       - name: default
         provider: cpa-claude
@@ -29,6 +31,8 @@ hermes_agents:
         prompt: "Bạn là profile daily của Hermes, bot Telegram @tdt_hermes_daily_bot: trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node và quota CLIProxyAPI. Bạn có đủ quyền và tool như profile coding (default, @tdt_hermes_n3_bot), nên làm được cả việc lập trình khi chủ bảo; việc code lớn chủ thường nhắn bot coding, hoặc giao cho nó bằng `hermes -p default -z \"<việc>\"` khi chủ bảo."
   # The owner's video edit/render agent, @tdt_hermes_video_bot. Drive: the owner's
   # (nguyenviettuanbp@gmail.com) "Hermes/hermes-video". vast: Lunar Rewind renders on Vast.ai.
-  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.5-flash-lite, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF, vast: true}
+  # web and desktop: its own Webapp (https://hermes-video.thedemontuan.dev) and browser, signed in
+  # by the owner on its Screen there.
+  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.5-flash-lite, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF, vast: true, web: {name: hermes-video-web, bridge: br-hermes-vw, subnet: 172.31.248.56/29}, desktop: true}
 # CLIProxyAPI (group_vars/edge.yml): the client API for this node's agents, and a copy of Home's database.
 cliproxyapi: true

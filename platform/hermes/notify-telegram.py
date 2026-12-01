@@ -3,7 +3,9 @@
 (the Webapp) waits for its user (an approval, a clarify question, sudo, a form), say so in the
 agent's Telegram home chat. Hermes redacts the prompt before a hook sees it; the bot token and the
 chat come from the profile's .env, then the agent's managed one over it, as Hermes loads them.
-Output and failures go nowhere: a hook never blocks the prompt.
+Usage: notify-telegram <webapp url> [bot api base]: the base defaults to the cloud Bot API; a bot on
+its local telegram-bot-api passes that server's. Output and failures go nowhere: a hook never
+blocks the prompt.
 """
 import json
 import os
@@ -42,7 +44,8 @@ def main() -> None:
             "Muốn trả lời ngay trên Telegram: trên web chat trong cuộc trò chuyện ở mục TELEGRAM, "
             "hoặc gõ /handoff telegram trong phiên web.")
     body = urllib.parse.urlencode({"chat_id": chat.strip(), "text": text, "disable_web_page_preview": "true"}).encode()
-    urllib.request.urlopen(f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}/sendMessage", body, timeout=10)
+    api = sys.argv[2] if len(sys.argv) > 2 else "https://api.telegram.org"
+    urllib.request.urlopen(f"{api}/bot{cfg['TELEGRAM_BOT_TOKEN']}/sendMessage", body, timeout=10)
 
 
 if __name__ == "__main__":
