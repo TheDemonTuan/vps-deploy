@@ -68,6 +68,9 @@ all)
   esac
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
+  # Stopped, ops still removes the nodes' output; calls already running end at their own limit.
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   # One snapshot of the nodes for the calls and the report.
   awk NF "$dir/ops-nodes" >"$tmp/nodes"
   if [ ! -s "$tmp/nodes" ]; then

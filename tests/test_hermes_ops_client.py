@@ -38,6 +38,12 @@ hang)  # a node that answers, then hangs and ignores SIGTERM
   exec sleep "$(cat "$f/hang")"
   ;;
 rewrite) printf 'n9 192.0.2.9\n' >"$f/policy/ops-nodes" ;;
+hold)  # started, then waits for the test's release file (or the guard)
+  touch "$f/started/$ip"
+  end=$(($(ms) + $(cat "$f/guard")))
+  until [ -e "$f/release" ] || [ "$(ms)" -ge "$end" ]; do sleep 0.01; done
+  exit 0
+  ;;
 esac
 mkdir "$f/live/$ip"
 live=("$f/live"/*)
@@ -85,11 +91,16 @@ class OpsClient(unittest.TestCase):
         self._dir.cleanup()
 
     def copy(self, deadline=None, grace=None):
-        text = SOURCE.replace('\ndir=/etc/hermes-policy\n', f'\ndir={self.f}/policy\n')
+        """ops.sh with the test's policy directory (never the real inventory), and shorter limits if asked."""
+        subs = [('\ndir=/etc/hermes-policy\n', f'\ndir={self.f}/policy\n')]
         if deadline is not None:
-            text = text.replace('\ndeadline=60\n', f'\ndeadline={deadline}\n')
+            subs.append(('\ndeadline=60\n', f'\ndeadline={deadline}\n'))
         if grace is not None:
-            text = text.replace('\ngrace=5\n', f'\ngrace={grace}\n')
+            subs.append(('\ngrace=5\n', f'\ngrace={grace}\n'))
+        text = SOURCE
+        for old, new in subs:
+            self.assertEqual(text.count(old), 1, f'ops.sh should have exactly one {old.strip()!r} line')
+            text = text.replace(old, new)
         path = self.f / 'ops.sh'
         path.write_text(text)
         return path, text
@@ -166,8 +177,6 @@ class OpsClient(unittest.TestCase):
 
     def test_a_hung_node_is_cut_after_deadline_and_grace_keeping_its_partial_output(self):
         self.script = self.copy(deadline=1, grace=1)
-        self.assertTrue('\ndeadline=1\n' in self.script[1], 'ops.sh should set deadline=60')
-        self.assertTrue('\ngrace=1\n' in self.script[1], 'ops.sh should set grace=5')
         self.fleet(3)
         self.mode('192.0.2.2', 'hang')
         rc, out, err, seconds = self.ops('all', 'containers')
@@ -211,6 +220,38 @@ class OpsClient(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertNotEqual(err, '')
         self.assertEqual((out, self.lines('args')), ('', []))
+
+    def test_a_stopped_fan_out_leaves_no_output_behind(self):
+        self.fleet(3)
+        (self.f / 'guard').write_text('20000')  # the held calls end on release, long before this
+        for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, 130)):
+            for marker in (self.f / 'started').iterdir():
+                marker.unlink()
+            (self.f / 'release').unlink(missing_ok=True)
+            for left in (self.f / 'tmp').iterdir():  # a failed earlier signal's leftovers
+                shutil.rmtree(left)
+            for i in (1, 2, 3):
+                self.mode(f'192.0.2.{i}', 'hold')
+            with self.subTest(signal=sig.name):
+                p = subprocess.Popen([SHELL, str(self.script[0]), 'all', 'containers'], env=self.env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                     text=True, start_new_session=True)
+                try:
+                    until = time.monotonic() + 10
+                    while len(list((self.f / 'started').iterdir())) < 3 and time.monotonic() < until:
+                        time.sleep(0.01)
+                    self.assertEqual(len(list((self.f / 'started').iterdir())), 3, 'all three calls should run')
+                    self.assertEqual(len(list((self.f / 'tmp').iterdir())), 1, 'the fan-out keeps one private dir')
+                    p.send_signal(sig)  # the parent only: its calls are held, not signalled
+                    self.assertEqual(p.wait(timeout=10), code)
+                    self.assertEqual(list((self.f / 'tmp').iterdir()), [])
+                finally:
+                    (self.f / 'release').touch()
+                    try:
+                        p.communicate(timeout=30)  # the held calls end once released and close the pipes
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid, signal.SIGKILL)
+                        p.communicate()
 
     # Everything else stays as it was
 
