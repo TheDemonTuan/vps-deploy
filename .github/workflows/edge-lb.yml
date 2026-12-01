@@ -1,0 +1,185 @@
+# The edge Workers edge-lb, edge-lb-cpa and edge-lb-live (cloudflare/edge_lb.py; platform/README.md
+# "Change weights, rules or nodes"). A pull request touches no Cloudflare: tests, config.mjs against
+# its rendering, and which Workers the change uploads. A push to main delivers only the Workers whose
+# contents changed, each checked on its real hosts before it takes traffic; anything a rollout does
+# (a new Worker, a route, a secret, a migration, a cron, the queue) fails it, naming the dispatch to
+# run next (Run workflow: operation apply, one worker at a time). By hand also: rollback (a Worker's
+# previous version) and unroute (a Worker's hosts back to edge-lb). Hourly: survey --strict, drift fails.
+name: edge-lb
+on:
+  pull_request:
+    paths:
+      - cloudflare/edge-lb/**
+      - cloudflare/edge_lb.py
+      - cloudflare/tunnel_api.py
+      - cloudflare/tests/test_edge_lb.py
+      - cloudflare/tests/test_edge_lb.mjs
+      - cloudflare/tests/test_live.mjs
+      - hosts/**
+      - registry/**
+      - ansible/host_vars/**
+      - lib/core.py
+      - .github/workflows/edge-lb.yml
+  push:
+    branches: [main]
+    paths:
+      - cloudflare/edge-lb/**
+      - cloudflare/edge_lb.py
+      - cloudflare/tunnel_api.py
+      - cloudflare/tests/test_edge_lb.py
+      - cloudflare/tests/test_edge_lb.mjs
+      - cloudflare/tests/test_live.mjs
+      - hosts/**
+      - registry/**
+      - ansible/host_vars/**
+      - lib/core.py
+      - .github/workflows/edge-lb.yml
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: survey is read-only; apply delivers changed Workers and moves routes; rollback returns one Worker to its previous version; unroute hands a Worker's hosts back to edge-lb
+        type: choice
+        options: [survey, apply, rollback, unroute]
+        default: survey
+      worker:
+        description: apply only this Worker and its hosts (a rollout), or all; rollback and unroute need a real worker (unroute edge-lb-cpa or edge-lb-live)
+        type: choice
+        options: [all, edge-lb, edge-lb-cpa, edge-lb-live]
+        default: all
+      version:
+        description: rollback to this version id (default the one it served before)
+        type: string
+        default: ''
+      force:
+        description: apply with a worker, delivered even when unchanged
+        type: boolean
+        default: false
+      direct:
+        description: apply with a worker, only after EDGE_SMOKE_DEPLOYMENT_REFUSED - all traffic at once, checked, previous version back on failure
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.16'
+      - run: python3 -m pip install 'PyYAML==6.0.3'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: edge-lb's own tests (cloudflare-deploy.yml runs all of cloudflare/tests)
+        run: |
+          python3 -m unittest discover -s cloudflare/tests -p 'test_edge_lb.py' -v
+          bun test ./cloudflare/tests/test_edge_lb.mjs ./cloudflare/tests/test_live.mjs
+      - name: Committed config.mjs equals its rendering
+        run: |
+          python3 cloudflare/edge_lb.py --operation render
+          git diff --exit-code -- cloudflare/edge-lb/config.mjs
+  plan:
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.16'
+      - run: python3 -m pip install 'PyYAML==6.0.3'
+      - name: Workers this change uploads (no Cloudflare access)
+        run: |
+          python3 cloudflare/edge_lb.py --operation plan --base base | tee "$RUNNER_TEMP/edge-lb-plan.json"
+          { echo '## edge-lb plan'; echo '```json'; cat "$RUNNER_TEMP/edge-lb-plan.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  survey:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'survey'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read-only, with the repository-level secrets: no environment, so no deployment record each hour.
+    concurrency:
+      group: edge-lb-survey
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.16'
+      - run: python3 -m pip install 'PyYAML==6.0.3'
+      - name: Survey (hourly, strict; drift fails)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STRICT: ${{ github.event_name == 'schedule' }}
+        run: |
+          set -- --operation survey
+          if [ "$STRICT" = true ]; then set -- "$@" --strict; fi
+          python3 cloudflare/edge_lb.py "$@" | tee "$RUNNER_TEMP/edge-lb-survey.json"
+          { echo '## edge-lb survey'; echo '```json'; cat "$RUNNER_TEMP/edge-lb-survey.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  apply:
+    # rollback and unroute do not wait for (or depend on) the tests: they are the way back.
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.test.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && (inputs.operation == 'rollback' || inputs.operation == 'unroute' ||
+        (inputs.operation == 'apply' && needs.test.result == 'success'))))
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: edge-lb-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.16'
+      - run: python3 -m pip install 'PyYAML==6.0.3'
+      - name: Deliver changed Workers (push, steady), or by hand a rollout step, rollback or unroute
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPERATION: ${{ github.event_name == 'push' && 'apply' || inputs.operation }}
+          STEADY: ${{ github.event_name == 'push' }}
+          WORKER: ${{ inputs.worker }}
+          VERSION: ${{ inputs.version }}
+          FORCE: ${{ inputs.force }}
+          DIRECT: ${{ inputs.direct }}
+        run: |
+          set -- --operation "$OPERATION"
+          if [ "$STEADY" = true ]; then set -- "$@" --steady; fi
+          # all (and a push, which has no inputs): every Worker; edge_lb.py refuses rollback and unroute without one.
+          if [ -n "$WORKER" ] && [ "$WORKER" != all ]; then set -- "$@" --worker "$WORKER"; fi
+          if [ -n "$VERSION" ]; then set -- "$@" --version "$VERSION"; fi
+          if [ "$FORCE" = true ]; then set -- "$@" --force; fi
+          if [ "$DIRECT" = true ]; then set -- "$@" --direct; fi
+          python3 cloudflare/edge_lb.py "$@" | tee "$RUNNER_TEMP/edge-lb-receipt.json"
+          { echo '## edge-lb receipt'; echo '```json'; cat "$RUNNER_TEMP/edge-lb-receipt.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: edge-lb-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/edge-lb-receipt.json
+          retention-days: 30
+          if-no-files-found: warn

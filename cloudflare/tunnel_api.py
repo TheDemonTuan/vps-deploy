@@ -31,6 +31,9 @@ def permission(path, method='GET'):
         return 'Zone WAF: Read'
     if '/rulesets' in path:
         return 'Cache Rules: Read' if method == 'GET' else 'Cache Rules: Edit'
+    for part, scope in (('/workers/routes', 'Workers Routes'), ('/workers/scripts', 'Workers Scripts'), ('/queues', 'Queues')):
+        if part in path:
+            return scope + (': Read' if method == 'GET' else ': Edit')
     return 'Zone: Read'
 
 

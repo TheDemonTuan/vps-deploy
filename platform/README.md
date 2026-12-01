@@ -5,7 +5,7 @@ else stays on its registry `host`. Only Cloudflare sits in between:
 
 ```mermaid
 flowchart LR
-  C[Client] --> W[Worker edge-lb<br/>route host/*]
+  C[Client] --> W[Worker edge-lb<br/>route host/*<br/>edge-lb-cpa: CLIProxyAPI]
   W -- "resolveOverride n1-origin" --> T1[Tunnel A] --> N1[n1 Traefik<br/>primary]
   W -- "resolveOverride n2-origin" --> T2[Tunnel B] --> N2[n2 Traefik<br/>replica]
   W -- "/media/*.jpg" --> R2M[(R2 mc-hub-media)]
@@ -159,22 +159,81 @@ flowchart LR
 
 ## Change weights, rules or nodes
 
-Edit `hosts/*.yml` / `registry/*.yml`, then:
+Edit `hosts/*.yml` / `registry/*.yml`, then
+`python3 cloudflare/edge_lb.py --operation render` (rewrites `edge-lb/config.mjs`; commit it).
+Drain a node with `weight: 0` (it still takes retries and pinned probes).
 
-```sh
-python3 cloudflare/edge_lb.py --operation render   # rewrites edge-lb/config.mjs; commit it
-CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… python3 cloudflare/edge_lb.py --operation survey
-CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… python3 cloudflare/edge_lb.py --operation apply
-```
+Three Workers, each with its own hosts, so a change to one leaves the others alone:
 
-`apply` creates the queue, uploads the Worker with its bindings (R2, Durable Object, queue,
-Analytics Engine; secrets are kept), its queue consumer and cron, and only then sets the routes
-(fail-open, Workers Paid); DNS and tunnels are OpenTofu's (`cloudflare/tofu`). Token: Workers
-Scripts Edit, Workers Routes Edit, Queues Edit, Zone Read. Worker secrets, once: `NODE_KEY` (also each node's `/etc/platform/edge-node-key`),
-`REPLAY_KEY` (also `edge-replay-key` in each node's mc-hub-api volume, owner 1000, 0600: a
-runtime.env key would change the containers' environment, which a release upgrade refuses),
-`TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` (`PUT .../workers/scripts/edge-lb/secrets`). Drain a node
-with `weight: 0` (it still takes retries and pinned probes).
+| Worker | Hosts (routes) | Entry, with | Durable Objects, cron, secrets |
+|---|---|---|---|
+| `edge-lb` | `thedemontuan.dev/*`, `api.thedemontuan.dev/*`, `live.thedemontuan.dev/ingest/*` | `index.mjs`, `feed.mjs` | `Lease`, queue, cron; `NODE_KEY`, `REPLAY_KEY`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` |
+| `edge-lb-cpa` | `cpa.thedemontuan.dev/*`, `cpa-api.thedemontuan.dev/*` | `cpa.mjs` | none |
+| `edge-lb-live` | `live.thedemontuan.dev/*` | `live.mjs`, `live.html` | `Live`, cron; `LIVE_ANALYTICS_TOKEN` |
+
+Shared modules go out with every Worker that imports them: `balance.mjs` (node choice: edge-lb,
+edge-lb-cpa), `clean.mjs` (map events: edge-lb, edge-lb-live), `version.mjs` (all three). Each
+Worker gets a `config.mjs` with only its hosts (the committed one has all). The more specific
+route wins, so CrowdSec's alerts reach edge-lb, which holds `NODE_KEY` to check their key
+(`sha256("live:" + NODE_KEY)`) and hands them to `Live` through its binding (`script_name`
+edge-lb-live).
+
+Production changes go through the workflow `.github/workflows/edge-lb.yml` (`CLOUDFLARE_API_TOKEN`
+in the `production` environment; Workers Scripts Edit, Workers Routes Edit, Queues Edit, Zone Read
+on every zone):
+
+- **Pull request**: edge-lb's own tests (`test_edge_lb.py`, `test_edge_lb.mjs`, `test_live.mjs`),
+  `config.mjs` equals its rendering, and `--operation plan`: which Workers the change uploads (each
+  Worker's digest at the base and the head; no Cloudflare access).
+- **Push to main**: `--operation apply --steady`. A Worker whose contents changed goes out as a
+  version at 0% beside the serving one, is checked on its real hosts through
+  `Cloudflare-Workers-Version-Overrides` (each answer must carry that version in `X-Edge-Version`
+  and the expected status: `SMOKE` in `edge_lb.py`), then takes all traffic; a failed check leaves
+  the old version serving. A Worker that did not change is not uploaded (its `DEPLOY_DIGEST`
+  binding matches). Anything a rollout does (a new Worker, a route, a secret, a Durable Object
+  migration, a cron, the queue) fails the job instead (`EDGE_NEEDS_ROLLOUT`, which names the
+  dispatch to run next).
+- **By hand** (Actions → edge-lb → Run workflow, from main; `gh workflow run edge-lb.yml --ref main
+  -f operation=… -f worker=…`):
+  - `survey`;
+  - `apply` with a `worker`: that Worker and its hosts. Routes move to it, and only after their
+    check does the Worker that gave them up change; it refuses to deliver a Worker that still
+    serves hosts another Worker should take. `force=true` delivers that Worker unchanged;
+    `direct=true`, only if Cloudflare refuses the 0% stage (`EDGE_SMOKE_DEPLOYMENT_REFUSED` names this
+    dispatch): all traffic to the new version at once, then checked, the previous version back at
+    once if the check fails;
+  - `rollback` with a `worker` (and a `version`, by default the one it served before): all its
+    traffic back at once, then its hosts checked by status. Then revert the change on main, or the
+    next push delivers it again;
+  - `unroute` with `worker` edge-lb-cpa or edge-lb-live: that Worker's hosts back on edge-lb, then
+    checked by status (a failed check puts them back). Only while edge-lb serves its version from
+    before the split (bindings with `LIVE_ZONES`, without `DEPLOY_DIGEST`), the only one that still
+    serves those hosts; otherwise refused: `rollback` edge-lb to that version first. A push or
+    `apply` moves them again, so fix the Worker before.
+- **Hourly**: `survey --strict` in `production` without a deployment record; fails on any drift
+  (an upload due, a route, a secret, a cron).
+
+First rollout of the split (each step a Run workflow on main, after its check passes):
+
+| Step | Inputs | Expect | If it goes wrong |
+|---|---|---|---|
+| R0 | `operation=survey` | uploads edge-lb-cpa, edge-lb-live, edge-lb; 4 route changes; LIVE_ANALYTICS_TOKEN missing on edge-lb-live | nothing changed |
+| R1 | `operation=apply worker=edge-lb-cpa` | edge-lb-cpa created, `cpa.`/`cpa-api.` routes moved, check passed; R0 again no longer lists edge-lb-cpa | a failed check puts the routes back by itself; later: `operation=unroute worker=edge-lb-cpa` |
+| R1b | `operation=apply worker=edge-lb-cpa force=true`, then `operation=rollback worker=edge-lb-cpa`, then `operation=apply worker=edge-lb-cpa` | the Versions path (0%, check, 100%) and a rollback work on the least critical Worker | refused 0%: `SMOKE_PERCENT = 0.01` |
+| R2 | `operation=apply worker=edge-lb-live`; set LIVE_ANALYTICS_TOKEN on edge-lb-live in the dashboard; the same again | first run stops at `EDGE_SECRETS_MISSING`; second: `live.…/ingest/*` to edge-lb, `live.…/*` to edge-lb-live, checks passed (edge-lb's 403 on the ingest proves the specific route wins) | a failed check puts the routes back by itself; later: `operation=unroute worker=edge-lb-live` |
+| R3 | `operation=apply worker=edge-lb` | a version at 0%, checked on `/`, `/api/posts`, `api.…/healthz`, the ingest; then 100% | a failed check keeps the old one; `EDGE_SMOKE_DEPLOYMENT_REFUSED`: `operation=apply worker=edge-lb direct=true`; later: `operation=rollback worker=edge-lb` |
+| R4 | `operation=apply`, then `operation=survey` | nothing written, `uploads` and `route_changes` empty | |
+
+`apply` writes nothing just to test its token: a missing permission fails at the first write that
+needs it, and every flow writes first what moves no traffic (a new version or a new Worker). It
+gives no new version to a Worker that lacks a secret, and moves no route to one: set them in the
+dashboard and run again. A new Worker or a Durable Object migration goes out whole (the Versions API takes no
+migration), so it gets no check before traffic. Workers secrets, once: `NODE_KEY` (also each
+node's `/etc/platform/edge-node-key`), `REPLAY_KEY` (also `edge-replay-key` in each node's
+mc-hub-api volume, owner 1000, 0600: a runtime.env key would change the containers' environment,
+which a release upgrade refuses), `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` on edge-lb;
+`LIVE_ANALYTICS_TOKEN` on edge-lb-live. Emergency: deleting a host's route lets its DNS record
+(the primary node's tunnel) serve it without a Worker.
 
 ## Balance another app
 
@@ -256,9 +315,9 @@ the nodes' `opc` keys); CI only lints it.
    image and `NODE_ROLE=replica`, publish the adapter-rendered route (slot `blue`, a new
    generation). Installer `--check`, then apply, with `--host <host>` and the same deploy public
    key (`install/README.md`); `restorecon -R` the release.
-6. `cloudflare/edge_lb.py --operation apply` with the new node's weight at 0 first (pinned probes
-   only), then `deployctl adopt --app <app>` on the node,
-   `systemctl enable --now vps-deploy-drain@<app>.timer`, and apply again with the real weight.
+6. Render and push the new node with its weight at 0 first (pinned probes only; the edge-lb
+   workflow delivers the Workers whose `config.mjs` changed), then `deployctl adopt --app <app>` on
+   the node, `systemctl enable --now vps-deploy-drain@<app>.timer`, and push again with the real weight.
    Add the host to the app's caller workflow (after the primary host).
 
 The monitoring hub (`monitor_hub: true`, n2) keeps its own `/etc/platform/monitor.env` (below);
@@ -334,7 +393,9 @@ UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs
 
 <https://live.thedemontuan.dev>: readers arriving on the site and attacks being blocked, on a flat
 map or a globe (Canvas 2D, no WebGL; `FX LOW` or a slow first second turns off glow and caps 30 fps).
-Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live.mjs`, SQLite, 24 h):
+Sources, all into the `Live` Durable Object of the Worker edge-lb-live (`cloudflare/edge-lb/live.mjs`,
+SQLite, 24 h; created fresh when the map left edge-lb, whose empty `Live` class only keeps its old
+namespace valid):
 
 - **Page views**: every document GET the Worker answers with 2xx or 304 on a balanced site (not a
   redirect, `/api/`, the writer's paths or a signed-in admin), with `request.cf`'s city, coordinates
@@ -345,11 +406,12 @@ Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live
   hover without a click counts too.
 - **CrowdSec**: the LAPI's profiles notify `http_livemap` on every ban (ssh-bf, http-*, …) and
   every AppSec block (`platform/crowdsec/http_livemap.yaml.j2`, geo from CrowdSec's GeoIP). It
-  posts to `/ingest/crowdsec` from a node's own address with `sha256("live:" + NODE_KEY)`.
+  posts to `/ingest/crowdsec` from a node's own address with `sha256("live:" + NODE_KEY)`; the
+  route `live.thedemontuan.dev/ingest/*` is edge-lb's, which checks the key (`feed.mjs`).
 - **Cloudflare WAF** blocks (`Edge IP bans`, probe paths, rate limit, managed rules; challenges are
   not blocks) and requests per minute on every host: GraphQL each cron minute, the last 5 minutes
   (they arrive about a minute late), each ray once, each event weighted by its sample interval.
-  Needs the Worker secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on every zone,
+  Needs edge-lb-live's secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on every zone,
   `LIVE_ZONES`); without it those two stay empty.
 
 Pages get a snapshot (totals, top lists, the last 120 events) and then the events every 250 ms over
@@ -361,7 +423,8 @@ An edge-cache view flies a short hop (it never left Cloudflare). `/` is public: 
 network or user agent, coordinates to 0.1°, attacker addresses as their /24 (/48). `/full/` is the
 Access app "Live Map (full)" (owner email) and shows everything; the Worker also checks its JWT
 (`LIVE` in `cloudflare/edge_lb.py`, the AUD from `tofu output live_full_aud`). Changes go out with
-`edge_lb.py --operation apply`; the CrowdSec side with `ansible-playbook site.yml --tags crowdsec`.
+the edge-lb workflow ("Change weights, rules or nodes"): a change to `live.mjs` or `live.html`
+uploads edge-lb-live alone; the CrowdSec side with `ansible-playbook site.yml --tags crowdsec`.
 
 ## Hermes agents (n3, n4)
 
@@ -778,8 +841,8 @@ request. Each node serves the client API itself, with every account; nothing is 
 | `https://cpa-api.thedemontuan.dev/v1` | the client API, every client | a client key |
 | <https://cpa.thedemontuan.dev/management.html> | Home's panel (and `/cpamc.html`) | Access (the owner's email), then the management key |
 
-- **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb`
-  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: the client's nearest ones, then
+- **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb-cpa`
+  (`cloudflare/edge-lb/cpa.mjs`, rules `any_node`; nothing else runs in it) picks the node: the client's nearest ones, then
   always the same one of those for the same client key (rendezvous hashing; the address without a
   key), so a client stays on one node, even on two lines. A stream dies with the node serving it;
   only that node's clients move, at their next request. Only while that node fails before
@@ -792,7 +855,7 @@ request. Each node serves the client API itself, with every account; nothing is 
   is CLIProxyAPI's own answer (`auth_not_found` for a model no account serves, say) and is never
   held. The account, and with it the provider's prompt cache, is Home's choice either way
   (session affinity in Home's database). The hosts' DNS records (n1's tunnel) serve only if the
-  Worker cannot run. `edge_lb.py --operation render` after a node joins or leaves, then `apply`
+  Worker cannot run. `edge_lb.py --operation render` after a node joins or leaves, then push
   ("Change weights, rules or nodes").
 - **Panel**: Home's panel (the same Home from every node) at `/management.html`, and the
   standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
@@ -891,7 +954,8 @@ request. Each node serves the client API itself, with every account; nothing is 
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
   `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home. Then
-  `edge_lb.py --operation render` (commit) and `apply`: the Worker sends it clients.
+  `edge_lb.py --operation render` (commit and push: the edge-lb workflow delivers edge-lb-cpa): the
+  Worker sends it clients.
 
 ## PostgreSQL (n1, n2; etcd also on n5)
 
@@ -1002,7 +1066,7 @@ the other says `agent`; every node's `cscli lapi status` must authenticate. Chec
 delete with a short TEST-NET decision, not a real visitor. Never start a second controller.
 
 The deploy engine still follows the registry: until `host` and `replica_hosts` are swapped in
-the balanced apps' registries (render, release, `edge_lb.py --operation apply`), mc-hub-api's
+the balanced apps' registries (render, release, the edge-lb workflow's apply), mc-hub-api's
 pre-release backup on the old `host` fails and stops its deploys; the `role` file keeps each
 node's role across deploys either way.
 

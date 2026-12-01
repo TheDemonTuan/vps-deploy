@@ -468,7 +468,7 @@ installed binding, so the API side goes first.
    mc-hub-api slot (Compose parity, see above), installer `--check` then apply, `restorecon -R`
    the release, bump the API repository's pin.
 3. **Release B, site side**: `mc-hub` gets `api_host: <new>` and `dashboard_alias_host: <old>`.
-   Same VPS steps for mc-hub, reinstall mc-hub-api at B, also run `cloudflare/edge_lb.py` apply,
+   Same VPS steps for mc-hub, reinstall mc-hub-api at B, also let the edge-lb workflow apply (`platform/README.md` "Change weights, rules or nodes"),
    then `mc-hub-access.yml` and `mc-hub-cache.yml` apply. In the website set `SITE` in
    `astro.config.mjs` (canonical, sitemap, hreflang, RSS, JSON-LD) and bump its pin.
 4. **Cut over**: Single Redirects in the old zone (apex and older hostnames) to `https://<new>`,
