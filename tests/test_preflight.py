@@ -74,6 +74,38 @@ class InstallerCommandErrors(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 'COMMAND_FAILED')
 
 
+class ReleaseLabels(unittest.TestCase):
+    """Copies keep the source's SELinux label (admin_home_t from /root): systemd then cannot exec deployctl."""
+
+    def install(self, reuse, restorecon=True):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            source, releases = base / 'source', base / 'releases'
+            for area in installer.AREAS:
+                (source / area).mkdir(parents=True)
+            releases.mkdir()
+            destination = releases / ('a' * 40)
+            if reuse:
+                destination.mkdir()
+            with mock.patch.object(installer, 'RELEASES', releases), mock.patch.object(installer, 'tree', return_value={}), \
+                    mock.patch.object(installer.os, 'chown'), mock.patch.object(installer, 'trusted_path') as trusted, \
+                    mock.patch.object(installer.os.path, 'lexists', side_effect=lambda p: restorecon and str(p) == '/usr/sbin/restorecon'), \
+                    mock.patch.object(installer, 'run') as run:
+                installer.release_copy(source, destination, {})
+            return run, trusted, destination
+
+    def test_a_fresh_or_reused_release_is_relabeled(self):
+        for reuse in (False, True):
+            with self.subTest(reuse=reuse):
+                run, trusted, destination = self.install(reuse)
+                run.assert_called_once_with('/usr/sbin/restorecon', '-R', str(destination))
+                trusted.assert_any_call(Path('/usr/sbin/restorecon'))
+
+    def test_without_restorecon_nothing_runs(self):
+        run, _, _ = self.install(False, restorecon=False)
+        run.assert_not_called()
+
+
 class InstallerBusy(unittest.TestCase):
     def busy(self, operation, status):
         with tempfile.TemporaryDirectory() as name:
