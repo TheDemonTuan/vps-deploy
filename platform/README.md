@@ -243,6 +243,35 @@ which a release upgrade refuses), `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` on edge-l
 3. Add `replica_hosts` and `balance` to `registry/<app>.yml`, render, release, install the app
    on the new hosts (below), point its caller workflow at every host (`host` first), apply.
 
+## Remove an app's route from one node
+
+The node stops serving the app; the app stays (containers, state, data, enrollment) and its route
+comes back from its state. Rehearsed by `tests/integration/platform-smoke.sh`
+(`ONBOARD_ROUTE_REMOVAL_OK`). A balanced app first leaves that node at the edge ("Change weights,
+rules or nodes"), or the edge keeps sending it readers. Pause the app's caller workflow: until the
+route is back, `deployctl status --strict` fails on the node and its deploys there are refused.
+
+As root on the node, with `APP`, `DYN` (the host's `traefik.dynamic_dir`) and `R` (`platform_ref`
+in `/etc/vps-deploy/apps/$APP/host.json`) set; the app's own and the shared publish lock keep any
+deploy out meanwhile:
+
+```sh
+systemctl stop "vps-deploy-drain@$APP.timer"
+flock -x "/run/lock/vps-deploy/$APP@operation.lock" flock -x /run/lock/vps-deploy/traefik.lock rm "$DYN/$APP.yml"
+```
+
+To put it back, render it from the app's state, never from a copy of the old file. The three hosts are
+`dashboard_host`, `dashboard_alias_host` and `api_host` of `host.json` (empty ones as `''`):
+
+```sh
+read -r slot generation < <(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["active"]["slot"], s["generation"])' "/var/lib/vps-deploy/apps/$APP/state.json")
+flock -x "/run/lock/vps-deploy/$APP@operation.lock" flock -x /run/lock/vps-deploy/traefik.lock \
+  sh -c 'bash "$1" "$2" "$3" "$4" "$5" "$6" > "$7" && chmod 0644 "$7"' sh \
+  "/opt/vps-deploy/releases/$R/apps/$APP/adapter.sh" "$slot" "$generation" '<dashboard_host>' '<dashboard_alias_host>' '<api_host>' "$DYN/$APP.yml"
+"/opt/vps-deploy/releases/$R/bin/deployctl" status --app "$APP" --strict   # "healthy": true
+systemctl is-enabled --quiet "vps-deploy-drain@$APP.timer" && systemctl start "vps-deploy-drain@$APP.timer"
+```
+
 ## Add a node
 
 `hosts/<host>.yml` is the inventory; `ansible/` gives every node the same platform layer
