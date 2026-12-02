@@ -1,15 +1,22 @@
-"""platform/postgres: the image tag follows the Dockerfile, so a merged base or Patroni bump builds a new image."""
+"""platform/postgres: the image tag follows the Dockerfile, so a merged base or Patroni bump builds a new image.
+
+Needs Ansible (the interpreter ansible-playbook runs on); skipped elsewhere.
+"""
 from pathlib import Path
 import tempfile
 import unittest
 
-from ansible.errors import AnsibleError
-from ansible.parsing.dataloader import DataLoader
-from ansible.plugins.loader import init_plugin_loader
-from ansible.template import Templar, trust_as_template
-import yaml
+try:
+    import yaml
+    from ansible.errors import AnsibleError
+    from ansible.parsing.dataloader import DataLoader
+    from ansible.plugins.loader import init_plugin_loader
+    from ansible.template import Templar, trust_as_template
+    init_plugin_loader()  # as ansible-playbook does, so lookup('ansible.builtin.file') resolves
+    SKIP = None
+except ImportError as err:
+    SKIP = f'Ansible or PyYAML not importable: {err}'
 
-init_plugin_loader()  # as ansible-playbook does, so lookup('ansible.builtin.file') resolves
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / 'platform/postgres/compose.yml.j2'
 # One database node, enough for the postgres role's render of compose.yml.j2.
@@ -29,6 +36,7 @@ def with_dockerfile(text):
     return platform
 
 
+@unittest.skipIf(SKIP, SKIP)
 class PostgresImageTag(unittest.TestCase):
     def render(self, text):
         with with_dockerfile(text) as platform:
