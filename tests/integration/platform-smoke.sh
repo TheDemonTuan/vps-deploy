@@ -324,6 +324,19 @@ demo_poll demo-reconcile | assert_json '{"status":"complete","healthy":true}'
 [[ $(sha256sum "$state/state.json" | cut -d' ' -f1) == "$state_before" && $(sha256sum "$fixture/dynamic/fixture-app.yml" | cut -d' ' -f1) == "$route_before" ]]
 printf 'DEMO_DEPLOY_ROLLBACK_RECONCILE_OK\n'
 
+# The promotion gate's evidence: read only and inline like status (no lock, receipt or state write).
+# demo names no registry verify paths, so the node samples its health path; the fixture's Traefik
+# serves no metrics, so counters are None (the gate's "synthetic only" path).
+verified() { python3 -c 'import json,sys
+v=json.loads(sys.stdin.read().strip().splitlines()[-1]); s=v["verify"]["samples"]
+assert v["healthy"] is True and list(s)==["/healthz"] and [c for c,_ in s["/healthz"]]==[200]*3, v
+assert v["verify"]["counters"] is None or set(v["verify"]["counters"])=={"requests","errors"}, v'; }
+demo_state_before=$(sha256sum "$demo_state/state.json" | cut -d' ' -f1)
+printf '{"version":1,"op":"verify","app":"demo","request_id":"demo-verify"}' | demo_ssh | verified
+(cd "$fixture/source" && DEPLOY_KEY_FILE="$fixture/demo-key" GITHUB_STEP_SUMMARY="$fixture/demo-summary" python3 "$root/scripts/ssh-request.py" --fixture --platform-root "$release" --app demo --host fixture-local --operation verify --component app --source-sha "$demo_sha" --platform-ref "$release_sha" --config .deploy/app.yml --request-id demo-verify-transport) | verified
+[[ $(sha256sum "$demo_state/state.json" | cut -d' ' -f1) == "$demo_state_before" && ! -e $demo_state/requests/demo-verify && ! -e $demo_state/requests/demo-verify-transport ]]
+printf 'VERIFY_OP_OK\n'
+
 
 
 foreign=$(printf '{"version":1,"op":"status","app":"acb"}' | ssh_request || true)

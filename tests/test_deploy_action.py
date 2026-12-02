@@ -185,5 +185,36 @@ class DeployActionBoundary(unittest.TestCase):
         self.assertIn("AAAAC3NzaC1lZDI1NTE5AAAAIA754IShwuzQAEHyEvFSNs2b8NkkeO9SaeB2TVpNpVWw", known)
         self.assertNotIn("AAAAIP///", known)
 
+
+class VerifyTransport(unittest.TestCase):
+    def test_verify_is_one_status_shaped_call_without_platform_check_or_summary_row(self):
+        import importlib.util
+        import io
+        import json
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("ssh_request", ROOT / "scripts/ssh-request.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        answer = {"status": "complete", "healthy": True, "platform_ref": "c" * 40,
+                  "verify": {"samples": {"/": [[200, 5]]}, "counters": None}}
+        seen = []
+
+        def run(ssh, input, timeout, **_):
+            seen.append((json.loads(input), timeout))
+            return SimpleNamespace(returncode=0, stdout=json.dumps(answer), stderr="")
+        args = SimpleNamespace(operation="verify", app="mc-hub", request_id="r-verify-1", platform_ref="a" * 40,
+                               source_sha="b" * 40, image="")
+        payload = {"version": 1, "op": "verify", "app": "mc-hub", "request_id": "r-verify-1"}
+        with tempfile.TemporaryDirectory() as name, redirect_stdout(io.StringIO()) as out, \
+                mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(pathlib.Path(name) / "summary")), \
+                mock.patch.object(module.subprocess, "run", side_effect=run):
+            module.dispatch(args, payload, ["ssh"])
+            self.assertFalse((pathlib.Path(name) / "summary").exists())
+        # Worst case on the node: 6 paths x 3 samples x 5 s.
+        self.assertEqual(seen, [(payload, 120)])
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["verify"], answer["verify"])
+
 if __name__ == "__main__":
     unittest.main()

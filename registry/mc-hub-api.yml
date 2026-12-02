@@ -30,3 +30,6 @@ balance:
   # nodes' lease renewals; readers reach the API on the site's /api/ (mc-hub.yml).
   lease: mc-hub-api
   primary_paths: []
+# Promotion gate (scripts/rollout.py): public reads through the site's /api/ (the API host serves
+# only /healthz). Never /api/dl or admin paths.
+verify: {host: thedemontuan.dev, paths: [/api/settings, /api/posts]}

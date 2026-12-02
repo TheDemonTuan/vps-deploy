@@ -47,6 +47,16 @@ class Validation(unittest.TestCase):
         with self.assertRaisesRegex(Failure, 'INVALID_COMPONENT'):
             request(BASE.replace('"app":"demo-app"', '"app":"demo"').replace('"component":"app"', '"component":"invalid"').encode(), DEMO)
 
+    def test_verify_request_shape(self):
+        good = '{"version":1,"op":"verify","app":"demo-app","request_id":"canary-1-verify-0"}'
+        self.assertEqual(request(good.encode(), PROFILE)['op'], 'verify')
+        self.assertEqual(request(b'{"version":1,"op":"verify","app":"demo-app"}', PROFILE)['op'], 'verify')
+        for bad in (good.replace('}', ',"component":"app"}'), good.replace('}', ',"platform_ref":"%s"}' % ('a' * 40)),
+                    good.replace('"app":"demo-app"', '"app":"acb"'), good.replace('canary-1-verify-0', '../verify'),
+                    good.replace('"op":"verify"', '"op":"verify","op":"verify"'), good.replace('"version":1', '"version":true')):
+            with self.subTest(bad=bad), self.assertRaises(Failure):
+                request(bad.encode(), PROFILE)
+
     def test_atomic_replacement_and_mode(self):
         with tempfile.TemporaryDirectory() as home:
             path = Path(home)/'state.json'
