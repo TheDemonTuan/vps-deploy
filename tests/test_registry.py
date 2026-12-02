@@ -86,6 +86,10 @@ class Registration(unittest.TestCase):
                 with self.assertRaises(Failure):
                     app_registration(directory.parent, 'mc-hub-api')
 
+    def test_registered_verify_paths(self):
+        self.assertEqual(app_registration(ROOT, 'mc-hub')['verify'], {'paths': ['/', '/rss.xml', '/sitemap.xml', '/search.json']})
+        self.assertEqual(app_registration(ROOT, 'mc-hub-api')['verify'], {'host': 'thedemontuan.dev', 'paths': ['/api/settings', '/api/posts']})
+
     def test_verify_paths_validated(self):
         raw = ''.join(line for line in (ROOT / 'registry/mc-hub-api.yml').read_text().splitlines(True) if not line.startswith('verify:'))
         good = ("verify: {paths: ['/', /rss.xml, /sitemap.xml, /search.json]}",

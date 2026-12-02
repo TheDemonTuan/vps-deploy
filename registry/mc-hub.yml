@@ -65,3 +65,5 @@ balance:
       Content-Type: image/jpeg
       X-Content-Type-Options: nosniff
       Content-Security-Policy: "default-src 'none'; sandbox"
+# Promotion gate (scripts/rollout.py): public, read-only pages the first host must serve after a deploy.
+verify: {paths: ['/', /rss.xml, /sitemap.xml, /search.json]}
