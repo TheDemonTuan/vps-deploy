@@ -88,6 +88,17 @@ class PromotionGate(unittest.TestCase):
     def test_decide_paths_changed_fails(self):
         self.assertFalse(decide(observed(), observed(1000), observed(1500, paths=("/",)))[0])
 
+    def test_decide_missing_samples_fail(self):
+        empty = observed(1500, paths=())
+        self.assertFalse(decide(observed(paths=()), observed(1000, paths=()), empty)[0])
+        for which in range(3):
+            answers = [observed(), observed(1000), observed(1500)]
+            answers[which]["samples"]["/api/posts"] = []
+            with self.subTest(which=which):
+                passed, reason = decide(*answers)
+                self.assertFalse(passed)
+                self.assertIn("missing samples", reason)
+
     def test_decide_low_traffic_is_synthetic_only(self):
         passed, reason = decide(observed(), observed(1000), observed(1000 + 6 + 12))
         self.assertTrue(passed, reason)

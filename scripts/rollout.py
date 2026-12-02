@@ -61,6 +61,8 @@ def decide(before, proved, after):
     paths = set(before["samples"])
     if set(proved["samples"]) != paths or set(after["samples"]) != paths:
         return False, "verify paths changed between samples"
+    if not paths or any(not answer["samples"][path] for answer in (before, proved, after) for path in paths):
+        return False, "missing samples"
     for answer in (proved, after):
         for path, samples in sorted(answer["samples"].items()):
             for code, _ in samples:
