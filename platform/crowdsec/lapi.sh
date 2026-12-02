@@ -14,11 +14,13 @@
 # State: /var/lib/platform-peer/lapi, "here" or "agent", written once settled.
 set -euo pipefail
 umask 077
-[ -n "${NODE:-}" ] || . /etc/platform/peer.env
+# A new node has no peer.env until the peer role (after crowdsec in site.yml): it is no leader yet,
+# and its tunnel (ExecCondition "agent") must start without it.
+[ -n "${NODE:-}" ] || [ ! -e /etc/platform/peer.env ] || . /etc/platform/peer.env
 conf=/etc/crowdsec/config.yaml.local
 # Patroni on this node's mesh address (127.0.45.<n> for n<n>, group_vars postgres_mesh) answers
 # 200 only on the leader; a node without PostgreSQL refuses at once. Quiet: every 5 s.
-leader() { curl -fs -m 2 -o /dev/null "http://127.0.45.${NODE#n}:8008/primary"; }
+leader() { [ -n "${NODE:-}" ] && curl -fs -m 2 -o /dev/null "http://127.0.45.${NODE#n}:8008/primary"; }
 # An agent's configuration turns the API server off; anything else serves it.
 serving() { ! grep -q '^ *enable: false' "$conf" 2>/dev/null; }
 case ${1:-} in
