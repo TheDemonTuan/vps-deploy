@@ -28,6 +28,7 @@ STATE = Path('/var/lib/vps-deploy/apps')
 LOCKS = Path('/run/lock/vps-deploy')
 SYSTEMD = Path('/etc/systemd/system')
 LIBEXEC = Path('/usr/local/libexec')
+RESTORECON = Path('/usr/sbin/restorecon')
 
 
 def run(*args, timeout=30, check=True):
@@ -140,9 +141,20 @@ def tree(root):
     return result
 
 
+def relabel(release):
+    # copytree keeps the source's SELinux label (admin_home_t from /root): systemd cannot exec deployctl.
+    if os.path.lexists(RESTORECON):
+        # EL9/EL10: a root-owned symlink to setfiles, which acts as restorecon by argv[0]: exec the link.
+        trusted_path(RESTORECON.parent, directory=True)
+        require(not RESTORECON.is_symlink() or RESTORECON.lstat().st_uid == 0, 'UNTRUSTED_PATH')
+        trusted_path(RESTORECON.resolve())
+        run(str(RESTORECON), '-R', str(release))
+
+
 def release_copy(source, destination, expected):
     if destination.exists() or destination.is_symlink():
         require(destination.is_dir() and not destination.is_symlink() and tree(destination) == expected, 'RELEASE_MODIFIED')
+        relabel(destination)  # may predate the relabel
         return
     temporary = Path(tempfile.mkdtemp(prefix='.install.', dir=RELEASES))
     try:
@@ -164,6 +176,7 @@ def release_copy(source, destination, expected):
             os.fsync(fd)
         finally:
             os.close(fd)
+        relabel(destination)
     finally:
         if temporary.exists():
             shutil.rmtree(temporary)
