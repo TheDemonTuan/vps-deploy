@@ -90,11 +90,13 @@ sequenceDiagram
 
 ## 2. Hướng dẫn đồng bộ thêm một ứng dụng mới (App Onboarding Guide)
 
-Một ứng dụng web stateless (không volume, không runtime env, không cân bằng tải; ví dụ `my-service`) được thêm bằng một PR vào repo này do `scripts/new-app.py` sinh ra, rồi OWNER làm theo checklist mà script in ra. Script chỉ ghi vào checkout (`registry/<app>.yml`, `apps/<app>/`, `hosts/<host>.yml`); không chạm node, DNS, tunnel, Ansible hay GitHub. Cả quy trình được diễn tập trong `tests/integration/platform-smoke.sh` với app `webtpl` (`ONBOARD_ADOPT_OK`, `ONBOARD_RERUN_OK`, `ONBOARD_SECOND_NODE_OK`, `ONBOARD_ROUTE_REMOVAL_OK`). 3 giai đoạn:
+Một ứng dụng web stateless (không volume, không runtime env, không cân bằng tải; ví dụ `my-service`) được thêm bằng một PR vào repo này do `scripts/new-app.py` sinh ra, rồi OWNER làm theo checklist mà script in ra. Script chỉ ghi vào checkout (`registry/<app>.yml`, `apps/<app>/`, `hosts/<host>.yml`); không chạm node, DNS, tunnel, Ansible hay GitHub. Binding trong git chỉ là đề xuất, không phải trạng thái của node: bước trên node chỉ được in cho host chính mà chính lần chạy đó vừa ghi binding, và chỉ chạy sau khi inventory chỉ-đọc in `FRESH`.
+
+Diễn tập trong `tests/integration/platform-smoke.sh` (CI, một node, app `webtpl`): cài, adopt và kiểm khóa SSH hạn chế (`ONBOARD_ADOPT_OK`); chạy lại không đổi gì (`ONBOARD_RERUN_OK`); nâng engine lên release B rồi về lại, từ chối request ghim release cũ, deploy và rollback image (`ONBOARD_RELEASE_UPGRADE_OK`); gỡ và khôi phục route bằng đúng hàm `route` trong `platform/README.md` (`ONBOARD_ROUTE_REMOVAL_OK`). Không diễn tập: node thứ hai, rollout nhiều host, replica, Ansible, DNS/tunnel, đăng nhập GHCR, tạo release từ git checkout. 3 giai đoạn:
 
 ```
 [Giai đoạn 1: App Repo]          [Giai đoạn 2: scripts/new-app.py]     [Giai đoạn 3: VPS Host, OWNER]
-.deploy/app.yml (script in ra)   registry/<app>.yml                    docker network, route đầu tiên
+.deploy/app.yml (script in ra)   registry/<app>.yml                    inventory FRESH, network, route đầu
 .deploy/verify.sh                apps/<app>/docker-compose.prod.yml    install.sh --check, install.sh
 .deploy/smoke-image.sh           apps/<app>/adapter.sh                 deployctl adopt --strict
 .github/workflows/deploy.yml     hosts/<host>.yml (binding)            drain timer
@@ -122,17 +124,20 @@ Một ứng dụng web stateless (không volume, không runtime env, không cân
 
 2. **Tạo script kiểm tra cổng chất lượng**:
    - `.deploy/verify.sh`: Chạy test suite nội bộ, linter. Kết thúc exit code 0 nếu đạt.
-   - `.deploy/smoke-image.sh`: Nhận `$1` là `$IMAGE_REF`, chạy docker run tạm thời trên runner, kiểm tra curl `/api/health` trả HTTP 200, sau đó dọn dẹp container.
+   - `.deploy/smoke-image.sh`: Nhận `$1` là `$IMAGE_REF`, chạy docker run tạm thời trên runner, kiểm tra health path đáp đúng hợp đồng dưới đây, sau đó dọn dẹp container.
+   - **Hợp đồng image** (engine kiểm; sai thì adopt và mọi deploy dừng lại): nghe `$PORT` với UID `1000:1000`, root filesystem read-only, không capability, chỉ ghi được `/tmp`; có `wget` (health check của slot chạy nó trong container, `lib/bluegreen.sh`); health path trả 200 với đúng một header `Cache-Control` chứa `no-store` và JSON `{"ok": true, "deployment_slot": "$DEPLOY_SLOT", "instance_id": "<hostname container>-<n>", "active_requests_known": true, "active_requests": <int, 0 khi rảnh>}`; thoát sạch khi nhận SIGTERM trong 30 giây.
 
 3. **GitHub Workflow `.github/workflows/deploy.yml`**: sau khi PR nền tảng được merge, chạy lại
    `scripts/new-app.py` cùng tham số với `--platform-ref <SHA đã merge>`; script in workflow
    test → build → scan Trivy mỗi platform mà build phát hành → deploy (deploy cần cả build và scan;
-   mọi pin `@` và `platform-ref` cùng một SHA). Không commit SHA giả vào workflow.
+   mọi pin `@` và `platform-ref` cùng một SHA). Không commit SHA giả vào workflow. Ma trận scan là
+   tĩnh (platform build của registry lúc in): in lại và thay workflow sau mỗi thay đổi host/platform.
+   Có `--replica-host`: workflow không được in (xem giai đoạn 2).
 
 4. **Cấu hình GitHub Environment `production` trên App Repo**:
    - Vào **Settings** -> **Environments** -> **New environment**: đặt tên `production`.
-   - **Deployment branches**: Chọn *Selected branches* -> thêm nhánh mặc định (`master` hoặc `main`).
-   - **Environment secrets**: Thêm `DEPLOY_SSH_KEY` (khóa private OpenSSH ED25519 cho ứng dụng này).
+   - **Deployment branches**: Chọn *Selected branches* -> thêm `main` (registry chỉ nhận caller ref `refs/heads/main`).
+   - **Environment secrets**: Thêm `DEPLOY_SSH_KEY`: nửa private của cặp khóa riêng cho app, tạo trên máy OWNER, ngoài mọi repo: `ssh-keygen -t ed25519 -N '' -C deploy-<app> -f deploy-<app>`. Nửa `deploy-<app>.pub` là `--public-key` của installer. Không commit, dán hay log nửa private.
    - **Environment variables** (không cần: địa chỉ và host key lấy từ `hosts/<id>.yml`; chỉ ghi đè khi gọi action với một `host` cụ thể, rollout cả fleet sẽ từ chối `DEPLOY_HOST`):
      - `DEPLOY_HOST`: Địa chỉ IP hoặc hostname VPS (lưu trong Environment secret/var, không commit public).
      - `DEPLOY_PORT`: Cổng SSH (ví dụ `22`).
@@ -153,10 +158,20 @@ python3 scripts/new-app.py --app my-service --repo TheDemonTuan/my-service \
   `apps/my-service/adapter.sh` và binding trong `hosts/<host>.yml` (`work_dir /opt/my-service`,
   `edge-my-service`, `my-service.yml`). Mọi file được kiểm bằng chính `lib/core.py` trước khi ghi.
 - In `written:`/`unchanged:` từng file, `.deploy/app.yml` và checklist OWNER.
-- Chạy lại cùng tham số: không đổi gì (`unchanged:`). Tham số khác: từ chối, không ghi gì. Ngoại lệ duy
-  nhất: thêm `--replica-host <host>` sau các host đã có (chỉ host mới nhận binding; app không cân bằng
-  tải nên host đó chưa nhận traffic).
-- Domain, user, network... đã có trên host: từ chối với `RESOURCE_COLLISION`.
+- In `node-inventory.sh` (chỉ đọc) khi có bước trên node: liệt kê user, đường dẫn, unit, container,
+  Compose project, network, volume mang tên của app và domain trong thư mục route động. Chỉ `FRESH`
+  (exit 0) mới đi tiếp; `NOT FRESH`/`UNKNOWN`: dừng, không adopt, chmod hay dùng lại thứ đã có.
+- Chạy lại cùng tham số: không đổi gì (`unchanged:`) và không in bước nào trên node. Host đã có binding
+  chỉ được hướng dẫn kiểm `deployctl status --strict` (chỉ đọc) rồi nâng cấp theo `install/README.md`
+  "Upgrade registered app"; không healthy thì dừng, kể cả khi enroll dở. Tham số khác: từ chối, không ghi gì.
+- `--replica-host <host>` (chỉ thêm sau các host đã có) chỉ là đề xuất offline, chưa deploy được: app
+  không cân bằng tải, probe công khai của replica qua DNS/tunnel tới host chính, nên adopt và
+  `status --strict` trên replica không bao giờ qua. Script không in bootstrap, workflow hay rollout cho
+  nó; không merge đề xuất cho tới khi OWNER duyệt cân bằng tải và ingress (`platform/README.md`
+  "Balance another app", `cloudflare/tofu`) và replica tự chứng minh route của nó (probe ghim
+  `X-Edge-Node`). Checklist ghi rõ điều gì chứng minh được trước và sau adopt.
+- Domain, user, network... đã có trong `hosts/<host>.yml` của repo: từ chối với `RESOURCE_COLLISION`.
+  Kiểm này chỉ thấy app đăng ký trong repo; trên node, `node-inventory.sh` kiểm trước mọi bước ghi.
 - App có volume, runtime env hoặc cân bằng tải: không sinh tự động; làm theo `apps/mc-hub*` và
   `platform/README.md` ("Balance another app").
 
@@ -166,12 +181,16 @@ Chỉ OWNER làm, theo đúng thứ tự trong checklist. Tóm tắt:
 
 1. Review và merge PR. Lần chạy sau merge: `cloudflare-infra` báo "no changes", `edge-lb` không đổi
    Worker (app không cân bằng tải). Khác thế: dừng và revert.
-2. App repo: thêm các file ở giai đoạn 1 và secret `DEPLOY_SSH_KEY` của environment `production`; chạy
-   workflow với `skip_deploy: true` để build và scan image đầu tiên.
-3. PR Ansible thêm `edge-<app>` vào `edge_extra_networks` của host; trỏ domain về tunnel của host chính.
-4. Trên từng host, host chính trước: `docker network create edge-<app>`, áp role edge, chạy slot `blue`
-   và route đầu tiên bằng `adapter.sh blue`, `install.sh --check` (phải in `CHECK_OK`), `install.sh`,
-   `deployctl adopt --app <app> --strict`, rồi `systemctl enable --now vps-deploy-drain@<app>.timer`.
+2. App repo: image theo hợp đồng, các file ở giai đoạn 1, cặp khóa deploy và secret `DEPLOY_SSH_KEY` của
+   environment `production` (chỉ nhánh `main`); chạy workflow với `skip_deploy: true` để build và scan
+   image đầu tiên.
+3. PR `cloudflare/tofu` (merge là apply): `tunnel_ingress` của host chính và bản ghi DNS cho domain.
+4. Trên host chính: `node-inventory.sh` phải in `FRESH` (không thì dừng); `docker network create
+   edge-<app>` trước khi áp role edge của PR Ansible (`edge_extra_networks`; Ansible không tạo network);
+   `mkdir -m 0700` (lỗi nếu đã có), slot `blue`, route đầu tiên với `noclobber`, `install.sh --check`
+   (phải in `CHECK_OK`), `install.sh`, `deployctl adopt --app <app> --strict`; kiểm khóa hạn chế bằng SSH
+   (status app mình healthy, app khác `APP_BINDING_MISMATCH`), rồi `systemctl enable --now
+   vps-deploy-drain@<app>.timer`.
 5. Merge workflow của app: mỗi lần deploy chạy qua mọi host, host chính trước.
 
 Installer tự tạo user `deploy-<app>`, key hạn chế, wrapper, sudoers và profile; chi tiết cài đặt và

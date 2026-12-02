@@ -1,4 +1,5 @@
 """scripts/new-app.py against copies of this repository, checked by the engine's own validators."""
+import json
 import os
 import pathlib
 import re
@@ -24,6 +25,18 @@ ARGS = {"--app": "webtpl", "--repo": "Example-Org/webtpl", "--domain": DOMAIN, "
 GENERATION = "0123456789abcdef0123456789abcdef"
 BINDING = {"api_host": DOMAIN, "dashboard_host": "", "dashboard_alias_host": "", "work_dir": "/opt/webtpl",
            "compose_project": "webtpl", "edge_network": "edge-webtpl", "route_name": "webtpl.yml"}
+# Directions that write on a node or start a first enrollment.
+ENROLLMENT = ("docker network create", "docker compose", "adapter.sh blue", "mkdir", "install -", "install.sh --app",
+              "deployctl adopt", "systemctl enable", "docker login", "ssh-keygen", "edge_extra_networks", "tunnel_ingress")
+# Stands in for a node command: logs its argv, prints $FAKE_<NAME>_OUT, exits $FAKE_<NAME>_RC.
+FAKE = """#!{python}
+import json, os, sys
+name = os.path.basename(sys.argv[0])
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps([name, *sys.argv[1:]]) + "\\n")
+sys.stdout.write(os.environ.get("FAKE_" + name.upper() + "_OUT", ""))
+sys.exit(int(os.environ.get("FAKE_" + name.upper() + "_RC", "0")))
+"""
 
 
 def tree(root):
@@ -213,8 +226,8 @@ class NewApp(unittest.TestCase):
         self.assertEqual(set(re.findall(r"platform-ref: (\S+)", caller)), {platform_sha})
 
     def test_scan_covers_every_platform_the_build_publishes(self):
-        # n3 is linux/amd64: the build publishes both platforms, so both are scanned.
-        printed = sections(self.generated("--replica-host", N3, "--platform-ref", "c" * 40).stdout)
+        # n3 is linux/amd64, the manifest linux/arm64: the build publishes both, so both are scanned.
+        printed = sections(self.generated("--platform-ref", "c" * 40, **{"--host": N3}).stdout)
         matrix = yaml.safe_load(printed[".github/workflows/deploy.yml"])["jobs"]["scan"]["strategy"]["matrix"]
         self.assertEqual([item["platform"] for item in matrix["include"]], ["linux/amd64", "linux/arm64"])
 
@@ -227,14 +240,152 @@ class NewApp(unittest.TestCase):
 
     def test_checklist_orders_owner_steps(self):
         stdout = self.generated().stdout
+        dynamic = host_registration(ROOT, N1)["traefik"]["dynamic_dir"]
         position = 0
-        for step in ("OWNER", "docker network create edge-webtpl", "adapter.sh blue", "install.sh --check",
-                     "install.sh --app webtpl", "deployctl adopt --app webtpl --strict", "vps-deploy-drain@webtpl.timer"):
+        # Ingress before the node; the read-only inventory before any node write; the network before
+        # the edge role that joins it; adopt before the key's identity check and the drain timer.
+        for step in ("OWNER", 'cloudflare-infra: expect "no changes"', "edge-lb: unbalanced app, no Worker change",
+                     "ssh-keygen -t ed25519", "skip_deploy: true", "cloudflare/tofu", "tunnel_ingress",
+                     f'bash node-inventory.sh "{dynamic}"', "FRESH", "docker network create edge-webtpl",
+                     "edge_extra_networks", "mkdir -m 0700 /opt/webtpl /etc/vps-deploy/apps/webtpl",
+                     "set -o noclobber; bash apps/webtpl/adapter.sh blue", "install.sh --check", "install.sh --app webtpl",
+                     "deployctl adopt --app webtpl --strict", '"op":"status","app":"webtpl"', "APP_BINDING_MISMATCH",
+                     "vps-deploy-drain@webtpl.timer"):
             found = stdout.find(step, position)
             self.assertNotEqual(found, -1, step)
             position = found + len(step)
-        self.assertIn('cloudflare-infra: expect "no changes"', stdout)
-        self.assertIn("edge-lb: unbalanced app, no Worker change", stdout)
+        self.assertNotIn("install -d", stdout)  # would chmod a directory that already exists
+        # The image contract the engine checks, the key's two halves, the static scan matrix.
+        for text in ("$PORT", "1000:1000", "read-only root", "wget", "Cache-Control", "no-store", '"ok": true',
+                     "deployment_slot", "instance_id", "active_requests_known", "SIGTERM", "deploy-webtpl.pub",
+                     "DEPLOY_SSH_KEY", "deployment branch main", "scan matrix is static"):
+            self.assertIn(text, stdout)
+
+    def test_rerun_gives_bound_hosts_only_upgrade_guidance(self):
+        self.generated()
+        for extra in ((), ("--platform-ref", "c" * 40)):
+            with self.subTest(extra=extra):
+                stdout = self.generated(*extra).stdout
+                # Git says the binding exists, not that the node is enrolled: nothing to bootstrap from it.
+                for step in ENROLLMENT + ("node-inventory.sh",):
+                    self.assertNotIn(step, stdout)
+                self.assertIn("deployctl status --app webtpl --strict", stdout)
+                self.assertIn('install/README.md "Upgrade registered app"', stdout)
+
+    def test_replica_is_a_withheld_offline_proposal(self):
+        fresh = self.work / "fresh"
+        shutil.copytree(self.root, fresh)
+        self.generated()
+        # Added to an onboarded app, or proposed with the app itself: nothing deploys anywhere.
+        for root in (self.root, fresh):
+            with self.subTest(root=root.name):
+                stdout = self.generated("--replica-host", N2, "--platform-ref", "c" * 40, "--root", str(root)).stdout
+                self.assertIn("written: hosts/" + N2 + ".yml", stdout)
+                printed = sections(stdout)
+                self.assertNotIn(".github/workflows/deploy.yml", printed)  # no caller re-pin
+                self.assertIn("node-inventory.sh", printed)
+                for step in ENROLLMENT:
+                    self.assertNotIn(step, stdout)
+                for text in ("an offline proposal, not a deployable state", "Do not merge", "X-Edge-Node",
+                             '"Balance another app"', "cloudflare/tofu", "re-pin", "rollout", "before adopt", "by adopt",
+                             "no production change"):
+                    self.assertIn(text, stdout)
+
+    def test_node_inventory_is_read_only_and_only_fresh_passes(self):
+        app = "inv" + os.urandom(4).hex()  # names nothing on this machine
+        domain = app + ".example.test"
+        script = self.work / "node-inventory.sh"
+        script.write_text(sections(self.generated(**{"--app": app, "--domain": domain}).stdout)["node-inventory.sh"])
+        fakes, log, dynamic = self.work / "bin", self.work / "calls", self.work / "dynamic"
+        fakes.mkdir()
+        dynamic.mkdir()
+        for name in ("docker", "systemctl", "id"):
+            (fakes / name).write_text(FAKE.format(python=sys.executable))
+            (fakes / name).chmod(0o755)
+        (dynamic / "other.yml").write_text("http: {}\n")
+
+        def run(directory=dynamic, **fake):
+            env = {**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "FAKE_LOG": str(log), "FAKE_ID_OUT": "0\n", **fake}
+            return subprocess.run(["bash", str(script), str(directory)], env=env, capture_output=True, text=True, timeout=60)
+        result = run()
+        self.assertEqual((result.returncode, result.stdout), (0, "FRESH\n"), result.stderr)
+        for line, fake in ((f"network edge-{app}", {"FAKE_DOCKER_OUT": f"edge-{app}\n"}),
+                           (f"container {app}-green", {"FAKE_DOCKER_OUT": f"{app}-green {app}\n"}),
+                           (f"compose-project {app}", {"FAKE_DOCKER_OUT": f"other-name {app}\n"}),
+                           (f"volume {app}-data", {"FAKE_DOCKER_OUT": f"{app}-data\n"}),
+                           (f"unit vps-deploy-drain@{app}.timer", {"FAKE_SYSTEMCTL_OUT": f"vps-deploy-drain@{app}.timer loaded inactive dead\n"})):
+            with self.subTest(present=line):
+                result = run(**fake)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("PRESENT " + line, result.stdout)
+                self.assertTrue(result.stdout.endswith("\nNOT FRESH\n"), result.stdout)
+        for name, content, line in (("other.yml", f'rule: "Host(`{domain}`)"\n', f"route-domain {dynamic}/other.yml"),
+                                    (app + ".yml", "", f"path {dynamic}/{app}.yml")):
+            with self.subTest(present=line):
+                original = (dynamic / name).read_text() if (dynamic / name).exists() else None
+                (dynamic / name).write_text(content)
+                result = run()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("PRESENT " + line, result.stdout)
+                (dynamic / name).write_text(original) if original is not None else (dynamic / name).unlink()
+        # Anything it cannot see is not fresh either.
+        for directory, fake in ((dynamic, {"FAKE_DOCKER_RC": "1"}), (dynamic, {"FAKE_SYSTEMCTL_RC": "1"}),
+                                (dynamic, {"FAKE_ID_OUT": "1000\n"}), (self.work / "missing", {})):
+            with self.subTest(unknown=(directory.name, fake)):
+                result = run(directory, **fake)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertTrue(result.stdout.endswith("UNKNOWN\n"), result.stdout)
+        # It only lists.
+        for call in map(json.loads, log.read_text().splitlines()):
+            with self.subTest(call=call):
+                self.assertTrue(call[:2] == ["docker", "ps"] or call[:3] in (["docker", "network", "ls"], ["docker", "volume", "ls"])
+                                or call[:2] == ["systemctl", "list-units"] or call == ["id", "-u"])
+
+    def test_route_removal_procedure_rechecks_state_and_ownership_under_lock(self):
+        self.generated()
+        section = (ROOT / "platform/README.md").read_text().split("## Remove an app's route from one node\n", 1)[1].split("\n## ", 1)[0]
+        procedure = re.findall(r"```sh\n(.*?)```", section, re.S)[0]
+        self.assertRegex(procedure, r'flock -x "/run/lock/vps-deploy/\$APP@operation\.lock" flock -x /run/lock/vps-deploy/traefik\.lock \\\n\s*python3 - ')
+        node, sha = self.work / "node", "d" * 40
+        for real in ("/var/lib/vps-deploy/", "/etc/vps-deploy/", "/run/lock/vps-deploy/", "/opt/vps-deploy/"):
+            self.assertIn(real, procedure)
+            procedure = procedure.replace(real, f"{node}{real}")
+        adapter = node / "opt/vps-deploy/releases" / sha / "apps/webtpl/adapter.sh"
+        config, state_dir, dynamic = (node / "etc/vps-deploy/apps/webtpl", node / "var/lib/vps-deploy/apps/webtpl",
+                                      node / "dynamic")
+        for directory in (adapter.parent, config, state_dir, dynamic, node / "run/lock/vps-deploy"):
+            directory.mkdir(parents=True)
+        shutil.copy(self.root / "apps/webtpl/adapter.sh", adapter)
+        (config / "host.json").write_text(json.dumps({**BINDING, "platform_ref": sha, "dynamic_dir": str(dynamic)}))
+        state = {"version": 1, "revision": 3, "active": {"slot": "green"}, "previous": {"slot": "blue"},
+                 "generation": GENERATION, "operation": None, "draining": None}
+        live = dynamic / "webtpl.yml"
+        rendered = subprocess.run(["bash", str(adapter), "green", GENERATION, "", "", DOMAIN], capture_output=True, check=True).stdout
+
+        def route(action, **changes):
+            (state_dir / "state.json").write_text(json.dumps({**state, **changes}))
+            return subprocess.run(["bash", "-c", procedure + 'route "$1"', "procedure", action], env={**os.environ, "APP": "webtpl"},
+                                  capture_output=True, text=True, timeout=60)
+        pending = ({"operation": {"request_id": "r1", "phase": "publishing"}}, {"draining": "blue"})
+        for content, changes in [(rendered, change) for change in pending] + [(rendered.replace(b"green", b"blue"), {})]:
+            with self.subTest(refused=changes or "changed route"):
+                live.write_bytes(content)
+                self.assertNotEqual(route("remove", **changes).returncode, 0)
+                self.assertEqual(live.read_bytes(), content)
+        live.write_bytes(rendered)
+        self.assertEqual(route("remove").returncode, 0)
+        self.assertFalse(live.exists())
+        self.assertNotEqual(route("remove").returncode, 0)
+        for changes in pending:
+            self.assertNotEqual(route("restore", **changes).returncode, 0)
+            self.assertFalse(live.exists())
+        restored = route("restore")
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual((live.read_bytes(), live.stat().st_mode & 0o777), (rendered, 0o644))
+        self.assertEqual(sorted(path.name for path in dynamic.iterdir()), ["webtpl.yml"])
+        live.write_bytes(b"# someone else's\n")
+        self.assertNotEqual(route("restore").returncode, 0)  # never over an existing route
+        self.assertEqual(live.read_bytes(), b"# someone else's\n")
 
 
 if __name__ == "__main__":
