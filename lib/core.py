@@ -167,7 +167,7 @@ def app_registration(release, app):
     path = Path(release) / 'registry' / (app + '.yml')
     require(path.is_file() and not path.is_symlink(), 'APP_NOT_REGISTERED')
     value = parse_yaml(path.read_bytes())
-    fields(value, {'version', 'app', 'host', 'replica_hosts', 'caller', 'manifest', 'runtime', 'route', 'image_access', 'balance'}, {'version', 'app', 'host', 'caller', 'manifest', 'runtime', 'route'})
+    fields(value, {'version', 'app', 'host', 'replica_hosts', 'caller', 'manifest', 'runtime', 'route', 'image_access', 'balance', 'verify'}, {'version', 'app', 'host', 'caller', 'manifest', 'runtime', 'route'})
     require(type(value['version']) is int and value['version'] == 1 and value['app'] == app, 'REGISTRY_POLICY')
     # Reviewed opt-in: app images stay private and root pulls them with its own `docker login ghcr.io`.
     require(value.get('image_access', 'public') in ('public', 'private'), 'REGISTRY_POLICY')
@@ -179,6 +179,15 @@ def app_registration(release, app):
         registration_id(replica)
     if 'balance' in value:
         balance_policy(value['balance'])
+    if 'verify' in value:
+        # Read-only paths the promotion gate samples on a node after a deploy (route.verify); `host`
+        # when the app's own host does not serve them (mc-hub-api's readers use the site's /api/).
+        verify = value['verify']
+        fields(verify, {'paths', 'host'}, {'paths'})
+        verify_paths = verify['paths']
+        require(type(verify_paths) is list and 1 <= len(verify_paths) <= 6 and all(type(p) is str and re.fullmatch(r'/[A-Za-z0-9._~/-]*', p) and '..' not in p.split('/') for p in verify_paths) and len(verify_paths) == len(set(verify_paths)), 'REGISTRY_POLICY')
+        if 'host' in verify:
+            hostname(verify['host'])
     caller = value['caller']
     fields(caller, {'repository', 'ref', 'refs', 'config', 'build_workflows', 'deploy_workflows', 'security_workflows'}, {'repository', 'ref', 'config', 'build_workflows', 'deploy_workflows'})
     require(type(caller['repository']) is str and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', caller['repository']) and type(caller['ref']) is str and re.fullmatch(r'refs/heads/[A-Za-z0-9_./-]+', caller['ref']) and type(caller['config']) is str and re.fullmatch(r'\.[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+\.yml', caller['config']), 'REGISTRY_POLICY')
@@ -328,16 +337,18 @@ def manifest(raw, registration):
 def request(raw, profile):
     obj = parse_json(raw)
     op = obj.get('op')
-    require(op in ('deploy', 'rollback', 'reconcile', 'status'), 'INVALID_OPERATION')
+    require(op in ('deploy', 'rollback', 'reconcile', 'status', 'verify'), 'INVALID_OPERATION')
+    # verify: status plus the promotion gate's read-only samples, answered inline like status.
+    reading = op in ('status', 'verify')
     common = {'version', 'op', 'app', 'request_id'}
     mutating = common | {'component', 'platform_ref', 'manifest_sha256', 'source_sha'}
-    expected = common if op == 'status' else mutating | ({'image'} if op == 'deploy' else set())
-    fields(obj, expected, {'version', 'op', 'app'} if op == 'status' else expected)
+    expected = common if reading else mutating | ({'image'} if op == 'deploy' else set())
+    fields(obj, expected, {'version', 'op', 'app'} if reading else expected)
     require(type(obj['version']) is int and obj['version'] == 1, 'INVALID_REQUEST')
     require(type(obj['app']) is str and obj['app'] == profile['app'], 'APP_BINDING_MISMATCH')
     if 'request_id' in obj:
         require(type(obj['request_id']) is str and REQUEST_ID.fullmatch(obj['request_id']), 'INVALID_REQUEST_ID')
-    if op != 'status':
+    if not reading:
         require(obj['component'] == 'app', 'INVALID_COMPONENT')
         require(all(type(obj[k]) is str and SHA.fullmatch(obj[k]) for k in ('platform_ref', 'source_sha')), 'INVALID_SHA')
         require(type(obj['manifest_sha256']) is str and HASH.fullmatch(obj['manifest_sha256']), 'INVALID_HASH')

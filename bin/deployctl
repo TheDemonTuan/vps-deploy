@@ -228,8 +228,11 @@ def main():
             buffer.extend(chunk)
             require(len(buffer) <= 65536, 'REQUEST_TOO_LARGE')
         req = request(bytes(buffer), profile)
-        if req['op'] == 'status':
+        if req['op'] in ('status', 'verify'):
+            # Both read only: no lock, no receipt, no state write.
             response = state_status(state_dir, req.get('request_id'), cfg, profile)
+            if req['op'] == 'verify':
+                response['verify'] = route.verify(profile)
         else:
             response = submit(req, cfg, state_dir, locks)
     elif args.action == 'run':
