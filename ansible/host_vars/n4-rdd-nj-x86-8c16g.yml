@@ -2,7 +2,7 @@
 # video agent, on the node with the most cores (8, about twice n3's); heavy renders still go to Modal (`render`).
 hermes_agents:
   # The owner's agent: two profiles, one Telegram bot each, the same tools and rights (GitHub, Claude
-  # Code, OpenCode, the boss of the other agents, `ops` on every node), each its own sessions,
+  # Code, the boss of the other agents, `ops` on every node), each its own sessions,
   # memory, skills, cron jobs and workspace. Coding (default) at @tdt_hermes_n3_bot (it started on
   # n3; the bot keeps its name), daily at @tdt_hermes_daily_bot (until 2026-11-30 its own agent on n2).
   # desktop: each profile's own browser, signed in by the owner on its Screen in the Webapp.
@@ -14,7 +14,6 @@ hermes_agents:
     fleet_read: true
     github: true
     claude_code: true
-    opencode: true
     web: {name: hermes-web, bridge: br-hermes-w, subnet: 172.31.248.48/29}
     boss: true
     mcp: [context7, deepwiki]

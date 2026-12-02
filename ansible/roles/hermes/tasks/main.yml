@@ -469,14 +469,11 @@
     mode: "0644"
   register: hermes_claude_settings
 
-- name: OpenCode settings for opencode agents (opencode.json)
-  ansible.builtin.template:
-    src: "{{ platform_src }}/hermes/opencode.json.j2"
-    dest: /opt/platform/hermes/opencode.json
-    owner: root
-    group: root
-    mode: "0644"
-  register: hermes_opencode_settings
+# OpenCode is gone; its pinned settings with it.
+- name: No OpenCode settings
+  ansible.builtin.file:
+    path: /opt/platform/hermes/opencode.json
+    state: absent
 
 - name: Drain command (restarts and recreations wait for the agent's work)
   ansible.builtin.copy:
@@ -497,7 +494,7 @@
 # Hermes reads its managed scope at start. drain.sh restart: the gateway's own restart (SIGUSR1,
 # then its supervisor) waits until no turn, cron job or subagent of it runs, and the policy
 # directory already shows the new config.yaml. A changed single-file mount (UI strings, patches, render,
-# notify, gh-token, boss, ops, Claude Code and OpenCode settings) needs the container restarted: drain.sh stop holds the gateway down once
+# notify, gh-token, boss, ops, Claude Code settings) needs the container restarted: drain.sh stop holds the gateway down once
 # idle first (30 minutes at most).
 # The agent this run comes from (ops ansible: its boss key logs in as hermes-ops) is not drained here: its
 # turn waits for this run. It is only marked ("later") and restarts at the end of the role (drain.sh later).
@@ -515,8 +512,7 @@
       or (hermes_boss_cmd.changed and item.agent.boss | default(false))
       or (hermes_drive.changed and item.agent.drive is defined)
       or (hermes_vast.changed and item.agent.vast | default(false))
-      or (hermes_claude_settings.changed and item.agent.claude_code | default(false))
-      or (hermes_opencode_settings.changed and item.agent.opencode | default(false)) }}
+      or (hermes_claude_settings.changed and item.agent.claude_code | default(false)) }}
   ansible.builtin.shell: |
     {% if item.agent.name == hermes_self %}
     echo later

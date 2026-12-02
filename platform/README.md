@@ -452,9 +452,7 @@ picks the level for the chat, `/reasoning <level> --global` for the agent (CLIPr
 writes the coding profile's default once into its own `config.yaml` (a managed value would win over
 `--global`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
 (the managed scope pins no model for an agent with profiles). Gemini Flash-Lite runs at `high`
-(`agent.reasoning_overrides`) unless a chat picks another. OpenCode takes the levels as ids of their
-own (`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`, the bare id `medium`;
-`agy/gemini-3.5-flash-lite-low`, `-medium`, the bare id `high`), Claude Code as `--effort` (default `high`). A bot ignores everyone not
+(`agent.reasoning_overrides`) unless a chat picks another. Claude Code takes the level as `--effort` (default `high`). A bot ignores everyone not
 in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
@@ -619,20 +617,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), the key (`CPA_CLI_KEY`) through `apiKeyHelper`, reads of
   `/etc/hermes-policy` denied. What Claude Code
   runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
-  (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
-  OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
-  (`platform/hermes/opencode.json.j2`, mounted at `/etc/opencode/opencode.json`, OpenCode's system
-  scope over every user and project config): `hermes_models` through its node's CLIProxyAPI
-  (`CPA_CLI_KEY`), also with each level as an id of its own (each sends its CLIProxyAPI id and its
-  level as `output_config.effort`, `reasoning.effort` or `reasoning_effort`),
-  default `cc/claude-opus-5-5-high`, titles on Gemini Flash-Lite low, its only subagent `explore`
-  (read-only) on `agy/gemini-3.5-flash-lite` (`general`, which edits, off), no other provider (no free OpenCode
-  models), no session sharing or updates, `/etc/hermes-policy` and the force-push globs (`+refspec`
-  too, as in Hermes' `deny` and Claude Code's settings) denied. Its prompt runs a larger change as plan then
-  build: Claude Code in plan mode explores and writes the plan (`~/.claude/plans`), the owner reads
-  it, OpenCode (`opencode run --standalone --auto -f <plan>`) builds it on a branch, and the agent
-  checks the diff and tests before its pull request; both steps on Opus 5-5 at `high` unless
-  the owner names another model or level for one.
+  (none in `--permission-mode plan`, which edits nothing).
   Every agent's bun and npm caches go to `~/.cache`, which backups leave out. Every agent's
   `web_search` and `web_extract` use free tiers, Parallel first (top of the Artificial Analysis
   Search Index), then Keenable and Exa when it throttles (`web` in `config.yaml.j2`; Firecrawl's
@@ -733,8 +718,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   file reaches every profile, last; the role stops otherwise): each profile's is in
   `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`; root, group 10000,
   0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
-  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`,
-  `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes` and `hermes-video`
+  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`)
+  `CPA_CLI_KEY` (another client key there, for Claude Code), `hermes` and `hermes-video`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random

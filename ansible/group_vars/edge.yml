@@ -103,9 +103,7 @@ balanced_apps: [mc-hub, mc-hub-api]
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
 # App tdt-hermes (`gh-token`, key github-app.pem next to its .env); claude_code: the Claude Code CLI
 # it installs with bun in its volume runs Claude through CLIProxyAPI, its settings pinned
-# (claude-code-settings.json.j2; CPA_CLI_KEY in its .env, platform/README.md); opencode: the
-# OpenCode CLI it installs the same way runs hermes_models through CLIProxyAPI, its settings pinned
-# (opencode.json.j2; CPA_CLI_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
+# (claude-code-settings.json.j2; CPA_CLI_KEY in its .env, platform/README.md); web: {name, bridge (br-hermes*), subnet}: the
 # Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
 # (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
@@ -121,12 +119,10 @@ balanced_apps: [mc-hub, mc-hub-api]
 # A new `web` hostname also goes into cloudflare/tofu (Access app "Hermes Web", DNS, the node's
 # tunnel ingress, the free managed WAF exception).
 hermes_agents: []
-# The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers
-# (opencode.json.j2), all through CLIProxyAPI by their id there (without the prefix), with each
-# agent's own client key (HERMES_PROVIDER_CPA_API_KEY): Claude (cc/) and GPT (cx/), where /reasoning
-# picks the level and OpenCode also takes each level listed here as an id suffix
-# (cc/claude-opus-5-5-high; the bare id runs medium), and Gemini Flash-Lite (agy/), at high unless a
-# chat picks another; OpenCode takes its levels as suffixes too (agy/gemini-3.5-flash-lite-low).
+# The models every agent's /model lists (platform/hermes/config.yaml.j2), all through CLIProxyAPI by
+# their id there (without the prefix), with each agent's own client key (HERMES_PROVIDER_CPA_API_KEY):
+# Claude (cc/) and GPT (cx/), where /reasoning picks the level among those listed here, and Gemini
+# Flash-Lite (agy/), at high unless a chat picks another.
 hermes_models:
   cc/claude-opus-5-5: [low, high, xhigh, max]
   cc/claude-fable-5-2: [low, high, xhigh, max]
