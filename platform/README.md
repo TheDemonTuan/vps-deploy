@@ -987,8 +987,10 @@ request. Each node serves the client API itself, with every account; nothing is 
 
 One PostgreSQL 17 cluster (`platform/postgres`, role `postgres`) holds CLIProxyAPI Home's
 database (`home`) and the CrowdSec LAPI's (`crowdsec`). [Patroni](https://patroni.readthedocs.io)
-4.1 runs it in container `postgres` (`platform-postgres:17.12-patroni4.1.5-3`, built on the node
-from the pinned official image and PGDG's patroni) on `postgres_nodes` (n1, n2), with etcd 3.6
+4.1 runs it in container `postgres` (`platform-postgres:<postgres>-patroni<patroni>`, e.g.
+`17.12-patroni4.1.5-3`, built on the node from the pinned official image and PGDG's patroni; the
+tag is rendered from `platform/postgres/Dockerfile`, whose versions Renovate proposes in one PR) on
+`postgres_nodes` (n1, n2), with etcd 3.6
 (container `etcd`) on those and n5 (`postgres_etcd_nodes`) as the three votes.
 
 - **Writes**: one leader takes them; `synchronous_mode` acknowledges a commit once the standby
