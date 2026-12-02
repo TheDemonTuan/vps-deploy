@@ -243,6 +243,73 @@ which a release upgrade refuses), `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` on edge-l
 3. Add `replica_hosts` and `balance` to `registry/<app>.yml`, render, release, install the app
    on the new hosts (below), point its caller workflow at every host (`host` first), apply.
 
+## Remove an app's route from one node
+
+The node stops serving the app; the app stays (containers, state, data, enrollment) and its route
+comes back from its state. `tests/integration/platform-smoke.sh` (`ONBOARD_ROUTE_REMOVAL_OK`) runs
+the `route` function below unchanged, and `tests/test_new_app.py` its refusals. A balanced app first
+leaves that node at the edge ("Change weights, rules or nodes"), or the edge keeps sending it
+readers. Pause the app's caller workflow: until the route is back, `deployctl status --strict` fails
+on the node and its deploys there are refused.
+
+As root on the node, with `APP` and `R` (`platform_ref` in `/etc/vps-deploy/apps/$APP/host.json`)
+set, define `route`. Under the app's operation lock and the shared route lock (the locks every deploy
+takes) it refuses while an operation or a drain is pending, renders the route from the app's state
+with its installed release's adapter, and removes the live route only if it is exactly that render:
+anything else means someone else changed it, so stop and find out who. `restore` writes that render
+only where no route exists:
+
+```sh
+route() {  # remove | restore
+  flock -x "/run/lock/vps-deploy/$APP@operation.lock" flock -x /run/lock/vps-deploy/traefik.lock \
+    python3 - "$APP" "$1" <<'PY'
+import json, os, subprocess, sys, tempfile
+app, action = sys.argv[1:]
+state = json.load(open('/var/lib/vps-deploy/apps/' + app + '/state.json'))
+host = json.load(open('/etc/vps-deploy/apps/' + app + '/host.json'))
+if state['operation'] is not None or state['draining'] is not None:
+    sys.exit('refused: an operation or a drain is pending; let the engine finish it')
+adapter = '/opt/vps-deploy/releases/' + host['platform_ref'] + '/apps/' + app + '/adapter.sh'
+render = subprocess.run(['bash', adapter, state['active']['slot'], state['generation'], host['dashboard_host'],
+                         host['dashboard_alias_host'], host['api_host']], check=True, stdout=subprocess.PIPE).stdout
+path = os.path.join(host['dynamic_dir'], host['route_name'])
+if action == 'remove':
+    with open(path, 'rb') as live:
+        if live.read() != render:
+            sys.exit('refused: ' + path + ' is not the route its state renders')
+    os.unlink(path)
+elif action == 'restore':
+    fd, temporary = tempfile.mkstemp(prefix='.vps-deploy-', suffix='.tmp', dir=host['dynamic_dir'])
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(render)
+        os.link(temporary, path)  # whole, and never over an existing route
+    finally:
+        os.unlink(temporary)
+else:
+    sys.exit('usage: route remove|restore')
+print(action, path)
+PY
+}
+```
+
+Take it off (only from a healthy app):
+
+```sh
+"/opt/vps-deploy/releases/$R/bin/deployctl" status --app "$APP" --strict   # "healthy": true, else stop
+systemctl stop "vps-deploy-drain@$APP.timer"
+route remove
+```
+
+Put it back, from the app's state, never from a copy of the old file:
+
+```sh
+route restore
+"/opt/vps-deploy/releases/$R/bin/deployctl" status --app "$APP" --strict   # "healthy": true
+systemctl is-enabled --quiet "vps-deploy-drain@$APP.timer" && systemctl start "vps-deploy-drain@$APP.timer"
+```
+
 ## Add a node
 
 `hosts/<host>.yml` is the inventory; `ansible/` gives every node the same platform layer
