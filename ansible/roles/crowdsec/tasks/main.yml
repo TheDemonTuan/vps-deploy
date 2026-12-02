@@ -344,6 +344,9 @@
     NODE: "{{ edge_id }}"
   register: crowdsec_lapi_move
   changed_when: crowdsec_lapi_move.stdout != ''
+  # A new node's agent cannot log in before its registration below; the tunnel is up (next task),
+  # and lapi.sh, its state unwritten, starts the registered agent on its next run (platform-lapi.timer).
+  failed_when: crowdsec_lapi_move.rc != 0 and 'Job for crowdsec.service failed' not in crowdsec_lapi_move.stderr
 
 - name: Wait for the LAPI (here, or through the tunnel)
   ansible.builtin.uri:
