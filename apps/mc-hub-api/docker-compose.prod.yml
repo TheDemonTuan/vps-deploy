@@ -48,6 +48,10 @@ x-environment: &environment
   MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:?MEDIA_S3_BUCKET required}
   MEDIA_S3_ACCESS_KEY_ID: ${MEDIA_S3_ACCESS_KEY_ID:?MEDIA_S3_ACCESS_KEY_ID required}
   MEDIA_S3_SECRET_ACCESS_KEY: ${MEDIA_S3_SECRET_ACCESS_KEY:?MEDIA_S3_SECRET_ACCESS_KEY required}
+  # Pack Translator model (optional): unset keeps /api/localize answering 501 TRANSLATE_OFF.
+  LOCALIZE_API_URL: ${LOCALIZE_API_URL:-}
+  LOCALIZE_API_KEY: ${LOCALIZE_API_KEY:-}
+  LOCALIZE_MODEL: ${LOCALIZE_MODEL:-}
 services:
   mc-hub-api-blue:
     <<: *runtime

@@ -254,6 +254,8 @@ UID 1000 with a read-only root, and deploy independently.
   (`/opt/platform/edge/certs/cf-origin-*`, listed in `dynamic/00-tls-origin.yml`).
 - `mc-hub-api` requires `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET` in
   `/etc/vps-deploy/apps/mc-hub-api/runtime.env` (root, 0600; widget for the site host).
+  Optional `LOCALIZE_API_URL`, `LOCALIZE_API_KEY` and `LOCALIZE_MODEL` there turn on the site's Pack
+  Translator (an OpenAI-compatible endpoint; unset, it answers `501 TRANSLATE_OFF`).
   Adding a network or env changes Compose parity: recreate the running slot from the new
   release's Compose profile before installing that release (same `docker compose` arguments
   and environment as `install/preflight.py`, `up -d --no-deps --pull never <app>-<slot>`).
