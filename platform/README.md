@@ -343,6 +343,10 @@ the nodes' `opc` keys); CI only lints it.
    No IPv6 on a node (n5's came with one: `nmcli con mod "System eth0" ipv6.method disabled`):
    the fleet knows nodes by their IPv4 (`ssh.address` in the WAF's lease rule, the Worker, the R2
    token filters), and curl preferred IPv6, so the edge refused n5's lease renewals (403).
+   An image upgraded in place (n6, HostDZire's "Alma 10": AlmaLinux 9 through ELevate, VMware,
+   SELinux permissive): the same root-password steps, then `rpm -e` the leapp/elevate packages
+   together (dnf refuses their dependency loop), `dnf remove` the el9 kernels, `/.autorelabel` and a
+   reboot before `SELINUX=enforcing`.
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
@@ -905,10 +909,10 @@ renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shade
   checks): only the owner's recordings, projects, packs and music go onto them, and the only key
   that reaches them is public.
 
-## CLIProxyAPI (n1, n2, n3, n4, n5)
+## CLIProxyAPI (n1, n2, n3, n4, n5, n6)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all five. All are nodes of
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all six. All are nodes of
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0, which runs on both
 database nodes (`cliproxyapi_homes`: n1, n2) over one PostgreSQL database `home` (below): every
 account, client key and setting. Home refreshes the tokens and picks the account of each

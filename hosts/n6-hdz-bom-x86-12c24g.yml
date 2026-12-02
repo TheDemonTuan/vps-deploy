@@ -1,0 +1,40 @@
+version: 1
+host: n6-hdz-bom-x86-12c24g
+# HostDZire (hostdzire.com, "IN CloudVPS Special #6"), Iron Mountain Mumbai IN, AlmaLinux 10 x86-64
+# (the provider's image: AlmaLinux 9 upgraded in place by ELevate, root password, VMware; "Add a node"
+# step 1 by hand), 12 vCPU (EPYC 7K62), 24 GB, 240 GB. Balanced apps and CLIProxyAPI.
+platform: linux/amd64
+ssh:
+  address: 160.191.29.153
+  port: 22
+  fingerprint: SHA256:rUhoUKZCuf++vwUTwN08DV/6ZWDfYfwYYrjutUmyeYM
+  host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdnxwIvwJSpfS8IWBmtkUnceRqEHj91Y1SzHqeAl3HR
+traefik:
+  container: edge-traefik
+  dynamic_dir: /opt/platform/edge/dynamic
+  mount: /etc/traefik/dynamic
+# Mumbai, IN: the readers nearest South Asia (and the Gulf, East Africa) read here; Singapore's
+# nodes take them when it fails.
+edge:
+  id: n6
+  tunnel: 746ff094-f52e-4d5e-b813-f66a3d5ead71
+  weight: 0
+  location: [19.08, 72.88]
+apps:
+  mc-hub:
+    # Same bindings as on n1: the edge load balancer serves both hosts from either node.
+    api_host: thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: tuannguyenviet.site
+    work_dir: /opt/mc-hub
+    compose_project: mc-hub
+    edge_network: edge-mc-hub
+    route_name: mc-hub.yml
+  mc-hub-api:
+    api_host: api.thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: minecraft-api.tuannguyenviet.site
+    work_dir: /opt/mc-hub-api
+    compose_project: mc-hub-api
+    edge_network: edge-mc-hub-api
+    route_name: mc-hub-api.yml
