@@ -346,7 +346,11 @@ the nodes' `opc` keys); CI only lints it.
    An image upgraded in place (n6, HostDZire's "Alma 10": AlmaLinux 9 through ELevate, VMware,
    SELinux permissive): the same root-password steps, then `rpm -e` the leapp/elevate packages
    together (dnf refuses their dependency loop), `dnf remove` the el9 kernels, `/.autorelabel` and a
-   reboot before `SELINUX=enforcing`.
+   reboot before `SELINUX=enforcing`. Its resolvers (4.2.2.4, 8.8.4.4) timed out on about 1 lookup in
+   70, enough to fail a deploy's single public probe (`PUBLIC_HEALTH`, curl gives DNS 2 s): the
+   fleet's (`nmcli con mod ens160 ipv4.dns "1.1.1.1 8.8.8.8 9.9.9.9"`), the image's leftover
+   profiles (`ens32`, `System ens32`, a second `ens160`) deleted, and a reboot so the containers'
+   DNS follows.
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
