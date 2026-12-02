@@ -110,6 +110,39 @@ printf 200
                     result = subprocess.run(args, env=dict(env, EXTRA_HEADER=extra), capture_output=True)
                     self.assertNotEqual(result.returncode, 0)
 
+    def test_verify_parses_counters_and_samples(self):
+        metrics = '''# TYPE traefik_service_requests_total counter
+traefik_service_requests_total{code="200",method="GET",protocol="http",service="mc-hub-service@file"} 120
+traefik_service_requests_total{code="503",method="GET",protocol="http",service="mc-hub-service@file"} 3
+traefik_service_requests_total{code="502",method="GET",protocol="http",service="mc-hub-api-service@file"} 40
+traefik_service_requests_total{code="200",method="GET",protocol="http",service="mc-hub-api-service@file"} 900
+traefik_service_request_duration_seconds_count{code="200",method="GET",protocol="http",service="mc-hub-service@file"} 120
+'''
+        profile = dict(PROFILE, app='mc-hub', api_host='thedemontuan.dev',
+                       host_registration=dict(PROFILE['host_registration'], edge={'id': 'n1', 'weight': 50}),
+                       registration=dict(PROFILE['registration'], verify={'paths': ['/', '/rss.xml']}))
+        answers = iter(['200 0.120', '503 0.040', '000 5.001'] * 2)
+        calls = []
+
+        def curl(*argv, **_):
+            calls.append(argv)
+            return next(answers)
+        with patch.object(route, 'metrics', return_value=metrics), patch.object(route, 'command', side_effect=curl):
+            result = route.verify(profile)
+        self.assertEqual(result['counters'], {'requests': 123, 'errors': 3})
+        self.assertEqual(result['samples'], {path: [[200, 120], [503, 40], [0, 5001]] for path in ('/', '/rss.xml')})
+        self.assertIn('X-Edge-Node: n1', calls[0])
+        self.assertEqual(calls[0][-1], 'https://thedemontuan.dev/')
+        with patch.object(route, 'metrics', side_effect=OSError), patch.object(route, 'command', side_effect=subprocess.TimeoutExpired('curl', 8)):
+            result = route.verify(profile)
+        self.assertIsNone(result['counters'])
+        self.assertEqual(result['samples']['/'][0][0], 0)
+        # No registry verify paths: the node samples its health path on the app's own host.
+        with patch.object(route, 'metrics', return_value=''), patch.object(route, 'command', return_value='200 0.010') as fake:
+            result = route.verify(PROFILE)
+        self.assertEqual((result['samples'], result['counters']), ({'/healthz': [[200, 10]] * 3}, {'requests': 0, 'errors': 0}))
+        self.assertEqual(fake.call_args.args[-1], 'https://api.test.invalid/healthz')
+
     def test_probe_input_rejected_before_network(self):
         helper = ROOT / 'lib/traefik.sh'
         for path, header in (('/healthz?unsafe=1', 'X-Demo-Route-Generation'), ('/a/../healthz', 'X-Demo-Route-Generation'), ('/healthz', 'Bad:Header')):
