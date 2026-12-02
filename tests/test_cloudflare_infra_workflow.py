@@ -28,6 +28,26 @@ def step(key, value):
     return next(found for found in infra_steps() if found.get(key) == value)
 
 
+def secret_expressions(found):
+    """The ${{ }} expressions that read secrets wherever a step expands them: env, with and its run script.
+    `secrets` as a word also catches secrets['NAME'] and toJSON(secrets)."""
+    texts = [*(found.get("env") or {}).values(), *(found.get("with") or {}).values(), found.get("run", "")]
+    return [expression for text in texts for expression in re.findall(r"\$\{\{.*?\}\}", str(text), re.S)
+            if re.search(r"\bsecrets\b", expression)]
+
+
+def ungated_secret_steps(steps):
+    """Steps, other than the check itself, that read secrets without waiting for the check."""
+    return [found.get("name") for found in steps
+            if found.get("id") != "check_secrets" and secret_expressions(found) and GATED not in found.get("if", "")]
+
+
+def value_reads(found):
+    """Secret reads in a step that see more than whether the secret is set."""
+    return [expression for expression in secret_expressions(found)
+            if not re.fullmatch(r"\$\{\{ secrets\.[A-Z0-9_]+ != '' \}\}", expression)]
+
+
 class CloudflareInfraWorkflow(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -113,19 +133,45 @@ class CloudflareInfraWorkflow(unittest.TestCase):
     def test_ungated_check_reads_only_secret_presence(self):
         # The check step runs on every pull request, untrusted ones too: it may see whether a secret
         # is set, never its value.
-        for name, value in step("id", "check_secrets")["env"].items():
-            if "secrets." in value:
-                with self.subTest(env=name):
-                    self.assertRegex(value, r"^\$\{\{ secrets\.[A-Z0-9_]+ != '' \}\}$")
+        check = step("id", "check_secrets")
+        self.assertTrue(secret_expressions(check))
+        self.assertEqual(value_reads(check), [])
 
     def test_secret_bearing_steps_are_gated(self):
-        for found in infra_steps():
-            if found.get("id") == "check_secrets":
-                continue
-            values = {**(found.get("env") or {}), **(found.get("with") or {})}.values()
-            if any(re.search(r"\bsecrets\.", str(value)) for value in values):
-                with self.subTest(step=found.get("name")):
-                    self.assertIn(GATED, found.get("if", ""))
+        self.assertTrue(any(secret_expressions(found) for found in infra_steps() if found.get("id") != "check_secrets"))
+        self.assertEqual(ungated_secret_steps(infra_steps()), [])
+
+    # The two guards above, against synthetic workflow fragments: dummy expressions, never executed.
+
+    def test_guard_finds_ungated_secret_reads_anywhere_a_step_expands_them(self):
+        leaks = [{"name": "env", "env": {"TOKEN": "${{ secrets.DUMMY_TOKEN }}"}},
+                 {"name": "with", "uses": "dummy/action@v0", "with": {"token": "${{ secrets.DUMMY_TOKEN }}"}},
+                 {"name": "run", "run": 'curl -H "Authorization: ${{ secrets.DUMMY_TOKEN }}" https://example.invalid'},
+                 {"name": "index", "run": "echo \"${{ secrets['DUMMY_TOKEN'] }}\""},
+                 {"name": "whole context", "run": 'echo "${{ toJSON(secrets) }}"'}]
+        for leak in leaks:
+            with self.subTest(fragment=leak["name"]):
+                self.assertEqual(ungated_secret_steps([{"id": "check_secrets", "run": "true"}, leak]), [leak["name"]])
+
+    def test_guard_accepts_gated_secret_reads_and_plain_text(self):
+        steps = [{"name": "gated", "if": GATED + " && github.ref == 'refs/heads/main'",
+                  "run": 'tofu plan -var "token=${{ secrets.DUMMY_TOKEN }}"'},
+                 {"name": "prose", "run": "echo 'the plan reads secrets only after the check'"}]
+        self.assertEqual(ungated_secret_steps(steps), [])
+
+    def test_presence_check_rejects_value_reads(self):
+        fragments = {"env": {"id": "check_secrets", "env": {"TOKEN": "${{ secrets.DUMMY_TOKEN }}"}},
+                     "run": {"id": "check_secrets", "env": {"HAS_TOKEN": "${{ secrets.DUMMY_TOKEN != '' }}"},
+                             "run": 'echo "${{ secrets.DUMMY_TOKEN }}"'},
+                     "mixed": {"id": "check_secrets", "run": "echo \"${{ secrets.DUMMY_A != '' && secrets.DUMMY_B }}\""}}
+        for where, fragment in fragments.items():
+            with self.subTest(fragment=where):
+                self.assertEqual(len(value_reads(fragment)), 1, value_reads(fragment))
+
+    def test_presence_check_accepts_presence_only(self):
+        fragment = {"id": "check_secrets", "env": {"HAS_TOKEN": "${{ secrets.DUMMY_TOKEN != '' }}"},
+                    "run": "[ \"${{ secrets.DUMMY_TOKEN != '' }}\" = true ]"}
+        self.assertEqual(value_reads(fragment), [])
 
     # The main apply and its reported outcome.
 
