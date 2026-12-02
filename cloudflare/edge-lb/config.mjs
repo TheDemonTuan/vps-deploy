@@ -59,7 +59,7 @@ export default {
         72.88
       ],
       "name": "n6-hdz-bom-x86-12c24g",
-      "weight": 0
+      "weight": 30
     }
   },
   "rules": {
