@@ -2,7 +2,7 @@ version: 1
 app: mc-hub-api
 host: n1-oci-sin1-arm-4c24g
 # The SQLite writer stays on `host`; replica hosts open the Litestream copy read-only.
-replica_hosts: [n2-oci-sin2-arm-4c24g, n3-vhs-buf-x86-4c16g, n4-rdd-nj-x86-8c16g, n5-nxs-nl-x86-4c12g]
+replica_hosts: [n2-oci-sin2-arm-4c24g, n3-vhs-buf-x86-4c16g, n4-rdd-nj-x86-8c16g, n5-nxs-nl-x86-4c12g, n6-hdz-bom-x86-12c24g]
 caller:
   repository: TheDemonTuan/mc-hub-api
   ref: refs/heads/main
