@@ -133,10 +133,6 @@ services:
       # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
       - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z
 {% endif %}
-{% if agent.opencode | default(false) %}
-      # OpenCode's settings, over any user or project config (opencode.json.j2).
-      - ./opencode.json:/etc/opencode/opencode.json:ro,z
-{% endif %}
 {% if agent.web is defined %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).
       - ./notify-telegram.py:/usr/local/bin/notify-telegram:ro,z
