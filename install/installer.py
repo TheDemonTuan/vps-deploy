@@ -144,7 +144,10 @@ def tree(root):
 def relabel(release):
     # copytree keeps the source's SELinux label (admin_home_t from /root): systemd cannot exec deployctl.
     if os.path.lexists(RESTORECON):
-        trusted_path(RESTORECON)
+        # EL9/EL10: a root-owned symlink to setfiles, which acts as restorecon by argv[0]: exec the link.
+        trusted_path(RESTORECON.parent, directory=True)
+        require(not RESTORECON.is_symlink() or RESTORECON.lstat().st_uid == 0, 'UNTRUSTED_PATH')
+        trusted_path(RESTORECON.resolve())
         run(str(RESTORECON), '-R', str(release))
 
 

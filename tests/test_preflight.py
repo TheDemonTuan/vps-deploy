@@ -99,7 +99,33 @@ class ReleaseLabels(unittest.TestCase):
             with self.subTest(reuse=reuse):
                 run, trusted, destination = self.install(reuse)
                 run.assert_called_once_with('/usr/sbin/restorecon', '-R', str(destination))
-                trusted.assert_any_call(Path('/usr/sbin/restorecon'))
+                trusted.assert_any_call(Path('/usr/sbin'), directory=True)
+
+    def test_restorecon_symlink_to_setfiles_runs_by_its_own_name(self):
+        # EL9/EL10: /usr/sbin/restorecon -> setfiles, which picks restorecon behaviour from argv[0].
+        def strict(path, directory=False):
+            if Path(path).is_symlink():
+                raise Failure('UNTRUSTED_PATH')
+            return path
+        for link_uid in (0, 1000):
+            with self.subTest(link_uid=link_uid), tempfile.TemporaryDirectory() as name:
+                sbin = Path(name)
+                (sbin / 'setfiles').write_text('')
+                link = sbin / 'restorecon'
+                link.symlink_to('setfiles')
+                real_lstat = Path.lstat
+                owner = lambda path: SimpleNamespace(st_uid=link_uid, st_mode=real_lstat(path).st_mode) if path == link else real_lstat(path)
+                with mock.patch.object(installer, 'RESTORECON', link), mock.patch.object(installer, 'trusted_path', side_effect=strict) as trusted, \
+                        mock.patch.object(Path, 'lstat', owner), mock.patch.object(installer, 'run') as run:
+                    if link_uid:
+                        with self.assertRaisesRegex(Failure, 'UNTRUSTED_PATH'):
+                            installer.relabel(Path('/opt/vps-deploy/releases') / ('a' * 40))
+                        run.assert_not_called()
+                        continue
+                    installer.relabel(Path('/opt/vps-deploy/releases') / ('a' * 40))
+                run.assert_called_once_with(str(link), '-R', '/opt/vps-deploy/releases/' + 'a' * 40)
+                trusted.assert_any_call(sbin, directory=True)
+                trusted.assert_any_call((sbin / 'setfiles').resolve())
 
     def test_without_restorecon_nothing_runs(self):
         run, _, _ = self.install(False, restorecon=False)
