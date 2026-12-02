@@ -736,8 +736,11 @@
   ansible.builtin.command: ./drain.sh {{ 'later' if item == hermes_self else 'restart' }} {{ item }}
   args:
     chdir: /opt/platform/hermes
+  # ansible-core templates this loop before the role's `when` (agents on this node): without agents
+  # nothing above registered, so the expression must not be evaluated there.
   loop: >-
-    {{ ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results)
+    {{ [] if hermes_agents | length == 0 else
+    ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results)
     | selectattr('changed') | map(attribute='item.0.name') | list
     + hermes_restart.results | selectattr('changed') | map(attribute='item.agent.name') | select('equalto', hermes_self) | list
     + hermes_drain.results | selectattr('changed') | map(attribute='item.name') | select('equalto', hermes_self) | list) | unique }}
