@@ -147,7 +147,7 @@
     content: |
       [Timer]
       OnCalendar=
-      OnCalendar=*-*-* {{ '%02d' % (dnf_automatic_first_hour + groups['edge'].index(inventory_hostname)) }}:00:00 UTC
+      OnCalendar=*-*-* {{ '%02d' % ((dnf_automatic_first_hour + groups['edge'].index(inventory_hostname)) % 24) }}:00:00 UTC
       RandomizedDelaySec=15m
     owner: root
     group: root
