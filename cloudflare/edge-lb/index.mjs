@@ -7,14 +7,15 @@
 // keeping the public Host, the cache key and the client's CF-Connecting-IP.
 //
 // Sites with a `lease` (one Durable Object per lease name) send writes to the lease's writer,
-// queue the `queue_paths` writes while it is down, are health-checked every minute (cron) with
-// Telegram alerts, and keep `edge_cache` reads in the Cache API (stale when every node fails).
-// The checks steer reads: a node that failed its last check, or a replica whose follower stopped
-// confirming it is current, is tried last; a node whose /healthz reports it busy (load per CPU,
-// or its in-flight requests near their cap) gets a smaller share of clients. A writer failing
-// PROMOTE_CHECKS checks in a row, or no
-// longer renewing the lease, hands it to the healthy replica holding the most data, and only if it
-// is at most PROMOTE_LAG_TXIDS behind the writer's last report (its peer.sh then makes it the
+// queue the `queue_paths` writes while it is down, are health-checked with Telegram alerts, and
+// keep `edge_cache` reads in the Cache API (stale when every node fails). Four voters check every
+// node: the cron (every minute, wherever Cloudflare runs it) and one object per region in VANTAGES
+// (every 30 s, from where it was created). The votes steer reads: a node most voters saw fail
+// twice in a row, or a replica whose follower stopped confirming it is current, is tried last; a
+// node whose /healthz reports it busy (load per CPU, or its in-flight requests near their cap)
+// gets a smaller share of clients. A writer most voters (two at least) saw down for PROMOTE_MS, or
+// no longer renewing the lease, hands it to the healthy replica holding the most data, and only if
+// it is at most PROMOTE_LAG_TXIDS behind the writer's last report (its peer.sh then makes it the
 // primary). The old writer stops taking writes by itself (mc-hub-api's writer-lease, platform/peer).
 import config from "./config.mjs";
 import { DOWN_MS, RETRY_STATUS, SAFE, downUntil, metric, named, pickOrder, send, timing } from "./balance.mjs";
@@ -36,7 +37,25 @@ const NODE_BY_IP = new Map(Object.entries(config.nodes).map(([id, node]) => [nod
 // Nodes renew the lease every minute; promotion without --force waits until the writer missed this.
 const LEASE_MS = 180_000;
 const LEASE_PATH = /^\/__edge\/lease\/([a-z0-9-]+)$/;
-const PROMOTE_CHECKS = 3;
+// One Cloudflare location's path to a tunnel can stall while the node is fine (EWR 2026-11-26,
+// BOM 2026-12-03), so no single voter decides: a check is down once more than half of the voters
+// that voted on it within VOTE_MS saw it fail FALL rounds in a row, and up again once more than
+// half saw it pass RISE rounds. Vantages are Lease objects created with their region's location
+// hint (Durable Objects stay where they were created), so no new class and no migration.
+const VANTAGES = ["apac", "enam", "weur"];
+const VOTERS = ["cron", ...VANTAGES];
+const FALL = 2;
+const RISE = 2;
+const VOTE_MS = 90_000;
+// No check from anyone for this long: nothing counts as down (peer.sh alerts from `checked`);
+// one voter silent this long is alerted.
+const STALE_MS = 180_000;
+// A writer that still renews hands the lease over only once a majority, two voters at least, saw it
+// down this long: past LEASE_MS, so a writer that stops renewing takes that path first.
+const PROMOTE_MS = 300_000;
+// A vantage checks every roundMs; each /healthz attempt waits probeMs for headers, and one without
+// an answer is tried again at once.
+const checks = { roundMs: 30_000, probeMs: 10_000 };
 // A replica qualifies when its last good follower check is at most this much older than the
 // writer's last good health check (peer.sh checks once a minute).
 const SYNC_SLACK_MS = 120_000;
@@ -80,6 +99,12 @@ export default {
       const response = await route(request, url, site, env, ctx, meta);
       status = response.status;
       return stamp(request, env, response);
+    } catch (error) {
+      // No node answered and no stale copy (or a fault here): a clean 503, not Cloudflare's error page.
+      log({ event: "unavailable", host: url.hostname, colo: request.cf?.colo ?? "", error: error?.name || String(error) });
+      meta.outcome = "unavailable";
+      status = 503;
+      return stamp(request, env, unavailable(url));
     } finally {
       metric(env, request, url, meta, status, started);
       visit(request, url, site, env, ctx, meta, status);
@@ -110,32 +135,69 @@ export default {
     }
   },
 
-  // Every minute: each leased site's /healthz on every node, reported to the lease's object.
+  // Every minute: the cron's own round of checks, and each vantage started (or restarted, should
+  // its alarm ever stop; a no-op while it is set).
   async scheduled(event, env) {
-    const checks = {};
-    for (const [host, site] of Object.entries(config.sites)) {
-      if (!site.lease) continue;
-      const check = (checks[site.lease] ??= { site, results: {}, loads: {} });
-      await Promise.all(
-        site.nodes.map(async (node) => {
-          let detail = "";
-          try {
-            const headers = { "user-agent": "edge-lb-health", [PIN]: node, ...(env.NODE_KEY && { [PIN_KEY]: await pinKey(env) }) };
-            const response = await send(new Request(`https://${host}/healthz`, { headers }), node, site, 15_000);
-            const report = await response.json().catch(() => ({}));
-            if (response.status !== 200) detail = `HTTP ${response.status}${typeof report.reason === "string" ? `: ${report.reason}` : ""}`;
-            const busy = Number(report.busy) || 0;
-            if (!detail && busy > 0) check.loads[node] = Math.max(check.loads[node] ?? 0, busy);
-          } catch (error) {
-            detail = error?.name || String(error);
-          }
-          check.results[`${node} ${host}`] = detail;
-        }),
-      );
-    }
-    await Promise.all(Object.values(checks).map(({ site, results, loads }) => lease(env, site, { op: "check", results, loads })));
+    await Promise.all([
+      probe(env, "cron"),
+      ...VANTAGES.map((hint) => vantage(env, hint).fetch("https://lease/", { method: "POST", body: JSON.stringify({ op: "arm", hint }) })
+        .catch((error) => log({ event: "arm", voter: hint, error: String(error) }))),
+    ]);
   },
 };
+
+// One voter's round: each leased site's /healthz on every node, reported to the lease's object with
+// where the probes left from (the answers' X-Edge-Colo) and each node's time to headers. Only the
+// cron's report feeds the load factors, which step once a check.
+async function probe(env, voter) {
+  const reports = {};
+  for (const [host, site] of Object.entries(config.sites)) {
+    if (!site.lease) continue;
+    const report = (reports[site.lease] ??= { site, results: {}, loads: {}, rtt: {}, colo: "", failed: [] });
+    await Promise.all(
+      site.nodes.map(async (node) => {
+        const { detail, busy, ms, colo } = await probeNode(env, host, node, site);
+        report.results[`${node} ${host}`] = detail;
+        report.colo ||= colo;
+        if (detail) report.failed.push({ node, host, detail, ms });
+        else report.rtt[node] = Math.max(report.rtt[node] ?? 0, ms);
+        if (!detail && busy > 0) report.loads[node] = Math.max(report.loads[node] ?? 0, busy);
+      }),
+    );
+  }
+  await Promise.all(Object.values(reports).map(({ site, results, loads, rtt, colo, failed }) => {
+    for (const f of failed) log({ event: "check", voter, colo, ...f });
+    return lease(env, site, { op: "check", voter, colo, results, rtt, ...(voter === "cron" && { loads }) });
+  }));
+}
+
+// Past Cloudflare's cache (a pinned read is no-store anyway), as the deploy probes.
+async function probeNode(env, host, node, site) {
+  let detail = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const started = Date.now();
+    try {
+      const headers = { "user-agent": "edge-lb-health", [PIN]: node, ...(env.NODE_KEY && { [PIN_KEY]: await pinKey(env) }) };
+      const response = await send(new Request(`https://${host}/healthz`, { headers, cache: "no-store" }), node, site, checks.probeMs);
+      const ms = Date.now() - started;
+      const report = await response.json().catch(() => ({}));
+      detail = response.status === 200 ? "" : `HTTP ${response.status}${typeof report.reason === "string" ? `: ${report.reason}` : ""}`;
+      return { detail, busy: Number(report.busy) || 0, ms, colo: response.headers.get("x-edge-colo") || "" };
+    } catch (error) {
+      // No answer (or none in time): once more at once, so one lost connection is not a failure.
+      detail = error?.name || String(error);
+    }
+  }
+  return { detail, busy: 0, ms: 0, colo: "" };
+}
+
+// A region's vantage: a Lease object created there (only the first get() places it).
+function vantage(env, hint) {
+  return env.LEASE.get(env.LEASE.idFromName(`vantage:${hint}`), { locationHint: hint });
+}
+
+// Workers Logs: one JSON object per line.
+const log = (fields) => console.log(JSON.stringify(fields));
 
 async function route(request, url, site, env, ctx, meta) {
   const rules = config.rules[site.rules];
@@ -158,11 +220,16 @@ async function route(request, url, site, env, ctx, meta) {
   const pinKeyed = env.NODE_KEY && request.headers.has(PIN_KEY) && same(request.headers.get(PIN_KEY), await pinKey(env));
   if (pinned && SAFE.has(request.method) && site.nodes.includes(pinned) && (NODE_BY_IP.has(client) || pinKeyed)) {
     meta.node = pinned;
+    meta.outcome = "pinned";
     // Past Cloudflare's cache: a probe checks that node's answer, not another node's (or the
     // previous release's) copy of the same URL, which a pinned GET of a page otherwise got.
     const forwarded = new Request(request, { cache: "no-store" });
     forwarded.headers.delete(PIN_KEY);
-    return send(forwarded, pinned, site);
+    // The Cloudflare location this left from: a health check reports where it saw the node.
+    const answer = await send(forwarded, pinned, site);
+    const marked = new Response(answer.body, answer);
+    marked.headers.set("x-edge-colo", request.cf?.colo ?? "");
+    return marked;
   }
 
   // Every write from one reader address shares a budget (WRITE_LIMIT, per Cloudflare location and
@@ -178,7 +245,7 @@ async function route(request, url, site, env, ctx, meta) {
     }
   }
 
-  const state = await leaseState(site, env);
+  const state = await leaseState(site, env, ctx);
   const primary = needsPrimary(request, url, rules);
   if (primary && !SAFE.has(request.method)) {
     meta.node = state.writer;
@@ -296,8 +363,23 @@ async function route(request, url, site, env, ctx, meta) {
     meta.outcome = "stale";
     return fromCache(hit, "STALE");
   }
-  if (last instanceof Response) return last;
-  throw last;
+  // A gateway's error page (the tunnel's, Traefik's without a backend) tells a reader nothing: the
+  // clean 503 instead. The app's own answers pass: JSON, a 500, an overloaded node's shed.
+  const gateway = last instanceof Response && RETRY_STATUS.has(last.status) && !last.headers.has("x-overloaded") &&
+    !(last.headers.get("content-type") || "").startsWith("application/json");
+  if (last instanceof Response && !gateway) return last;
+  await last?.body?.cancel();
+  throw last instanceof Response ? new Error(`HTTP ${last.status}`) : last;
+}
+
+function unavailable(url) {
+  const headers = { "retry-after": "30", "cache-control": "no-store" };
+  const message = "The site is unavailable for a moment. Please try again shortly.";
+  if (url.hostname.startsWith("api.") || url.pathname.startsWith("/api/")) {
+    return Response.json({ error: { code: "UNAVAILABLE", message } }, { status: 503, headers });
+  }
+  return new Response(`<!doctype html><meta charset="utf-8"><title>Unavailable</title><p>${message}</p>`,
+    { status: 503, headers: { ...headers, "content-type": "text/html; charset=utf-8" } });
 }
 
 function needsPrimary(request, url, rules) {
@@ -319,17 +401,32 @@ async function replay(request, body, fanout, site, writer) {
 }
 
 // The writer and cache version of a site's lease, cached per isolate; the registry's primary
-// without a lease, and the last known state while the object cannot be reached.
-async function leaseState(site, env) {
+// without a lease, and the last known state while the object cannot be reached: this isolate's,
+// else this location's (Cache API, per data center), so a new isolate keeps a failover's writer.
+async function leaseState(site, env, ctx) {
   if (!site.lease) return { writer: site.primary, version: 0 };
   const held = leases.get(site.lease);
   if (held && Date.now() - held.at < timing.leaseMs) return held.state;
-  let state = held?.state ?? { writer: site.primary, version: 0 };
+  const key = new Request(`https://${site.zone}/__edge/lease-state/${site.lease}`);
+  const known = ({ writer, epoch, version, floor }) => JSON.stringify({ writer, epoch, version, floor });
+  let state = held?.state;
   try {
     const response = await lease(env, site, { op: "state" });
-    if (response.ok) state = await response.json();
+    if (response.ok) {
+      state = await response.json();
+      if (known(state) !== known(held?.state ?? {})) {
+        ctx?.waitUntil(caches.default.put(key, new Response(known(state), { headers: { "cache-control": "max-age=86400" } })));
+      }
+    }
   } catch {
-    // keep the last known state
+    // the last known state, below
+  }
+  if (!state) {
+    const copy = await caches.default.match(key).catch(() => null);
+    const last = copy ? await copy.json().catch(() => ({})) : {};
+    // Only who writes, and the cache version: an old down list or load would steer reads wrongly.
+    state = last.writer ? { writer: last.writer, epoch: last.epoch, version: last.version ?? 0, ...(last.floor && { floor: last.floor }) }
+      : { writer: site.primary, version: 0 };
   }
   leases.set(site.lease, { at: Date.now(), state });
   return state;
@@ -470,9 +567,10 @@ async function fromBucket(request, url, bucket, ctx, r2) {
 }
 
 // One object per lease name: the writer, its epoch, the edge cache version, the nodes' last
-// renewal, Litestream position and the health checks' state. Telegram on promotion, on a node
-// failing (or recovering from) two checks in a row, when the writer stopped renewing the lease,
-// and when the writer is down but no replica may take over by itself.
+// renewal, Litestream position and the voters' health checks. Telegram on promotion, on a check
+// going down (or up) by the voters' majority, on a voter going silent, when the writer stopped
+// renewing the lease, and when the writer is down but no replica may take over by itself.
+// The same class also runs each region's vantage ("vantage:<hint>"): its alarm is its round.
 export class Lease {
   constructor(state, env) {
     this.storage = state.storage;
@@ -481,6 +579,7 @@ export class Lease {
 
   async fetch(request) {
     const args = await request.json();
+    if (args.op === "arm") return this.arm(args.hint);
     const outcome = await this.storage.transaction((tx) => this.update(tx, args));
     if (outcome instanceof Response) return outcome;
     const { response, alerts } = outcome;
@@ -494,7 +593,22 @@ export class Lease {
     return response;
   }
 
-  async update(tx, { op, node, force, results, loads, primary, synced, txid, epoch, position }) {
+  // Only through the binding (nodeLease passes beat, promote and confirm only).
+  async arm(hint) {
+    await this.storage.put("vantage", hint);
+    if ((await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now());
+    return new Response(null, { status: 204 });
+  }
+
+  // A vantage's round. The next one is set first, so a failing round cannot stop the vantage.
+  async alarm() {
+    const hint = await this.storage.get("vantage");
+    if (!hint) return;
+    await this.storage.setAlarm(Date.now() + checks.roundMs);
+    await probe(this.env, hint).catch((error) => log({ event: "probe", voter: hint, error: String(error) }));
+  }
+
+  async update(tx, { op, node, force, results, loads, primary, synced, txid, epoch, position, voter = "cron", colo, rtt }) {
     const s = (await tx.get("lease")) ?? { writer: primary, epoch: 0, version: 0, beats: {}, fails: {}, alerted: {} };
     if (op === "confirm") {
       if (s.writer !== node || s.epoch !== epoch) return new Response(null, { status: 409 });
@@ -534,23 +648,56 @@ export class Lease {
     if (op === "check") {
       const age = now - (s.beats[s.writer] ?? 0);
       results.lease = age < LEASE_MS ? "" : `writer ${named(s.writer)} has not renewed the lease for ${Math.round(age / 60000)} min (it stopped taking writes after 150 s)`;
-      s.failingSince ??= {};
+      // s.fails is no longer written, but kept: an older Worker reads it after a rollback.
+      s.votes ??= {};
+      s.down ??= {};
+      s.seen ??= {};
+      s.checkedAt = now;
+      s.seen[voter] = { at: now, colo: colo || "", rtt: rtt ?? {} };
       for (const [check, detail] of Object.entries(results)) {
-        s.fails[check] = detail ? (s.fails[check] ?? 0) + 1 : 0;
-        if (s.fails[check] === 1) s.failingSince[check] = now;
-        if (detail && s.fails[check] >= 2 && !s.alerted[check]) {
-          s.alerted[check] = true;
-          alerts.push(`🔴 <b>${label(check)}</b>: ${esc(detail)}${impact(check, s.writer)}`);
-        } else if (!detail && s.alerted[check]) {
-          delete s.alerted[check];
-          const since = s.failingSince[check];
-          alerts.push(`✅ <b>${label(check)}</b>: back to normal${since ? `, after ${Math.ceil((now - since) / 60000)} min` : ""}`);
+        const votes = (s.votes[check] ??= {});
+        const n = votes[voter]?.n ?? 0;
+        votes[voter] = { n: detail ? Math.max(n, 0) + 1 : Math.min(n, 0) - 1, at: now, detail };
+        const { fresh, against, pro } = tally(s, check, now);
+        if (!s.down[check] && against.length * 2 > fresh.length) {
+          s.down[check] = now;
+          log({ event: "down", check, detail: detail || votes[against[0]].detail, against: where(s, against), up: where(s, pro) });
+          if (!s.alerted[check]) {
+            s.alerted[check] = true;
+            const seen = check === "lease" ? "" : `, seen from ${where(s, against)}${pro.length ? `; up from ${where(s, pro)}` : ""}`;
+            alerts.push(`🔴 <b>${label(check)}</b>: ${esc(detail || votes[against[0]].detail)}${seen}${impact(check, s.writer)}`);
+          }
+        } else if ((s.down[check] || s.alerted[check]) && pro.length * 2 > fresh.length) {
+          // alerted without down: a check an older Worker alerted on.
+          const since = s.down[check] ?? s.failingSince?.[check];
+          delete s.down[check];
+          log({ event: "up", check });
+          if (s.alerted[check]) {
+            delete s.alerted[check];
+            alerts.push(`✅ <b>${label(check)}</b>: back to normal${since ? `, after ${Math.ceil((now - since) / 60000)} min` : ""}`);
+          }
         }
-        if (!detail) delete s.failingSince[check];
       }
-      const failing = (n) => Object.keys(results).some((check) => check.startsWith(`${n} `) && results[check]);
+      for (const v of VOTERS) {
+        s.seen[v] ??= { at: now, colo: "", rtt: {} };
+        const quiet = now - s.seen[v].at > STALE_MS;
+        if (quiet && !s.alerted[`voter:${v}`]) {
+          s.alerted[`voter:${v}`] = true;
+          log({ event: "voter", voter: v, colo: s.seen[v].colo, silent: now - s.seen[v].at });
+          alerts.push(`🔴 <b>Health checks from ${v}</b>${s.seen[v].colo ? ` (last at ${s.seen[v].colo})` : ""}: none for ${Math.floor((now - s.seen[v].at) / 60000)} min; the other vantages decide meanwhile.`);
+        } else if (!quiet && s.alerted[`voter:${v}`]) {
+          delete s.alerted[`voter:${v}`];
+          alerts.push(`✅ <b>Health checks from ${v}</b>: reporting again${s.seen[v].colo ? ` (at ${s.seen[v].colo})` : ""}`);
+        }
+      }
       const nodes = [...new Set(Object.keys(results).filter((check) => check.includes(" ")).map((check) => check.split(" ")[0]))];
-      for (const n of nodes) if (!failing(n)) s.ok[n] = now;
+      // Up: each of its checks in this report passes for most voters that voted on it lately (a
+      // check nobody reports any more, of a host gone from the lease, says nothing).
+      const up = (n) => Object.keys(results).filter((check) => check.startsWith(`${n} `)).every((check) => {
+        const { fresh } = tally(s, check, now);
+        return fresh.filter((v) => s.votes[check][v].n < 0).length * 2 > fresh.length;
+      });
+      for (const n of nodes) if (up(n)) s.ok[n] = now;
       s.load ??= {};
       for (const [n, busy] of Object.entries(loads ?? {})) {
         const l = s.load[n] && now - s.load[n].at < LOAD_MS ? s.load[n] : { busy, factor: 1 };
@@ -566,20 +713,26 @@ export class Lease {
           alerts.push(`✅ <b>${named(n)}</b>: load back to normal, full share of readers again`);
         }
       }
-      const writerFails = Math.max(0, ...Object.keys(s.fails).filter((check) => check.startsWith(`${s.writer} `)).map((check) => s.fails[check]));
+      // The writer's longest-down check that two voters at least still see failing: one location's
+      // stalled path to its tunnel must not move the writer.
+      const writerDown = Object.keys(s.down).filter((check) => check.startsWith(`${s.writer} `) && tally(s, check, now).against.length >= 2)
+        .sort((a, b) => s.down[a] - s.down[b])[0];
+      const downFor = writerDown ? now - s.down[writerDown] : 0;
       // A writer that stopped renewing has fenced itself (writer-lease), checks or not; only a
       // peer.sh that sends its position does that, so an older one is left to the checks.
       const silent = s.beats[s.writer] > 0 && age >= LEASE_MS && TXID.test(s.txid[s.writer] ?? "");
-      if ((writerFails >= PROMOTE_CHECKS || silent) && s.ok[s.writer]) {
+      if ((downFor >= PROMOTE_MS || silent) && s.ok[s.writer]) {
         const at = (n) => (TXID.test(s.txid[n] ?? "") ? BigInt(`0x${s.txid[n]}`) : null);
         const floor = at(s.writer);
         const weight = (n) => config.nodes[n]?.weight ?? 0;
         const next = nodes
-          .filter((n) => n !== s.writer && !failing(n) && now - (s.beats[n] ?? 0) < LEASE_MS &&
+          .filter((n) => n !== s.writer && up(n) && now - (s.beats[n] ?? 0) < LEASE_MS &&
             (s.floor ? covers(s.positions[n], s.floor) : (s.synced[n] ?? 0) >= s.ok[s.writer] - SYNC_SLACK_MS &&
               (floor === null || (at(n) !== null && floor - at(n) <= PROMOTE_LAG_TXIDS))))
           .sort((a, b) => (at(a) === at(b) ? 0 : (at(b) ?? -1n) > (at(a) ?? -1n) ? 1 : -1) || weight(b) - weight(a) || s.synced[b] - s.synced[a])[0];
-        const why = writerFails >= PROMOTE_CHECKS ? `failing ${writerFails} checks in a row` : `no lease renewal for ${Math.round(age / 60000)} min`;
+        const why = downFor >= PROMOTE_MS ? `down for ${Math.floor(downFor / 60000)} min, seen from ${where(s, tally(s, writerDown, now).against)}`
+          : `no lease renewal for ${Math.round(age / 60000)} min`;
+        if (next || !s.alerted.failover) log({ event: "failover", writer: s.writer, next: next ?? null, why });
         if (next) {
           const lag = s.floor || floor === null ? "" : `, ${floor > at(next) ? floor - at(next) : 0n} transactions behind its last report`;
           alerts.push(`🔁 <b>Writer moved</b>: ${named(next)} is now the writer (was ${named(s.writer)}, ${why}${lag}); ${named(s.writer)} steps down to replica when it is back.`);
@@ -598,10 +751,24 @@ export class Lease {
       }
     }
     await tx.put("lease", s);
+    // checked: the last check from any voter (peer.sh alerts when it is old); watch: the one node
+    // whose peer.sh does that (the first that renewed lately), so the fleet sends one alert.
+    const watch = Object.keys(s.beats).filter((n) => now - s.beats[n] < LEASE_MS).sort()[0];
     return { alerts, response: Response.json({ writer: s.writer, epoch: s.epoch, version: s.version, down: downNodes(s, now), load: loadFactors(s, now),
-      ...(s.floor && { floor: s.floor }) }) };
+      checked: s.checkedAt ?? 0, watch, vantages: s.seen ?? {}, ...(s.floor && { floor: s.floor }) }) };
   }
 }
+
+// The voters whose vote on a check is at most VOTE_MS old, and those of them that saw it fail FALL
+// rounds in a row (against) or pass RISE (pro).
+function tally(s, check, now) {
+  const votes = s.votes[check] ?? {};
+  const fresh = Object.keys(votes).filter((v) => now - votes[v].at < VOTE_MS);
+  return { fresh, against: fresh.filter((v) => votes[v].n >= FALL), pro: fresh.filter((v) => votes[v].n <= -RISE) };
+}
+
+// "apac (SIN), cron": voters with the location their probes last left from.
+const where = (s, voters) => voters.map((v) => (s.seen[v]?.colo ? `${v} (${s.seen[v].colo})` : v)).join(", ");
 
 // Telegram HTML: a check's name and what its failure means, from a detail that may hold anything.
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -610,14 +777,17 @@ function impact(check, writer) {
   if (check === "lease") return "";
   const node = check.split(" ")[0];
   return node === writer
-    ? `. ${named(node)} is the writer: writes wait, and after ${PROMOTE_CHECKS} failed checks in a row the edge hands writing to a current replica.`
+    ? `. ${named(node)} is the writer: writes wait, and after ${PROMOTE_MS / 60000} min down from two vantages the edge hands writing to a current replica.`
     : ". Readers are sent to the other nodes meanwhile.";
 }
 
-// Read last: nodes whose last check failed and, while the writer renews, replicas whose follower
-// has not confirmed for SYNC_MS that their copy is current.
+// Read last: nodes the voters hold down, while some voter still reports that check (a mark nobody
+// renewed for STALE_MS, voters gone or the host gone from the lease, is not evidence) and, while
+// the writer renews, replicas whose follower has not confirmed for SYNC_MS that their copy is current.
 function downNodes(s, now) {
-  const down = new Set(Object.keys(s.fails).filter((check) => check.includes(" ") && s.fails[check] > 0).map((check) => check.split(" ")[0]));
+  const reported = (check) => Object.values(s.votes?.[check] ?? {}).some((v) => now - v.at < STALE_MS);
+  const marked = Object.keys(s.down ?? {}).filter((check) => check.includes(" ") && reported(check));
+  const down = new Set(marked.map((check) => check.split(" ")[0]));
   if (now - (s.beats[s.writer] ?? 0) < LEASE_MS) {
     for (const [n, at] of Object.entries(s.synced)) if (n !== s.writer && now - at > SYNC_MS) down.add(n);
   }
@@ -629,4 +799,4 @@ function loadFactors(s, now) {
   return Object.fromEntries(Object.entries(s.load ?? {}).filter(([, l]) => l.factor < 1 && now - l.at < LOAD_MS).map(([n, l]) => [n, l.factor]));
 }
 
-export const _test = { downUntil, leases, timing };
+export const _test = { downUntil, leases, timing, checks };
