@@ -149,8 +149,8 @@ flowchart LR
   `forwardedHeadersTrustedIPs`, the CrowdSec parser `00-cloudflare-source.yaml` (without it a
   connector's requests are whitelisted, never banned) and CLIProxyAPI's `trusted-proxies`
   (`tests/test_tunnel_connectors.py`). Metrics on `127.0.0.1:18083` and `:18084`. Removing B:
-  `docker rm -f edge-cloudflared-b` on every node first; the edge role's `docker compose up -d`
-  does not remove orphans, and B left behind a narrower allowlist answers 403.
+  drop the service and re-run `--tags edge`; the role's `docker compose up -d --remove-orphans`
+  removes its container (left behind a narrower allowlist, it would answer 403).
 - **Per-node limits**: Traefik rate limits run per node; with client affinity a visitor's
   requests (except writes, which go to the primary) are seen by one node. `peer/`
   (`platform-peer.timer`, every minute) renews the node's lease first (Telegram after two failed
