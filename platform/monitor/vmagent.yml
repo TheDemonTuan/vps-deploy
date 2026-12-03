@@ -12,3 +12,6 @@ scrape_configs:
   # Traefik's metrics entrypoint, published on loopback by the edge stack.
   - job_name: traefik
     static_configs: [{targets: ["127.0.0.1:18082"]}]
+  # Both tunnel connectors (edge-cloudflared, edge-cloudflared-b), published on loopback likewise.
+  - job_name: cloudflared
+    static_configs: [{targets: ["127.0.0.1:18083", "127.0.0.1:18084"]}]
