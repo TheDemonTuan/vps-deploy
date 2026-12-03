@@ -145,7 +145,10 @@ flowchart LR
   followed the PostgreSQL leader alerts only after 5 minutes. The same problem from
   every follower points at the node they follow. Every node also checks that its CrowdSec AppSec
   accepts Traefik's bouncer key (a 401 there lets every request through uninspected; metric
-  `platform_appsec_ok`), and the database nodes check PostgreSQL (below). The edge's messages use
+  `platform_appsec_ok`), and the database nodes check PostgreSQL (below). The node the lease names
+  in `watch` (the lowest id that renewed in the last 3 minutes) alerts when the edge's own health
+  checks have not reported for 3 minutes (`checked`); the alert clears when it reports again or
+  another node watches. An older Worker sends neither field and nothing is checked. The edge's messages use
   the same marks (🔴 problem, ✅ resolved, 🔁 writer moved, 🆘 needs a person).
   `bash platform/peer/peer.test.sh` exercises the checks and alerts without any node.
 - **One CrowdSec LAPI**, on the PostgreSQL leader (its database is `crowdsec` there, below).

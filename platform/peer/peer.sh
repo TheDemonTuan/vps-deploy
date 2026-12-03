@@ -61,6 +61,11 @@ explain() {
       title="cannot renew its edge lease"
       what="Every minute $NODE renews its lease with the Cloudflare edge (edge-lb Worker), which names the writer; the last two renewals failed."
       impact="A writer stops taking writes 150 s after its last renewal and the edge hands writing to a current replica after 3 min. A replica is read last and never promoted." ;;
+    "edge checks")
+      title="edge health checks stopped"
+      what="The edge-lb Worker checks every node from its cron and three Durable Objects (apac, enam, weur); none has reported for $((${quiet:-0} / 60)) min."
+      impact="Down nodes are no longer noticed (a read still moves to another node when its own fails), stale marks expire, and nothing fails over automatically, not even a writer that stops renewing."
+      look="gh workflow run edge-lb.yml --ref main -f operation=survey; then edge-lb's Workers Logs (dashboard)" ;;
     "crowdsec lapi")
       title="CrowdSec LAPI is not on the PostgreSQL leader"
       what="The fleet's one CrowdSec LAPI runs on the PostgreSQL leader, ${leader:-unknown}, and follows it within seconds (platform-lapi.timer); $NODE has not settled for 5 min."
@@ -175,6 +180,22 @@ if lease=$(printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/platform/e
   printf '%s\n' "$lease" >"$state/lease.tmp" && mv -f "$state/lease.tmp" "$state/lease" || exit 1
   echo "$writer" >"$state/writer"
   report "edge lease" ok "writer $writer"
+  # The edge's own health checks (cloudflare/edge-lb): checked is its voters' last report (ms),
+  # watch the one node that alerts, so the fleet sends one message. An older Worker sends neither;
+  # an alert raised here clears once another node watches, so the next stop is raised again.
+  checked=$(jq -r '.checked // empty | floor' <<<"$lease" 2>/dev/null)
+  if [[ $checked =~ ^[0-9]+$ ]]; then
+    watch=$(jq -r '.watch // empty' <<<"$lease")
+    quiet=$(($(date +%s) - checked / 1000))
+    if [ "$watch" != "$NODE" ]; then
+      report "edge checks" ok "${watch:-no node} watches the edge's checks"
+    elif [ "$quiet" -gt 180 ]; then
+      # 1: the 3 minutes have passed already.
+      report "edge checks" fail "no check from any voter since $(date -u -d "@$((checked / 1000))" '+%F %H:%M') UTC" 1
+    else
+      report "edge checks" ok "the last check was $quiet s ago"
+    fi
+  fi
 fi
 writer_ip=$(awk -v n="$writer" '$1 == n {print $2}' /etc/platform/nodes)
 followed=$(sed -n 's/^PRIMARY_SSH=\(.*\):22$/\1/p' /etc/platform/litestream-primary.env 2>/dev/null)
