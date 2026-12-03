@@ -23,7 +23,8 @@ would do; `apply` uploads only the Workers whose contents changed (their DEPLOY_
 smoke-checked on its real hosts before it takes traffic, and moves routes before the Worker that
 gives them up changes; `rollback` returns one Worker to its previous version. Production runs
 them from .github/workflows/edge-lb.yml. Worker secrets (set once, kept across uploads): SECRETS;
-`survey` lists missing ones. `stats` sums the last hour per node.
+`survey` lists missing ones. edge-lb's Workers Logs (OBSERVABILITY) are a script setting any apply
+sets. `stats` sums the last hour per node.
 Adding a node: hosts/<node>.yml with `edge` and the apps it runs, the host in each app's
 `replica_hosts`, node bootstrap (platform/README.md); then render, commit, push.
 """
@@ -60,6 +61,11 @@ MIGRATIONS = {SCRIPT: (('v1', ['Lease']), ('v2', ['Live'])), LIVE_SCRIPT: (('v1'
 # Secrets each Worker needs (set by hand, kept across uploads); edge-lb's only with a lease.
 SECRETS = {SCRIPT: ('NODE_KEY', 'REPLAY_KEY', 'TELEGRAM_CHAT_ID', 'TELEGRAM_TOKEN'), CPA_SCRIPT: (), LIVE_SCRIPT: ('LIVE_ANALYTICS_TOKEN',)}
 CRON = '* * * * *'
+# Workers Logs: a script setting (script-settings), not part of a version, so it moves no traffic and a
+# push applies it. edge-lb only, and only its own JSON lines (health checks, votes, failovers): an
+# invocation log may hold request headers (a lease renewal's NODE_KEY); edge-lb-cpa logs nothing itself.
+# Only the API's required fields (sampling defaults to all), so drift never hangs on an unechoed default.
+OBSERVABILITY = {SCRIPT: {'enabled': True, 'logs': {'enabled': True, 'invocation_logs': False}}}
 # Namespace ids are account-wide integers; readers' writes peaked at 28 a minute per address.
 WRITE_LIMIT = {'type': 'ratelimit', 'name': 'WRITE_LIMIT', 'namespace_id': '1101', 'simple': {'limit': 60, 'period': 60}}
 METRICS = {'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}
@@ -290,6 +296,13 @@ def digest(metadata, files):
     return content.hexdigest()
 
 
+def lacks(got, want):
+    """Whether `got` misses part of `want` (Cloudflare answers with more keys than apply sets)."""
+    if isinstance(want, dict):
+        return not isinstance(got, dict) or any(lacks(got.get(key), value) for key, value in want.items())
+    return got != want
+
+
 def script_path(client, script):
     return '/accounts/' + client.account + '/workers/scripts/' + script
 
@@ -466,7 +479,9 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False,
             or state['source'] != 'api' or 'migrations' in metadata,
             'missing': sorted(set(SECRETS[script] if script != SCRIPT or edge['leased'] else ()) - secrets),
             'crons': [s['cron'] for s in result(client, 'GET', path + '/schedules')['schedules']] if exists else None,
-            'want_crons': [CRON] if script == LIVE_SCRIPT or (script == SCRIPT and edge['leased']) else []}
+            'want_crons': [CRON] if script == LIVE_SCRIPT or (script == SCRIPT and edge['leased']) else [],
+            # A new Worker gets its settings from the next apply.
+            'observability': result(client, 'GET', path + '/script-settings').get('observability') if exists and script in OBSERVABILITY else None}
     every_change, moved = route_changes(client, zone_ids, wanted)
     uploads = [s for s in WORKERS if workers[s]['changed']]
     own = {pattern[:-2] for zone in wanted.values() for pattern, script in zone.items() if script == worker and pattern.count('/') == 1}
@@ -479,16 +494,18 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False,
     if worker:
         uploads = [worker] if worker in uploads else []
     crons = {s: w['want_crons'] for s, w in workers.items() if (w['crons'] or []) != w['want_crons'] and worker in (None, s)}
+    settings = {s: {'observability': OBSERVABILITY[s]} for s in OBSERVABILITY
+                if s in scripts and lacks(workers[s]['observability'], OBSERVABILITY[s]) and worker in (None, s)}
     summary = {'operation': operation, 'worker': worker, 'nodes': edge['worker']['nodes'],
                'sites': {host: owner(site) for host, site in sites.items()}, 'uploads': uploads,
                'route_changes': [[method, body['pattern'], previous] for method, _, body, previous in route_plan],
                'deployed': {s: w['state'] and {'version': w['state']['version'], 'source': w['state']['source'], 'split': w['state']['split'],
                                                'changed': w['changed']} for s, w in workers.items()},
                'missing_secrets': {s: w['missing'] for s, w in workers.items() if w['missing']},
-               'schedule_changes': crons, 'queue': bool(queue), 'queue_consumer': consumer}
+               'schedule_changes': crons, 'settings_changes': settings, 'queue': bool(queue), 'queue_consumer': consumer}
     setup = edge['leased'] and worker in (None, SCRIPT) and not (queue and consumer)
     if strict:
-        drift = {key: summary[key] for key in ('uploads', 'route_changes', 'missing_secrets', 'schedule_changes') if summary[key]}
+        drift = {key: summary[key] for key in ('uploads', 'route_changes', 'missing_secrets', 'schedule_changes', 'settings_changes') if summary[key]}
         split = [s for s, w in workers.items() if w['state'] and w['state']['split']]
         if split:
             drift['split'] = split
@@ -519,7 +536,7 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False,
             elif missing:
                 dispatch += '; it stops at EDGE_SECRETS_MISSING until these secrets are set on ' + step + ' in the dashboard: ' + missing + '; then run it again'
             raise Failure('EDGE_NEEDS_ROLLOUT: ' + '; '.join(what for _, what in needs) + '. Next: ' + dispatch + '.')
-    if not (uploads or route_plan or crons or setup):
+    if not (uploads or route_plan or crons or settings or setup):
         return summary
     # A Worker that exists gets no new version while a secret it needs is missing (a new one must exist first).
     missing = [s + ':' + ','.join(workers[s]['missing']) for s in uploads if s in scripts and workers[s]['missing']]
@@ -560,6 +577,8 @@ def run(client, operation, worker=None, force=False, strict=False, steady=False,
                {'script_name': SCRIPT, 'type': 'worker', 'settings': {'batch_size': 10, 'max_retries': 100, 'max_wait_time_ms': 5000}})
     for script, want in crons.items():
         result(client, 'PUT', script_path(client, script) + '/schedules', [{'cron': cron} for cron in want])
+    for script, want in settings.items():
+        result(client, 'PATCH', script_path(client, script) + '/script-settings', want)
     summary.update(delivered=delivered, routes_applied=[[method, body['pattern'], previous] for method, _, body, previous in applied])
     return summary
 

@@ -103,12 +103,19 @@ class Cloudflare:
                 if method == 'PUT':
                     script['schedules'] = [s['cron'] for s in body]
                 value = {'schedules': [{'cron': cron} for cron in script['schedules']]}
+            elif rest == 'script-settings':
+                if method == 'PATCH':
+                    script.setdefault('settings', {}).update(body)
+                value = script.get('settings', {})
             else:
                 raise AssertionError('unexpected ' + method + ' ' + path)
         return {'result': value}, 0
 
 
 TAGS = {'edge-lb': 'v2', 'edge-lb-live': 'v1', 'edge-lb-cpa': None}
+# edge-lb's Workers Logs: our own log lines only (invocation logs may carry request headers); only
+# the required fields, so drift never hangs on a default Cloudflare may not echo.
+WORKERS_LOGS = {'enabled': True, 'logs': {'enabled': True, 'invocation_logs': False}}
 # Binding names of edge-lb's version from before the split (one Worker for every host).
 MONOLITH = ['MEDIA', 'METRICS', 'WRITE_LIMIT', 'LIVE', 'LIVE_ZONES', 'LEASE', 'WRITES']
 
@@ -122,6 +129,8 @@ def settled():
         cf.script(script, script + '-v0', digest=edge_lb.digest(metadata, edge_lb.parts(edge, script)), migration_tag=tag,
                   secrets=edge_lb.SECRETS[script], schedules=[] if script == 'edge-lb-cpa' else [edge_lb.CRON],
                   names=[b['name'] for b in metadata['bindings']] + [edge_lb.DIGEST])
+    # Cloudflare answers with more than apply sets.
+    cf.scripts['edge-lb']['settings'] = {'logpush': False, 'observability': dict(WORKERS_LOGS, head_sampling_rate=1, logs=dict(WORKERS_LOGS['logs'], persist=True))}
     return cf
 
 
@@ -148,6 +157,8 @@ def trace(cf):
             out.append('deploy ' + script + ' ' + ','.join(str(v['percentage']) for v in body['versions']))
         elif path.endswith('/schedules'):
             out.append('schedules ' + script + ' ' + ','.join(s['cron'] for s in body))
+        elif path.endswith('/script-settings'):
+            out.append('settings ' + script)
         else:
             out.append(method + ' ' + path)
     return out
@@ -416,7 +427,7 @@ class EdgeLb(unittest.TestCase):
             'PUT live.thedemontuan.dev/* edge-lb-live', 'PUT cpa.thedemontuan.dev/* edge-lb-cpa',
             'smoke edge-lb-cpa', 'smoke edge-lb-live',
             'version edge-lb', 'deploy edge-lb 100,0', 'smoke edge-lb', 'deploy edge-lb 100',
-            'schedules edge-lb-live * * * * *'])
+            'schedules edge-lb-live * * * * *', 'settings edge-lb'])
         self.assertEqual(cf.routes, edge_lb.routes(edge_lb.plan())['thedemontuan.dev'])
         self.assertEqual(summary['delivered']['edge-lb'], {'version': 'edge-lb-4', 'previous': 'old', 'via': 'versions'})
         cf.events.clear()
@@ -442,6 +453,25 @@ class EdgeLb(unittest.TestCase):
             self.apply(cf, failing={'edge-lb'}, worker='edge-lb-live')
         self.assertNotIn('live.thedemontuan.dev/ingest/*', cf.routes)
         self.assertEqual(cf.routes['live.thedemontuan.dev/*'], 'edge-lb')
+
+    def test_apply_turns_on_workers_logs_for_edge_lb_only_without_invocation_logs(self):
+        cf = settled()
+        cf.scripts['edge-lb']['settings'] = {'observability': {'enabled': False}}
+        with self.assertRaisesRegex(Failure, 'EDGE_DRIFT: .*settings_changes'):
+            edge_lb.run(cf, 'survey', strict=True)
+        # Logging moves no traffic: a push applies it (no rollout step needed).
+        self.apply(cf, steady=True)
+        self.assertEqual(trace(cf), ['settings edge-lb'])
+        self.assertEqual(cf.scripts['edge-lb']['settings']['observability'], WORKERS_LOGS)
+        self.assertNotIn('settings', cf.scripts['edge-lb-cpa'])
+        self.assertNotIn('settings', cf.scripts['edge-lb-live'])
+        cf.events.clear()
+        self.apply(cf)
+        self.assertEqual(cf.events, [])
+        # --worker: only that Worker's settings.
+        cf.scripts['edge-lb']['settings'] = {}
+        self.apply(cf, worker='edge-lb-cpa')
+        self.assertEqual(cf.events, [])
 
     def test_nothing_changed_writes_nothing(self):
         cf = settled()

@@ -23,12 +23,23 @@ flowchart LR
   connect failure or no response headers within 1 s is retried once on the next node and
   (except a 500, or a 503 with `X-Overloaded`: the apps shed requests past their in-flight cap,
   `MAX_ACTIVE_REQUESTS`, and such a node is up) marks the failed node last for 30 s. When every node failed, a stale edge copy
-  is served, else the first node that only ran out of time is waited for. A `primary_paths` read waits for the
+  is served, else the first node that only ran out of time is waited for; with none of those a
+  clean 503 with `Retry-After: 30` (JSON `UNAVAILABLE` on `api.` and `/api/`, a short page
+  otherwise) replaces a gateway's error page or Cloudflare's own; the app's own answers (JSON, a
+  500, an overloaded node's shed) pass. A `primary_paths` read waits for the
   writer instead (a replica refuses `/api/dl`, and a download's headers wait while a file the
-  writer lacks comes from R2). The cron's checks (every minute) put a
-  node last for everyone while its last check failed, and a replica whose follower has not
-  confirmed for 3 minutes that it is current (`peer.sh` sends `synced` with each renewal) while
-  the writer renews; down nodes still serve when nothing else does. A node whose `/healthz`
+  writer lacks comes from R2). Health checks have four voters: the cron (every minute, wherever
+  Cloudflare runs it) and three vantages, `Lease` objects created in apac, enam and weur
+  (`vantage:<region>`, every 30 s from their location; the cron restarts one whose alarm
+  stopped). Each probes every node's `/healthz` through its pinned route (`X-Edge-Pin`, no
+  cache; an attempt without an answer in 10 s is repeated at once) and reports with the location
+  the probe left from (`X-Edge-Colo`). A node goes last for everyone once more than half of the
+  voters that reported in the last 90 s saw it fail twice in a row, and comes back after two good
+  rounds from more than half (one location's stalled path to a tunnel moves nothing: EWR
+  2026-11-26, BOM 2026-12-03); with no check from anyone for 3 minutes no mark counts. A
+  replica whose follower has not
+  confirmed for 3 minutes that it is current (`peer.sh` sends `synced` with each renewal) is read
+  last while the writer renews; down nodes still serve when nothing else does. A node whose `/healthz`
   reports `busy` (the larger of host load per CPU and in-flight requests over the cap) above 0.9
   on average gets a quarter less weight per check, down to a quarter of it, and back an eighth
   per check below 0.6 (only its own clients move; Telegram when it starts and ends). A `/healthz`
@@ -60,16 +71,23 @@ flowchart LR
   - `immutable_paths` (`/_astro/`): served by the edge cache; a miss that a node answers 404
     (a deploy reaches the nodes one after another) is tried on the next node, and only 2xx
     is cached.
-  - Cron every minute: `/healthz` of every site on every node, and whether the writer renewed
-    the lease in the last 3 minutes; Telegram (Worker secrets `TELEGRAM_TOKEN`,
-    `TELEGRAM_CHAT_ID`) after two failures in a row and on recovery, on a promotion, and when the
-    writer is down but no replica may take over by itself (Failover).
+  - Health checks (the voters above): `/healthz` of every site on every node, and whether the
+    writer renewed the lease in the last 3 minutes; Telegram (Worker secrets `TELEGRAM_TOKEN`,
+    `TELEGRAM_CHAT_ID`) when the voters mark a check down (naming the voters and locations that
+    saw it, and those that did not) and on recovery, when a voter has been silent for 3 minutes,
+    on a promotion, and when the writer is down but no replica may take over by itself
+    (Failover). Every lease answer carries `checked` (the last check from any voter), `watch`
+    and `vantages` (each voter's last report, location and time to headers per node:
+    `sudo jq .vantages /var/lib/platform-peer/lease` on any node). Workers Logs of edge-lb
+    (Workers & Pages → edge-lb → Logs, 7 days) hold one JSON line per failed probe (`check`), mark
+    (`down`, `up`), silent voter (`voter`), `failover` and clean 503 (`unavailable`); no
+    request logs (they could hold a renewal's key).
   - `WRITE_LIMIT` (Workers rate limit, every site): a reader address gets 60 writes a minute per
     Cloudflare location, then 429 `RATE_LIMITED` with `Retry-After: 60` from the edge (readers
     peaked at 28). Node addresses are not limited; the API's per-endpoint throttles stay the
     real limits. Approximate, and addresses behind one carrier NAT share it.
   - Workers Analytics Engine dataset `edge_lb`, a point per request: node, method, outcome
-    (origin, hit, stale, queued, unavailable, bucket, limited), status, milliseconds.
+    (origin, hit, stale, queued, unavailable, bucket, limited, pinned: a probe), status, milliseconds.
     `edge_lb.py --operation stats` sums the last hour (token: Account Analytics Read).
 - **Edge WAF & Rulesets** (`cloudflare/tofu/rulesets.tf`, OpenTofu; Free plan: 5 custom rules and
   1 rate limiting rule per zone, no regex): what an origin refuses anyway stops at Cloudflare,
@@ -167,7 +185,7 @@ Three Workers, each with its own hosts, so a change to one leaves the others alo
 
 | Worker | Hosts (routes) | Entry, with | Durable Objects, cron, secrets |
 |---|---|---|---|
-| `edge-lb` | `thedemontuan.dev/*`, `api.thedemontuan.dev/*`, `live.thedemontuan.dev/ingest/*` | `index.mjs`, `feed.mjs` | `Lease`, queue, cron; `NODE_KEY`, `REPLAY_KEY`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` |
+| `edge-lb` | `thedemontuan.dev/*`, `api.thedemontuan.dev/*`, `live.thedemontuan.dev/ingest/*` | `index.mjs`, `feed.mjs` | `Lease` (also the vantages, no class of their own), queue, cron, Workers Logs; `NODE_KEY`, `REPLAY_KEY`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` |
 | `edge-lb-cpa` | `cpa.thedemontuan.dev/*`, `cpa-api.thedemontuan.dev/*` | `cpa.mjs` | none |
 | `edge-lb-live` | `live.thedemontuan.dev/*` | `live.mjs`, `live.html` | `Live`, cron; `LIVE_ANALYTICS_TOKEN` |
 
@@ -192,7 +210,8 @@ on every zone):
   the old version serving. A Worker that did not change is not uploaded (its `DEPLOY_DIGEST`
   binding matches). Anything a rollout does (a new Worker, a route, a secret, a Durable Object
   migration, a cron, the queue) fails the job instead (`EDGE_NEEDS_ROLLOUT`, which names the
-  dispatch to run next).
+  dispatch to run next). edge-lb's Workers Logs (`OBSERVABILITY`, a script setting outside any
+  version) are set by any apply: they move no traffic.
 - **By hand** (Actions → edge-lb → Run workflow, from main; `gh workflow run edge-lb.yml --ref main
   -f operation=… -f worker=…`):
   - `survey`;
@@ -1101,9 +1120,13 @@ change within about 5 minutes (each node's page cache).
 
 Reads keep working without action (the Worker retries the other nodes), readers' counters are
 queued at the edge, comments and other writes get 503 `WRITER_UNAVAILABLE` for a few minutes.
-The edge hands the lease to another node by itself once the writer has failed 3 cron checks in
-a row (both its sites count) or stopped renewing the lease for 3 minutes (it fenced itself after
-150 s, so it no longer writes). It picks the healthy replica that renewed within 3 minutes, whose
+The edge hands the lease to another node by itself once the health checks' voters (Routing) have
+held a check of the writer down for 5 minutes with most voters, two at least, still seeing it fail
+(from one location only it never moves; 5 minutes is past the lease's 3, so a writer that stopped
+renewing takes the next path first). With only one voter (the cron while no vantage reports, or
+`VANTAGES = []` in `cloudflare/edge-lb/index.mjs`), the checks never move a writer that still
+renews the lease: its 🔴 says so, and a person decides. The edge also moves it once it stopped renewing the lease for 3 minutes (it
+fenced itself after 150 s, so it no longer writes). It picks the healthy replica that renewed within 3 minutes, whose
 follower last confirmed it current at most 2 minutes before the writer's last good check, and
 that is at most 5 Litestream transactions behind the position the writer last reported (each
 renewal carries the node's position); among those, the one with the most data, then the highest

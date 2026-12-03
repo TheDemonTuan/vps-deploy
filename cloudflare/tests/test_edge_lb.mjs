@@ -10,7 +10,9 @@ import config from '../edge-lb/config.mjs';
 // weight 30) and n2 (weight 70), lease mc-hub-api. index.mjs reads this same object per request.
 config.nodes = { n1: { ...config.nodes.n1, weight: 30 }, n2: { ...config.nodes.n2, weight: 70 } };
 for (const site of Object.values(config.sites)) site.nodes = site.nodes.filter((n) => n in config.nodes);
-let calls, replies, cached, telegrams, queued, points, pending, env;
+let calls, replies, cached, telegrams, queued, points, pending, env, logs;
+// The Worker's structured log lines (Workers Logs), parsed.
+console.log = (line) => logs.push(JSON.parse(line));
 globalThis.caches = {
   default: {
     match: async (request) => cached.get(request.url)?.clone(),
@@ -44,22 +46,37 @@ const leaseCall = (node, body, key = 'node-key') =>
   call('/__edge/lease/mc-hub-api', { method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${key}` } }, config.nodes[node].ip, 'api.thedemontuan.dev');
 const publicJson = (body) => () => new Response(body, { headers: { 'cache-control': 'no-cache', 'content-type': 'application/json' } });
 
+// One Lease per name, as Cloudflare keeps it: the location hint of its first get() (hints), its
+// storage and its alarm (a time, or null); alarm() runs it, as Cloudflare would at that time.
 function durableObjects() {
   const objects = new Map();
+  const hints = new Map();
   return {
+    hints,
     idFromName: (name) => name,
-    get(id) {
+    get(id, options) {
       if (!objects.has(id)) {
+        hints.set(id, options?.locationHint);
         const data = new Map();
-        const storage = { get: async (k) => structuredClone(data.get(k)), put: async (k, v) => void data.set(k, structuredClone(v)) };
+        let alarm = null;
+        const storage = {
+          get: async (k) => structuredClone(data.get(k)),
+          put: async (k, v) => void data.set(k, structuredClone(v)),
+          getAlarm: async () => alarm,
+          setAlarm: async (at) => void (alarm = at),
+        };
         storage.transaction = async (fn) => fn(storage);
-        objects.set(id, new Lease({ storage }, env));
+        objects.set(id, { lease: new Lease({ storage }, env), storage });
       }
-      const object = objects.get(id);
-      return { fetch: (url, init) => object.fetch(new Request(url, init)) };
+      const { lease, storage } = objects.get(id);
+      return { fetch: (url, init) => lease.fetch(new Request(url, init)), alarm: () => lease.alarm(), storage };
     },
   };
 }
+
+// One round of health checks from a voter: the cron, or the vantage object of that region.
+let voterNow;
+const round = (voter) => ((voterNow = voter), voter === 'cron' ? worker.scheduled({}, env) : env.LEASE.get(`vantage:${voter}`).alarm());
 
 beforeEach(() => {
   calls = [];
@@ -69,6 +86,8 @@ beforeEach(() => {
   queued = [];
   points = [];
   pending = [];
+  logs = [];
+  Object.assign(_test.checks ?? {}, { probeMs: 20 });
   _test.downUntil.clear();
   _test.leases.clear();
   _test.timing.ttfbMs = 3_000;
@@ -162,7 +181,8 @@ test('a signed-in or sticky read moves to the other node while the writer fails,
   // Bound to the writer by its path: still asked first until the cron's checks mark it down.
   await call('/admin/posts', { headers: { cookie: '__Host-edge-primary=1' } });
   assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2', 'n2', 'n1', 'n2']);
-  assert.equal(cached.size, 0);
+  // (the lease's last state, /__edge/lease-state/, is no read)
+  assert.deepEqual([...cached.keys()].filter((k) => !k.includes('/__edge/')), []);
   _test.downUntil.clear();
   replies.n1 = 200;
   await call('/', { headers: { cookie: '__Host-mch_session=t' } });
@@ -209,6 +229,13 @@ test('only a node (or the cron, with the derived pin key) may pin a read; a pinn
   assert.equal(calls[3].headers.has('x-edge-pin'), false);
   // A pinned read skips Cloudflare's cache; reads balanced to a node do not.
   assert.deepEqual(calls.map((c) => c.cache), ['no-store', 'default', 'default', 'no-store', 'default']);
+  // Its answer names the Cloudflare location that sent it (a check reports where it saw a node),
+  // and analytics keep probes apart from readers.
+  const probe = new Request('https://api.thedemontuan.dev/healthz', { headers: { 'cf-connecting-ip': clientOn('n1'), 'X-Edge-Node': 'n2', 'X-Edge-Pin': pin } });
+  Object.defineProperty(probe, 'cf', { value: { colo: 'SIN' } });
+  assert.equal((await worker.fetch(probe, env, ctx)).headers.get('x-edge-colo'), 'SIN');
+  assert.equal(points.at(-1).blobs[3], 'pinned');
+  assert.equal((await call('/')).headers.get('x-edge-colo'), null);
 });
 
 test('a failing node is retried once on the other and then tried last', async () => {
@@ -285,14 +312,14 @@ test('public images come from the bucket with the API headers; others fall throu
 test('a node takes the lease only with its key from its own address, and only once the writer stopped renewing', async () => {
   assert.equal((await leaseCall('n2', { op: 'promote' }, 'guess')).status, 404);
   assert.equal((await call('/__edge/lease/mc-hub-api', { method: 'POST', body: '{"op":"promote"}', headers: { authorization: 'Bearer node-key' } })).status, 404);
-  assert.deepEqual(await (await leaseCall('n1', { op: 'beat' })).json(), { writer: 'n1', epoch: 0, version: 0, down: [], load: {} });
+  assert.deepEqual(await (await leaseCall('n1', { op: 'beat' })).json(), { writer: 'n1', epoch: 0, version: 0, down: [], load: {}, checked: 0, watch: 'n1', vantages: {} });
   const refused = await leaseCall('n2', { op: 'promote' });
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).writer, 'n1');
   assert.equal(telegrams.length, 0);
 
   const forced = await leaseCall('n2', { op: 'promote', force: true });
-  assert.deepEqual(await forced.json(), { writer: 'n2', epoch: 1, version: 1, down: [], load: {} });
+  assert.deepEqual(await forced.json(), { writer: 'n2', epoch: 1, version: 1, down: [], load: {}, checked: 0, watch: 'n1', vantages: {} });
   assert.match(telegrams[0], /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, forced\)/);
   _test.leases.clear();
   await call('/api/comments', { method: 'POST', body: '{}' });
@@ -387,7 +414,7 @@ test('cacheable reads are served from the edge for ttl_seconds, stale when every
   replies = { n2: () => new Response('x') };
   await call('/datapack/y/', {}, clientOn('n2'));
   await settle();
-  assert.deepEqual([...cached.keys()].map((k) => new URL(k).pathname), ['/api/posts', '/api/posts']);
+  assert.deepEqual([...cached.keys()].map((k) => new URL(k).pathname).filter((p) => !p.startsWith('/__edge/')), ['/api/posts', '/api/posts']);
 });
 
 test('hashed assets try the next node on 404 without marking it down, and only successes are cached', async () => {
@@ -401,22 +428,26 @@ test('hashed assets try the next node on 404 without marking it down, and only s
   assert.equal((await call('/_astro/gone.js')).status, 404);
 });
 
-test('the cron checks every node of each leased site and alerts after two failures and on recovery', async () => {
+test('the cron checks every node of each leased site and alerts after two failures and on recovery after two good rounds', async () => {
   replies = { n2: 502 };
   await worker.scheduled({}, env);
   assert.equal(telegrams.length, 0);
   await worker.scheduled({}, env);
   // The writer (n1) never renewed the lease here, so that is reported as well.
   assert.equal(telegrams.length, 1);
-  assert.match(telegrams[0], /🔴 <b>n2-oci-sin2-arm-4c24g · thedemontuan.dev<\/b>: HTTP 502\. Readers are sent to the other nodes/);
+  assert.match(telegrams[0], /🔴 <b>n2-oci-sin2-arm-4c24g · thedemontuan.dev<\/b>: HTTP 502, seen from cron\. Readers are sent to the other nodes/);
   assert.match(telegrams[0], /🔴 <b>n2-oci-sin2-arm-4c24g · api.thedemontuan.dev<\/b>: HTTP 502/);
   assert.match(telegrams[0], /🔴 <b>Lease<\/b>: writer n1-oci-sin1-arm-4c24g has not renewed the lease/);
   assert.doesNotMatch(telegrams[0], /n1-oci-sin1-arm-4c24g · thedemontuan/);
   replies = {};
   await leaseCall('n1', { op: 'beat' });
   await worker.scheduled({}, env);
+  assert.equal(telegrams.length, 1);
+  await worker.scheduled({}, env);
   assert.match(telegrams[1], /✅ <b>n2-oci-sin2-arm-4c24g · thedemontuan.dev<\/b>: back to normal, after \d+ min/);
   assert.match(telegrams[1], /✅ <b>Lease<\/b>: back to normal/);
+  // Each failing probe is a log line naming its voter.
+  assert.ok(logs.some((l) => l.event === 'check' && l.voter === 'cron' && l.node === 'n2' && l.detail === 'HTTP 502'));
 });
 
 test('the edge cache key keeps only the query parameters the path reads; the node still gets the full query', async () => {
@@ -435,8 +466,11 @@ test('an overloaded node (X-Overloaded) hands the read to the next one without b
   replies = { n2: () => new Response('busy', { status: 503, headers: { 'x-overloaded': '1', 'retry-after': '1' } }) };
   assert.equal(await (await call('/', {}, clientOn('n2'))).text(), 'n1');
   assert.equal(_test.downUntil.has('n2'), false);
+  // n1's gateway page last: the clean 503 (an overloaded node's own shed would pass).
   replies = { n1: 502, n2: () => new Response('busy', { status: 503, headers: { 'x-overloaded': '1' } }) };
-  assert.equal((await call('/', {}, clientOn('n2'))).status, 502);
+  const both = await call('/', {}, clientOn('n2'));
+  assert.equal(both.status, 503);
+  assert.match(await both.text(), /unavailable for a moment/);
   assert.equal(_test.downUntil.has('n2'), false);
 });
 
@@ -488,10 +522,12 @@ test('clients start on another node while theirs fails its check, and a replica 
   const client = clientOn('n2');
   replies = { n2: 502 };
   await worker.scheduled({}, env);
+  await worker.scheduled({}, env);
   replies = {};
   calls = [];
   await call('/', {}, client);
   assert.deepEqual(calls.map((c) => c.node), ['n1']);
+  await worker.scheduled({}, env);
   await worker.scheduled({}, env);
   _test.leases.clear();
   calls = [];
@@ -503,23 +539,151 @@ test('clients start on another node while theirs fails its check, and a replica 
   assert.deepEqual((await (await leaseCall('n2', { op: 'beat', synced: now })).json()).down, []);
 });
 
-test('a writer failing three checks in a row hands the lease to a replica that was current, never to a stale one', async () => {
-  const now = Math.floor(Date.now() / 1000);
-  await leaseCall('n1', { op: 'beat', synced: now });
-  await leaseCall('n2', { op: 'beat', synced: now - 600 });
-  await worker.scheduled({}, env);
-  replies = { n1: 502 };
-  for (let i = 0; i < 3; i++) await worker.scheduled({}, env);
-  assert.equal((await (await leaseCall('n2', { op: 'beat', synced: now })).json()).writer, 'n1');
-  await worker.scheduled({}, env);
-  const state = await (await leaseCall('n2', { op: 'beat', synced: now })).json();
-  assert.deepEqual([state.writer, state.epoch, state.down], ['n2', 1, ['n1']]);
-  assert.ok(telegrams.some((t) => /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, failing 4 checks in a row\)/.test(t)));
-  _test.leases.clear();
-  calls = [];
-  await call('/api/comments', { method: 'POST', body: '{}' });
-  assert.deepEqual(calls.map((c) => c.node), ['n2']);
-});
+test('a renewing writer seen down from one vantage keeps the lease; down by a majority from two vantages for 5 min it hands over to a current replica', () =>
+  later(async (clock) => {
+    // Both nodes renew every minute and two rounds run per minute; n2 stays current.
+    const minute = async (m) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2');
+      await rounds(2);
+    };
+    await minute(0);
+    const from = (voters) => () => (voters.includes(voterNow) ? failing()() : 200);
+    replies = { n1: from(['cron']) };
+    for (let m = 1; m <= 8; m++) await minute(m);
+    assert.equal((await beat('n2')).writer, 'n1');
+    assert.ok(!telegrams.some((t) => t.includes('🔁')));
+    // Now three of four see it down (from minute 9): not yet at 4 min, handed over past 5.
+    replies = { n1: from(['cron', 'apac', 'enam']) };
+    for (let m = 9; m <= 13; m++) await minute(m);
+    assert.equal((await beat('n2')).writer, 'n1');
+    assert.match(red().find((t) => t.includes('n1-oci-sin1-arm-4c24g · thedemontuan.dev')),
+      /is the writer: writes wait, and after 5 min down from two voters at least the edge hands writing to a current replica\./);
+    await minute(14);
+    const state = await beat('n2');
+    assert.deepEqual([state.writer, state.epoch, state.down], ['n2', 1, ['n1']]);
+    assert.ok(telegrams.some((t) => /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, down for 5 min, seen from cron \(BOM\), apac \(SIN\), enam \(EWR\)\)/.test(t)));
+    assert.ok(logs.some((l) => l.event === 'failover' && l.next === 'n2'));
+    _test.leases.clear();
+    calls = [];
+    await call('/api/comments', { method: 'POST', body: '{}' });
+    assert.deepEqual(calls.map((c) => c.node), ['n2']);
+  }));
+
+test('a writer down from a majority of one voter only (the others silent) keeps the lease', () =>
+  later(async (clock) => {
+    for (let m = 0; m <= 8; m++) {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2');
+      if (m === 1) replies = { n1: failing() };
+      await rounds(2, ['cron']);
+    }
+    const state = await beat('n2');
+    assert.deepEqual([state.writer, state.down], ['n1', ['n1']]);
+    // The alert says so: one voter alone (the cron while no vantage reports) never moves it.
+    assert.match(red().find((t) => t.includes('n1-oci-sin1-arm-4c24g · thedemontuan.dev')),
+      /is the writer: writes wait\. Only one voter checks now, and one alone never moves a writer that still renews the lease\./);
+  }));
+
+// n1 fails for the given voters only; n2 always answers.
+const failingFor = (voters) => () => (voters.includes(voterNow) ? failing()() : 200);
+
+test('a writer two voters see down and two see up keeps the lease, however long', () =>
+  later(async (clock) => {
+    const minute = async (m) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2');
+      await rounds(2);
+    };
+    await minute(0);
+    replies = { n1: failingFor(['cron', 'apac', 'enam']) };
+    await minute(1);
+    // enam sees it up again: two against, two for; the mark stays, but no majority is against it.
+    replies = { n1: failingFor(['cron', 'apac']) };
+    for (let m = 2; m <= 8; m++) await minute(m);
+    const state = await beat('n2');
+    assert.deepEqual([state.writer, state.down], ['n1', ['n1']]);
+  }));
+
+test('a down mark from before every voter went quiet does not count toward the 5 min: the writer moves 5 min after the checks resume', () =>
+  later(async (clock) => {
+    const minute = async (m, voters = VOTERS) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2');
+      await rounds(2, voters);
+    };
+    await minute(0);
+    replies = { n1: failingFor(['cron', 'apac', 'enam']) };
+    await minute(1);
+    // No check from anyone for 9 min (a rollback in between, or the cron and every vantage stopped).
+    for (let m = 2; m <= 10; m++) await minute(m, []);
+    for (let m = 11; m <= 15; m++) await minute(m);
+    assert.equal((await beat('n2')).writer, 'n1');
+    await minute(16);
+    assert.equal((await beat('n2')).writer, 'n2');
+  }));
+
+test('an old failing round does not count toward two in a row', () =>
+  later(async (clock) => {
+    await beat('n1');
+    replies = { n2: failing() };
+    await rounds(1);
+    clock.offset = 100_000;
+    await beat('n1');
+    await rounds(1);
+    assert.deepEqual(red(), []);
+    assert.deepEqual((await beat('n1')).down, []);
+    await rounds(1);
+    assert.deepEqual((await beat('n1')).down, ['n2']);
+  }));
+
+test('a writer down by a majority for 5 min hands over only to a replica that was current, never to a stale one', () =>
+  later(async (clock) => {
+    // n2's follower last confirmed it current 20 min ago, until minute 9.
+    const minute = async (m, stale) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2', stale ? { synced: Math.floor(Date.now() / 1000) - 1200 } : {});
+      await rounds(2);
+    };
+    await minute(0);
+    replies = { n1: failingFor(['cron', 'apac', 'enam']) };
+    for (let m = 1; m <= 8; m++) await minute(m, true);
+    assert.equal((await beat('n2', { synced: Math.floor(Date.now() / 1000) - 1200 })).writer, 'n1');
+    assert.ok(telegrams.some((t) => t.includes('Needs a person')));
+    await minute(9);
+    assert.deepEqual((await beat('n2')).writer, 'n2');
+  }));
+
+test('with a floor, a writer down by a majority for 5 min hands over only to a replica holding the floor', () =>
+  later(async (clock) => {
+    const key = createHash('sha256').update('quorum:node-key').digest('hex');
+    const floor = { epoch: 0, txid: '0000000000000042' };
+    const below = { epoch: 0, txid: '0000000000000040' };
+    replies.n2 = (request) => new URL(request.url).pathname === '/api/_replication'
+      ? new Response(null, { status: 204, headers: { 'X-Follower-Epoch': '0', 'X-Follower-Txid': floor.txid } })
+      : new Response('{}');
+    await beat('n1');
+    assert.equal((await leaseCall('n1', { op: 'confirm', ...floor }, key)).status, 204);
+    const minute = async (m, position) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2', { position });
+      await rounds(2);
+    };
+    await minute(0, below);
+    replies.n1 = failingFor(['cron', 'apac', 'enam']);
+    for (let m = 1; m <= 8; m++) await minute(m, below);
+    assert.equal((await beat('n2', { position: below })).writer, 'n1');
+    assert.ok(telegrams.some((t) => /Needs a person.*Even forced promotion requires the last acknowledged position/.test(t)));
+    await minute(9, floor);
+    const state = await beat('n2', { position: floor });
+    assert.deepEqual([state.writer, state.epoch], ['n2', 1]);
+  }));
 
 test('a writer that stops renewing hands the lease to the replica holding its data, never to one too far behind', async () => {
   const real = Date.now;
@@ -577,6 +741,253 @@ test('a writer without a durable follower cannot confirm', async () => {
   assert.equal(confirmation.status, 503);
   assert.equal((await (await leaseCall('n1', { op: 'beat' })).json()).floor, undefined);
 }, { timeout: 6000 });
+
+// Where each voter's probes left from (their answers' X-Edge-Colo).
+const COLO = { cron: 'BOM', apac: 'SIN', enam: 'EWR', weur: 'AMS' };
+const VOTERS = ['cron', 'apac', 'enam', 'weur'];
+const rounds = async (n, voters = VOTERS) => {
+  for (let i = 0; i < n; i++) for (const voter of voters) await round(voter);
+};
+const beat = async (node, extra = {}) => (await leaseCall(node, { op: 'beat', synced: Math.floor(Date.now() / 1000), ...extra })).json();
+const failing = (status = 502) => () => new Response('', { status, headers: { 'x-edge-colo': COLO[voterNow] } });
+const red = () => telegrams.filter((t) => t.includes('🔴'));
+// Date.now moved by offset ms for the duration of fn.
+async function later(fn) {
+  const real = Date.now;
+  const clock = { offset: 0 };
+  Date.now = () => real() + clock.offset;
+  try {
+    await fn(clock);
+  } finally {
+    Date.now = real;
+  }
+}
+
+test('the cron arms one vantage per region, each created with its location hint, and a vantage re-arms itself every round', async () => {
+  await worker.scheduled({}, env);
+  assert.deepEqual(Object.fromEntries([...env.LEASE.hints].filter(([id]) => id.startsWith('vantage:'))),
+    { 'vantage:apac': 'apac', 'vantage:enam': 'enam', 'vantage:weur': 'weur' });
+  const apac = env.LEASE.get('vantage:apac');
+  assert.ok(Math.abs((await apac.storage.getAlarm()) - Date.now()) < 1000);
+  // Armed already: the cron's next call leaves its alarm alone, and writes nothing.
+  await apac.storage.setAlarm(42);
+  const puts = [];
+  const put = apac.storage.put;
+  apac.storage.put = async (k, v) => (puts.push(k), put(k, v));
+  await worker.scheduled({}, env);
+  assert.equal(await apac.storage.getAlarm(), 42);
+  assert.deepEqual(puts, []);
+  calls = [];
+  await round('apac');
+  assert.ok(Math.abs((await apac.storage.getAlarm()) - Date.now() - 30_000) < 1000);
+  assert.deepEqual(calls.map((c) => `${c.node} ${new URL(c.url).host}${new URL(c.url).pathname} ${c.headers.get('x-edge-node')} ${c.cache}`).sort(), [
+    'n1 api.thedemontuan.dev/healthz n1 no-store', 'n1 thedemontuan.dev/healthz n1 no-store',
+    'n2 api.thedemontuan.dev/healthz n2 no-store', 'n2 thedemontuan.dev/healthz n2 no-store']);
+  // The lease's own object never runs rounds.
+  const lease = env.LEASE.get('mc-hub-api');
+  await lease.alarm();
+  assert.equal(await lease.storage.getAlarm(), null);
+});
+
+test('a node stalled from one vantage only stays up for readers and raises no alert (BOM, 2026-12-03)', async () => {
+  await beat('n1');
+  replies = { n2: () => (voterNow === 'cron' ? 'hang' : 200) };
+  await rounds(4);
+  assert.deepEqual(red(), []);
+  assert.deepEqual((await beat('n1')).down, []);
+  _test.leases.clear();
+  calls = [];
+  assert.equal(await (await call('/', {}, clientOn('n2'))).text(), 'n2');
+});
+
+test('a node down from a majority for two rounds goes last for every reader, with one alert naming each vantage and colo; two good rounds bring one ✅', async () => {
+  await beat('n1');
+  replies = { n2: failing() };
+  await rounds(1);
+  assert.deepEqual(telegrams, []);
+  await rounds(1);
+  assert.equal(red().length, 1);
+  assert.match(red()[0], /🔴 <b>n2-oci-sin2-arm-4c24g · thedemontuan.dev<\/b>: HTTP 502, seen from cron \(BOM\), apac \(SIN\), enam \(EWR\)\. Readers are sent/);
+  assert.match(red()[0], /n2-oci-sin2-arm-4c24g · api.thedemontuan.dev/);
+  assert.deepEqual((await beat('n1')).down, ['n2']);
+  assert.ok(logs.some((l) => l.event === 'down' && l.check === 'n2 thedemontuan.dev'));
+  replies = {};
+  await rounds(1);
+  assert.equal(telegrams.length, 1);
+  await rounds(1);
+  assert.equal(telegrams.filter((t) => t.includes('✅')).length, 1);
+  assert.match(telegrams.at(-1), /✅ <b>n2-oci-sin2-arm-4c24g · thedemontuan.dev<\/b>: back to normal/);
+  assert.deepEqual((await beat('n1')).down, []);
+});
+
+test('a flapping node (fails every other round) is never marked down, and once down needs two good rounds in a row', async () => {
+  await beat('n1');
+  for (let i = 0; i < 6; i++) {
+    replies = i % 2 ? {} : { n2: failing() };
+    await rounds(1);
+  }
+  assert.deepEqual(red(), []);
+  assert.deepEqual((await beat('n1')).down, []);
+  replies = { n2: failing() };
+  await rounds(2);
+  for (const reply of [{}, { n2: failing() }, {}, { n2: failing() }]) {
+    replies = reply;
+    await rounds(1);
+  }
+  assert.deepEqual((await beat('n1')).down, ['n2']);
+  assert.equal(telegrams.filter((t) => t.includes('✅')).length, 0);
+});
+
+test('a timeout is re-probed at once; an answer the second time counts as up', async () => {
+  await beat('n1');
+  let first;
+  replies = { n2: (request) => (first.has(request.url) ? 200 : (first.add(request.url), 'hang')) };
+  for (let i = 0; i < 3; i++) {
+    first = new Set();
+    calls = [];
+    await round('cron');
+    assert.equal(calls.filter((c) => c.node === 'n2').length, 4);
+  }
+  assert.deepEqual((await beat('n1')).down, []);
+  assert.deepEqual(red(), []);
+});
+
+test('a vantage silent for 3 min is alerted once and stops voting; with no check from anyone for 3 min nothing is down', () =>
+  later(async (clock) => {
+    await beat('n1');
+    await rounds(1);
+    clock.offset = 150_000;
+    await beat('n1');
+    await rounds(1, ['cron', 'apac', 'weur']);
+    assert.deepEqual(red(), []);
+    clock.offset = 200_000;
+    await beat('n1');
+    // enam has been silent for 200 s; the other three decide alone.
+    replies = { n2: failing() };
+    await rounds(2, ['cron', 'apac', 'weur']);
+    const silent = red().filter((t) => t.includes('Health checks from enam'));
+    assert.equal(silent.length, 1);
+    assert.match(silent[0], /🔴 <b>Health checks from enam<\/b>: none for 3 min; the other vantages decide meanwhile/);
+    assert.deepEqual((await beat('n1')).down, ['n2']);
+    await round('enam');
+    assert.ok(telegrams.some((t) => /✅ <b>Health checks from enam<\/b>/.test(t)));
+    // Nobody checks for 3 min: n2's mark expires.
+    clock.offset = 200_000 + 181_000;
+    assert.deepEqual((await beat('n1')).down, []);
+  }));
+
+test('every lease answer carries checked, watch and each vantage colo and rtt', async () => {
+  await beat('n2');
+  await beat('n1');
+  replies = { n2: () => new Response('{}', { headers: { 'x-edge-colo': 'BOM' } }) };
+  await round('cron');
+  const state = await beat('n1');
+  assert.ok(Math.abs(state.checked - Date.now()) < 1000);
+  assert.equal(state.watch, 'n1');
+  assert.equal(state.vantages.cron.colo, 'BOM');
+  assert.equal(typeof state.vantages.cron.rtt.n2, 'number');
+});
+
+test("only the cron's reports move load factors", async () => {
+  const health = (busy) => () => Response.json({ ok: true, busy });
+  await beat('n1');
+  replies = { n2: health(2) };
+  await round('cron');
+  await round('cron');
+  assert.deepEqual((await beat('n1')).load, { n2: 0.5 });
+  await rounds(2, ['apac', 'enam']);
+  assert.deepEqual((await beat('n1')).load, { n2: 0.5 });
+});
+
+test("a read every node fails with no stale copy gets a clean 503 with Retry-After: JSON on api. and /api/, HTML for pages; the app's own answers pass", async () => {
+  replies = { n1: new TypeError('connect'), n2: new TypeError('connect') };
+  const page = await call('/');
+  assert.deepEqual([page.status, page.headers.get('retry-after'), page.headers.get('cache-control')], [503, '30', 'no-store']);
+  assert.match(page.headers.get('content-type'), /^text\/html/);
+  assert.equal(points.at(-1).blobs[3], 'unavailable');
+  assert.ok(logs.some((l) => l.event === 'unavailable' && l.error === 'TypeError: connect'));
+  for (const [path, host] of [['/healthz', 'api.thedemontuan.dev'], ['/api/posts/a', 'thedemontuan.dev']]) {
+    const api = await call(path, {}, '203.0.113.9', host);
+    assert.equal(api.status, 503);
+    assert.equal((await api.json()).error.code, 'UNAVAILABLE');
+  }
+  // A gateway's error page (the tunnel's, Traefik's) is replaced too.
+  replies = { n1: 502, n2: 530 };
+  _test.downUntil.clear();
+  const gateway = await call('/');
+  assert.equal(gateway.status, 503);
+  assert.match(await gateway.text(), /unavailable for a moment/);
+  assert.match(logs.at(-1).error, /^Error: HTTP 5\d\d$/);
+  // The app's own: JSON, a 500, an overloaded node's shed.
+  _test.downUntil.clear();
+  replies = { n1: () => Response.json({ error: { code: 'READ_ONLY' } }, { status: 503 }), n2: () => Response.json({ error: { code: 'READ_ONLY' } }, { status: 503 }) };
+  assert.equal((await (await call('/ads.txt')).json()).error.code, 'READ_ONLY');
+});
+
+test("an isolate that cannot reach the Lease uses this location's last known writer, not the registry primary", async () => {
+  await leaseCall('n2', { op: 'promote', force: true });
+  _test.leases.clear();
+  await call('/');
+  await settle();
+  _test.leases.clear();
+  env.LEASE.get = () => {
+    throw new Error('unreachable');
+  };
+  calls = [];
+  await call('/api/comments', { method: 'POST', body: '{}' });
+  assert.deepEqual(calls.map((c) => c.node), ['n2']);
+  // Nothing known at this location: the registry's primary, as before.
+  cached.clear();
+  _test.leases.clear();
+  calls = [];
+  await call('/api/comments', { method: 'POST', body: '{}' });
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
+});
+
+test('a check no voter reports any more (a host gone from the lease) does not keep its node from counting as up', () =>
+  later(async (clock) => {
+    const txid = '0000000000000100';
+    await beat('n1', { txid });
+    await beat('n2', { txid });
+    const lease = env.LEASE.get('mc-hub-api');
+    const state = await lease.storage.get('lease');
+    state.votes = { 'n2 gone.thedemontuan.dev': { cron: { n: -5, at: 0, detail: '' } } };
+    await lease.storage.put('lease', state);
+    await round('cron');
+    // Nor does its old mark put it last for readers.
+    state.down = { 'n2 gone.thedemontuan.dev': 1 };
+    await lease.storage.put('lease', { ...(await lease.storage.get('lease')), down: state.down });
+    assert.deepEqual((await beat('n1', { txid })).down, []);
+    // n1 stops renewing; n2 must still qualify.
+    clock.offset = 181_000;
+    await beat('n2', { txid });
+    await round('cron');
+    assert.equal((await beat('n2', { txid })).writer, 'n2');
+  }));
+
+test("the cron's checks keep fails and failingSince as an older Worker wrote them, so a rollback resumes with true counts", async () => {
+  const stored = () => env.LEASE.get('mc-hub-api').storage.get('lease');
+  replies = { n2: failing() };
+  await rounds(2);
+  let state = await stored();
+  // The cron's two rounds, not every voter's.
+  assert.equal(state.fails['n2 thedemontuan.dev'], 2);
+  assert.equal(typeof state.failingSince['n2 thedemontuan.dev'], 'number');
+  assert.ok(state.alerted['n2 thedemontuan.dev']);
+  replies = {};
+  await round('apac');
+  assert.equal((await stored()).fails['n2 thedemontuan.dev'], 2);
+  await round('cron');
+  state = await stored();
+  assert.equal(state.fails['n2 thedemontuan.dev'], 0);
+  assert.equal(state.failingSince['n2 thedemontuan.dev'], undefined);
+});
+
+test('a vote keeps at most 200 characters of what the node said', async () => {
+  replies = { n2: () => Response.json({ reason: 'x'.repeat(1000) }, { status: 503 }) };
+  await round('cron');
+  assert.equal((await env.LEASE.get('mc-hub-api').storage.get('lease')).votes['n2 thedemontuan.dev'].cron.detail.length, 200);
+});
 
 const cpa = (path, init = {}, client = '203.0.113.9', host = 'cpa-api.thedemontuan.dev') =>
   cpaWorker.fetch(new Request(`https://${host}${path}`, { ...init, headers: { 'cf-connecting-ip': client, ...init.headers } }), env, ctx);
