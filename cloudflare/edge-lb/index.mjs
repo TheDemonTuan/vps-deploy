@@ -18,7 +18,7 @@
 // it is at most PROMOTE_LAG_TXIDS behind the writer's last report (its peer.sh then makes it the
 // primary). The old writer stops taking writes by itself (mc-hub-api's writer-lease, platform/peer).
 import config from "./config.mjs";
-import { DOWN_MS, RETRY_STATUS, SAFE, downUntil, metric, named, pickOrder, send, timing } from "./balance.mjs";
+import { DOWN_MS, RETRY_STATUS, SAFE, SLOW_START_MS, downUntil, metric, named, pickOrder, send, timing } from "./balance.mjs";
 import { ingest, visit } from "./feed.mjs";
 import { stamp } from "./version.mjs";
 
@@ -79,6 +79,17 @@ const STORED = "x-edge-stored";
 const LOAD_HOT = 0.9;
 const LOAD_COOL = 0.6;
 const LOAD_MS = 180_000;
+// A read asks at most TRIES nodes. Each one past the first (a race or a retry) costs a token of
+// this isolate's budget and is allowed only while more than half of it is left; each read a node
+// answered gives a fifth of one back (gRPC's retry throttling): a fleet-wide fault cannot triple
+// the load on the nodes, and racing comes back after a few good reads.
+const TRIES = 3;
+const budget = { tokens: 10 };
+function spend() {
+  if (budget.tokens <= 5) return false;
+  budget.tokens--;
+  return true;
+}
 
 const leases = new Map();
 
@@ -325,38 +336,86 @@ async function route(request, url, site, env, ctx, meta) {
   // isolate only saw the writer slow (a far reader's read past the header deadline marks it down
   // here): the replicas would each refuse it with 503 READ_ONLY first (2026-11-28, n4, n3, n2).
   const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
-  let order = pickOrder(site.nodes, client, Date.now(), state.down, state.load, at.every(Number.isFinite) ? at : null);
+  let order = pickOrder(site.nodes, client, Date.now(), state.down, state.load, at.every(Number.isFinite) ? at : null, state.ramp ?? {});
   const patient = primary && rules.primary_paths.some((p) => new RegExp(p).test(url.pathname));
   if (primary && !state.down?.includes(state.writer) && (patient || !(downUntil.get(state.writer) > Date.now()))) {
     order = [state.writer, ...order.filter((n) => n !== state.writer)];
   }
-  let last, stalled, waited;
-  for (let i = 0; i < order.length; i++) {
-    const final = i === order.length - 1;
-    let failed = true;
-    try {
-      const response = await send(request, order[i], site, final || (patient && order[i] === state.writer) ? 0 : timing.ttfbMs, cf);
-      meta.node = order[i];
-      // A read is safe to repeat: a 500 there may be that node's alone (its database, its build).
-      failed = RETRY_STATUS.has(response.status) || response.status === 500;
-      if (!failed && !(immutable && response.status === 404)) {
+  // The read races: the first node, then the next each time timing.ttfbMs passes without its
+  // headers (the slow one keeps running) or at once when one fails, up to TRIES nodes while this
+  // isolate's budget lasts. The first usable answer wins and the others are aborted. A read is safe
+  // to repeat: a 500 there may be that node's alone (its database, its build).
+  const usable = (response) => !RETRY_STATUS.has(response.status) && response.status !== 500 && !(immutable && response.status === 404);
+  const colo = request.cf?.colo ?? "";
+  const running = new Set();
+  let started = 0, skew = true, refused, last, deadline, timer;
+  // Another node may start: within TRIES, the budget not refused, and no body (sent once only).
+  // free: after a hashed asset's 404 (another build, not a fault), without the budget, and while
+  // every failure so far was one, on through every node (one may have that build).
+  const more = (free) => started < (free && skew ? order.length : Math.min(TRIES, order.length)) && (free || !refused) && !request.body;
+  const start = () => {
+    const node = order[started++];
+    const attempt = { node, controller: new AbortController() };
+    attempt.result = send(request, node, site, 0, cf, attempt.controller.signal).then((response) => ({ attempt, response }), (error) => ({ attempt, error }));
+    running.add(attempt);
+    clearTimeout(timer);
+    // A patient read on the writer waits for its headers; past ttfbMs any other is raced by the
+    // next node, or answered from the stale copy.
+    deadline = (patient && node === state.writer) || !(more() || hit) ? null
+      : { attempt, late: new Promise((resolve) => (timer = setTimeout(() => resolve({ attempt, late: true }), timing.ttfbMs))) };
+  };
+  const drop = (answer) => answer?.body?.cancel().catch(() => {});
+  const abandon = () => {
+    clearTimeout(timer);
+    for (const { controller, result } of running) {
+      controller.abort();
+      result.then(({ response }) => drop(response));
+    }
+    drop(last);
+  };
+  start();
+  while (running.size) {
+    const outcome = await Promise.race([...[...running].map((a) => a.result), ...(deadline ? [deadline.late] : [])]);
+    const { attempt, response } = outcome;
+    if (deadline?.attempt === attempt) {
+      clearTimeout(timer);
+      deadline = null;
+    }
+    if (outcome.late) {
+      // Out of time for its headers: a working node behind a stalled tunnel (EWR, 2026-11-26), or a dead one.
+      downUntil.set(attempt.node, Date.now() + DOWN_MS);
+    } else {
+      running.delete(attempt);
+      if (response) meta.node = attempt.node;
+      if (response && usable(response)) {
+        abandon();
+        budget.tokens = Math.min(10, budget.tokens + 0.2);
         if (cached && storable(response)) store(ctx, key, response, cache.stale_seconds);
         return response;
       }
-      last = response;
-    } catch (error) {
-      last = error;
-      // Only out of time for its headers: a working node behind a stalled tunnel (EWR, 2026-11-26).
-      if (error?.name === "AbortError") stalled ??= order[i];
+      drop(last);
+      last = response ?? outcome.error;
+      // A 500 does not mark the node down: it is more often that one request's. Nor does an
+      // overloaded node's shed (X-Overloaded): it is up, and answers again as soon as it has room.
+      if ((!response || RETRY_STATUS.has(response.status)) && !response?.headers.has("x-overloaded") && attempt.node !== order.at(-1)) {
+        downUntil.set(attempt.node, Date.now() + DOWN_MS);
+      }
     }
-    // A 500 does not mark the node down: it is more often that one request's. Nor does an
-    // overloaded node's shed (X-Overloaded): it is up, and answers again as soon as it has room.
-    if (failed && !final && last?.status !== 500 && !last?.headers?.has("x-overloaded")) downUntil.set(order[i], Date.now() + DOWN_MS);
-    // Every node failed and none has a stale copy: wait for the first one that only ran out of
-    // time rather than answer with a down node's error.
-    if (failed && final && stalled && !hit && !waited) {
-      order.push(stalled);
-      waited = true;
+    const free = immutable && response?.status === 404 && !outcome.late;
+    skew &&= free;
+    if (more(free)) {
+      if (free || spend()) {
+        if (outcome.late) log({ event: "hedge", node: order[started], colo });
+        start();
+        continue;
+      }
+      refused = true;
+      log({ event: "budget", colo });
+    }
+    // No other node may start: the stale copy now, else wait for the ones still running.
+    if (hit) {
+      abandon();
+      break;
     }
   }
   if (hit) {
@@ -622,8 +681,10 @@ export class Lease {
     s.synced ??= {};
     s.ok ??= {};
     s.txid ??= {};
+    s.upAt ??= {};
     const now = Date.now();
     const alerts = [];
+    const wasDown = downNodes(s, now);
     if (op === "beat") {
       s.beats[node] = now;
       s.positions[node] = position;
@@ -709,6 +770,12 @@ export class Lease {
         return fresh.filter((v) => s.votes[check][v].n < 0).length * 2 > fresh.length;
       });
       for (const n of nodes) if (up(n)) s.ok[n] = now;
+      // A drained node (weight 0) given weight again takes its readers back slowly too.
+      s.weights ??= {};
+      for (const [n, { weight }] of Object.entries(config.nodes)) {
+        if (s.weights[n] === 0 && weight > 0) s.upAt[n] = now;
+        s.weights[n] = weight;
+      }
       s.load ??= {};
       for (const [n, busy] of Object.entries(loads ?? {})) {
         const l = s.load[n] && now - s.load[n].at < LOAD_MS ? s.load[n] : { busy, factor: 1 };
@@ -763,12 +830,16 @@ export class Lease {
         delete s.alerted.failover;
       }
     }
+    // Slow start (pickOrder): a node no longer down takes its readers back over SLOW_START_MS.
+    const isDown = downNodes(s, now);
+    for (const n of wasDown) if (!isDown.includes(n)) s.upAt[n] = now;
+    for (const n of Object.keys(s.upAt)) if (now - s.upAt[n] >= SLOW_START_MS) delete s.upAt[n];
     await tx.put("lease", s);
     // checked: the last check from any voter (peer.sh alerts when it is old); watch: the one node
     // whose peer.sh does that (the first that renewed lately), so the fleet sends one alert.
     const watch = Object.keys(s.beats).filter((n) => now - s.beats[n] < LEASE_MS).sort()[0];
     return { alerts, response: Response.json({ writer: s.writer, epoch: s.epoch, version: s.version, down: downNodes(s, now), load: loadFactors(s, now),
-      checked: s.checkedAt ?? 0, watch, vantages: s.seen ?? {}, ...(s.floor && { floor: s.floor }) }) };
+      checked: s.checkedAt ?? 0, watch, vantages: s.seen ?? {}, ramp: { ...s.upAt }, ...(s.floor && { floor: s.floor }) }) };
   }
 }
 
@@ -815,4 +886,4 @@ function loadFactors(s, now) {
   return Object.fromEntries(Object.entries(s.load ?? {}).filter(([, l]) => l.factor < 1 && now - l.at < LOAD_MS).map(([n, l]) => [n, l.factor]));
 }
 
-export const _test = { downUntil, leases, timing, checks };
+export const _test = { downUntil, leases, timing, checks, budget };
