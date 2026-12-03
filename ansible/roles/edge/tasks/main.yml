@@ -136,9 +136,10 @@
     group: root
     mode: "0644"
 
-# Recreates only containers whose configuration changed (Compose's config hash).
+# Recreates only containers whose configuration changed (Compose's config hash). --remove-orphans:
+# a service dropped from compose.yml (a connector, on a rollback) loses its container here too.
 - name: Edge stack
-  ansible.builtin.command: docker compose up -d
+  ansible.builtin.command: docker compose up -d --remove-orphans
   args:
     chdir: /opt/platform/edge
   register: edge_up
