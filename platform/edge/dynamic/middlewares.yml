@@ -1,10 +1,10 @@
 http:
   middlewares:
-    # Restrict ingress only to Cloudflare Tunnel connector IP
+    # Restrict ingress only to the Cloudflare Tunnel connectors (cloudflared .2, cloudflared-b .3)
     tunnel-only:
       ipAllowList:
         sourceRange:
-          - "172.31.250.2/32"
+          - "172.31.250.2/31"
         rejectStatusCode: 403
 
     # Security headers

@@ -1,11 +1,15 @@
 name: edge-traefik
 services:
-  cloudflared:
+  # Two replicas of this node's tunnel (one token): a crashed, hung or OOM-killed connector, or one
+  # whose QUIC stalls, leaves the other. Metrics on host loopback for vmagent (18083, 18084).
+  cloudflared: &cloudflared
     image: cloudflare/cloudflared:2026.11.2
     container_name: edge-cloudflared
     restart: unless-stopped
     user: 1000:1000
-    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file /run/secrets/tunnel-token
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:20241 run --token-file /run/secrets/tunnel-token
+    ports:
+    - 127.0.0.1:18083:20241
     secrets:
     - tunnel-token
     read_only: true
@@ -41,6 +45,19 @@ services:
       start_period: 15s
     volumes:
     - ./cloudflare-ca:/etc/cloudflare-origin-ca:ro,z
+  # The same connector over HTTP/2 (TCP), at the other address of 172.31.250.2/31, which every
+  # trust list names (tests/test_tunnel_connectors.py).
+  cloudflared-b:
+    <<: *cloudflared
+    container_name: edge-cloudflared-b
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:20241 --protocol http2 run --token-file /run/secrets/tunnel-token
+    ports:
+    - 127.0.0.1:18084:20241
+    networks:
+      edge-egress:
+        gw_priority: 1
+      edge-cf-ingress:
+        ipv4_address: 172.31.250.3
   socket-proxy:
     image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
     container_name: edge-docker-socket-proxy

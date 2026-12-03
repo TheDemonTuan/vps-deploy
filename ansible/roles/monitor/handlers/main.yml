@@ -2,3 +2,8 @@
 - name: Restart Fluent Bit
   ansible.builtin.command: docker restart monitor-fluent-bit
   changed_when: true
+
+# vmagent.yml is one bind-mounted file, which a copy replaces (a new inode): it reads it at start.
+- name: Restart vmagent
+  ansible.builtin.command: docker restart monitor-vmagent
+  changed_when: true

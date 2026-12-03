@@ -1159,6 +1159,119 @@
     "h": 8
    },
    "id": 23
+  },
+  {
+   "id": 24,
+   "type": "row",
+   "title": "Tunnels (cloudflared on each node: 18083 QUIC/auto, 18084 HTTP/2)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 51,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "type": "timeseries",
+   "title": "Connections to Cloudflare per connector (4 each when healthy)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "fillOpacity": 10,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "min"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "expr": "sum by (node, instance) (cloudflared_tunnel_ha_connections)",
+     "legendFormat": "{{node}} {{instance}}"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 52,
+    "w": 12,
+    "h": 8
+   },
+   "id": 25
+  },
+  {
+   "type": "timeseries",
+   "title": "Requests to the origin that failed, per node",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "custom": {
+      "fillOpacity": 10,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "right",
+     "calcs": [
+      "lastNotNull",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "expr": "sum by (node) (rate(cloudflared_tunnel_request_errors[5m]))",
+     "legendFormat": "{{node}}"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 52,
+    "w": 12,
+    "h": 8
+   },
+   "id": 26
   }
  ]
 }

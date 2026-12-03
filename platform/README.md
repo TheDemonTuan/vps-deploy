@@ -132,6 +132,17 @@ flowchart LR
   to R2; a node missing a file fetches it from R2.
 - **SSR** stays on the node: mc-hub calls `http://edge-traefik:8082` (entrypoint `internal`,
   router `mc-hub-api-internal`).
+- **Tunnel connectors**: each node runs two replicas of its tunnel (`platform/edge/compose.yml.j2`,
+  one token): `edge-cloudflared` (172.31.250.2, protocol `auto`) and `edge-cloudflared-b`
+  (172.31.250.3, HTTP/2 over TCP). Cloudflare spreads the node's requests over both; a connector
+  that crashes, hangs, is OOM-killed or loses its QUIC leaves the other. Both sit on the same node,
+  so a stalled Cloudflare path to it stays the edge checks' business. Every list that trusts the
+  connector names `172.31.250.2/31`: Traefik's `tunnel-only` and `trustedIPs`, the bouncer's
+  `forwardedHeadersTrustedIPs`, the CrowdSec parser `00-cloudflare-source.yaml` (without it a
+  connector's requests are whitelisted, never banned) and CLIProxyAPI's `trusted-proxies`
+  (`tests/test_tunnel_connectors.py`). Metrics on `127.0.0.1:18083` and `:18084`. Removing B:
+  `docker rm -f edge-cloudflared-b` on every node first; the edge role's `docker compose up -d`
+  does not remove orphans, and B left behind a narrower allowlist answers 403.
 - **Per-node limits**: Traefik rate limits run per node; with client affinity a visitor's
   requests (except writes, which go to the primary) are seen by one node. `peer/`
   (`platform-peer.timer`, every minute) renews the node's lease first (Telegram after two failed
@@ -432,12 +443,15 @@ no second password), dashboard **Fleet**:
 - **Nodes**: CPU, memory, disk, network, load, which scrape targets are up.
 - **Containers**: memory and CPU per container (cAdvisor).
 - **Traefik**: requests, 5xx and p95 per service on each node: what actually reached the node.
+- **Tunnels**: each connector's connections to Cloudflare (4 when healthy; `instance` 18083 is
+  `edge-cloudflared`, 18084 `edge-cloudflared-b`) and the origin requests that failed per node.
 
 How it fits together (`platform/monitor/compose.yml`):
 
-- Every node runs the `agent` profile: node-exporter, cAdvisor and vmagent, which scrapes them
-  and Traefik every 30 s, labels everything `node=<NODE>` and pushes it to the hub, buffering up
-  to 1 GB on disk while the hub is unreachable.
+- Every node runs the `agent` profile: node-exporter, cAdvisor and vmagent, which scrapes them,
+  Traefik and both tunnel connectors every 30 s, labels everything `node=<NODE>` and pushes it to
+  the hub, buffering up to 1 GB on disk while the hub is unreachable. `ansible/` restarts vmagent
+  when `platform/monitor/` changes (its one-file config mount keeps the old file otherwise).
 - The hub (n2; n1 runs everything unbalanced) also runs `hub`: VictoriaMetrics (90 days),
   VictoriaLogs and Grafana. Its own vmagent writes to
   `127.0.0.1:8428`; the others push to `metrics.thedemontuan.dev` (n2's tunnel, Access app
@@ -1050,6 +1064,10 @@ request. Each node serves the client API itself, with every account; nothing is 
   AppSec skips prompt bodies there and the panel's bodies (`local-body-scope.yaml`); the panel is
   out of the managed WAF and of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare
   ends a non-streaming request that runs past 100 s (524): stream long ones.
+- **Client address**: the X-Forwarded-For entry before Traefik and the tunnel connectors (sign-in
+  bans), so Home's `trusted-proxies` (panel → settings) must list `172.31.246.0/28` and
+  `172.31.250.2/31`. `config.yaml.j2` only seeds a new Home: change the panel by hand, before a
+  node gets its second connector.
 - **Upgrade**: the image tags and digests in `platform/cliproxyapi/compose.yml` and
   `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports), and
   the standalone panel's `cliproxyapi_panel_version` and `cliproxyapi_panel_sha256`, n1 first, then
