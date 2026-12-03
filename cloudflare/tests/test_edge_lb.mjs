@@ -25,7 +25,7 @@ globalThis.fetch = async (request, init = {}) => {
     return new Response('{}');
   }
   const node = init.cf.resolveOverride.split('-origin.')[0];
-  calls.push({ node, method: request.method, url: request.url, cf: init.cf, headers: request.headers, cache: request.cache });
+  calls.push({ node, method: request.method, url: request.url, cf: init.cf, headers: request.headers, cache: request.cache, signal: init.signal });
   let reply = replies[node] ?? 200;
   if (typeof reply === 'function') reply = reply(request, init);
   if (reply instanceof Error) throw reply;
@@ -88,6 +88,7 @@ beforeEach(() => {
   pending = [];
   logs = [];
   Object.assign(_test.checks ?? {}, { probeMs: 20 });
+  Object.assign(_test.budget ?? {}, { tokens: 10 });
   _test.downUntil.clear();
   _test.leases.clear();
   _test.timing.ttfbMs = 3_000;
@@ -122,6 +123,22 @@ test('weight 0 drains a node: it is only a fallback', () => {
   } finally {
     config.nodes.n2.weight = 70;
   }
+});
+
+test('a node back from down ramps in over 90 s: no client at first, about half at 45 s, all by 90 s, none moves back out', () => {
+  const t0 = 1_000_000;
+  const clients = Array.from({ length: 4000 }, (_, i) => ipAt(i));
+  const first = (now, ramp) => clients.map((c) => pickOrder(['n1', 'n2'], c, now, [], {}, null, ramp)[0]);
+  const usual = first(t0, {});
+  const onN2 = (now) => new Set(first(now, { n2: t0 }).flatMap((n, i) => (n === 'n2' ? [i] : [])));
+  const share = usual.filter((n) => n === 'n2').length;
+  assert.equal(onN2(t0).size, 0);
+  const half = onN2(t0 + 45_000);
+  assert.ok(half.size / share > 0.4 && half.size / share < 0.6, `ramped share ${half.size / share}`);
+  assert.ok([...half].every((i) => usual[i] === 'n2'));
+  const later60 = onN2(t0 + 60_000);
+  assert.ok([...half].every((i) => later60.has(i)));
+  assert.deepEqual(first(t0 + 90_000, { n2: t0 }), usual);
 });
 
 const HANOI = [21.03, 105.85];
@@ -258,18 +275,119 @@ test('a node that sends no headers in time is abandoned for the other', async ()
   assert.ok(_test.downUntil.get('n2') > Date.now());
 });
 
-// A node that does not route the site yet answers Traefik's 503 (platform/edge/dynamic/zz-unrouted.yml).
-test('when every other node fails, the one that only ran out of time for its headers is waited for', async () => {
+// Headers after ms (a stalled tunnel), unless the caller gives up first.
+const slow = (ms, body = 'slow') => (request, init) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => resolve(new Response(body)), ms);
+  init.signal?.addEventListener('abort', () => (clearTimeout(timer), reject(new DOMException('aborted', 'AbortError'))));
+});
+
+test('a stalled first node is raced by the next after ttfbMs; the first answer wins, the loser is aborted and nothing is sent twice', async () => {
   _test.timing.ttfbMs = 20;
-  // n1 sends headers after 60 ms (a stalled tunnel), unless the caller gives up first.
-  replies.n1 = (request, init) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(new Response('n1')), 60);
-    init.signal?.addEventListener('abort', () => (clearTimeout(timer), reject(new DOMException('aborted', 'AbortError'))));
-  });
+  replies = { n1: slow(60, 'n1') };
+  assert.equal(await (await call('/', {}, clientOn('n1'))).text(), 'n2');
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2']);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.ok(_test.downUntil.get('n1') > Date.now());
+  assert.ok(logs.some((l) => l.event === 'hedge' && l.node === 'n2'));
+  // A race, not abort-and-retry: the stalled node still wins when it answers first.
+  _test.downUntil.clear();
+  calls = [];
+  replies = { n1: slow(40, 'n1'), n2: slow(40, 'n2') };
+  assert.equal(await (await call('/', {}, clientOn('n1'))).text(), 'n1');
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2']);
+  assert.equal(calls[1].signal.aborted, true);
+});
+
+test('a slow first node that answers before ttfbMs gets no hedge', async () => {
+  _test.timing.ttfbMs = 50;
+  replies = { n1: slow(10, 'n1') };
+  assert.equal(await (await call('/', {}, clientOn('n1'))).text(), 'n1');
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
+});
+
+test('a read tries at most three nodes', async () => {
+  const { nodes } = config;
+  const site = config.sites['thedemontuan.dev'];
+  const listed = site.nodes;
+  config.nodes = { ...nodes, n3: { ...nodes.n1, name: 'n3' }, n4: { ...nodes.n2, name: 'n4' } };
+  site.nodes = ['n1', 'n2', 'n3', 'n4'];
+  try {
+    replies = { n1: 502, n2: 502, n3: 502, n4: 502 };
+    assert.equal((await call('/')).status, 503);
+    assert.equal(calls.length, 3);
+  } finally {
+    config.nodes = nodes;
+    site.nodes = listed;
+  }
+});
+
+test('once the retry budget is spent a read goes to one node only, successes refill it, and a stale copy still answers', async () => {
+  _test.budget.tokens = 5;
+  replies = { n1: 502 };
+  assert.equal((await call('/', {}, clientOn('n1'))).status, 503);
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
+  assert.ok(logs.some((l) => l.event === 'budget'));
+  replies = {};
+  for (let i = 0; i < 5; i++) await call('/', {}, clientOn('n2'));
+  _test.downUntil.clear();
+  replies = { n1: 502 };
+  calls = [];
+  assert.equal((await call('/', {}, clientOn('n1'))).status, 200);
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2']);
+  // Spent again: an expired edge copy answers after the one node failed.
+  replies = { n1: publicJson('v1'), n2: publicJson('v1') };
+  await call('/api/posts?limit=1');
+  await settle();
+  for (const response of cached.values()) response.headers.set('x-edge-stored', String(Date.now() - 31_000));
+  _test.budget.tokens = 5;
+  _test.downUntil.clear();
+  replies = { n1: 503, n2: 503 };
+  calls = [];
+  assert.equal((await call('/api/posts?limit=1')).headers.get('x-edge-cache'), 'STALE');
+  assert.equal(calls.length, 1);
+});
+
+test('concurrent reads share the budget: two failing reads with one token to spare make one extra attempt', async () => {
+  _test.budget.tokens = 6;
+  // n2 answers late, so the first read's success cannot refill the budget before the second spends.
+  replies = { n1: 502, n2: slow(20, 'n2') };
+  const client = clientOn('n1');
+  await Promise.all([call('/', {}, client), call('/', {}, client)]);
+  assert.equal(calls.length, 3);
+});
+
+test('a read with a body (OPTIONS) goes to one node only: its body cannot be sent twice', async () => {
+  replies = { n1: 502 };
+  await call('/', { method: 'OPTIONS', body: 'x' }, clientOn('n1'));
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
+});
+
+test("a loser's answer is cancelled: one that failed before the winner, and one that came after it", async () => {
+  _test.timing.ttfbMs = 20;
+  const cancelled = [];
+  // A body that notes its cancellation (filled only when read); this node ignores aborts (its
+  // headers come anyway).
+  const answer = (name, status, ms) => () => new Promise((resolve) => setTimeout(() => resolve(new Response(new ReadableStream({
+    pull: (controller) => (controller.enqueue(new TextEncoder().encode(name)), controller.close()),
+    cancel: () => void cancelled.push(name),
+  }, { highWaterMark: 0 }), { status })), ms));
+  replies = { n1: answer('n1', 502, 0) };
+  assert.equal(await (await call('/', {}, clientOn('n1'))).text(), 'n2');
+  _test.downUntil.clear();
+  replies = { n1: answer('late', 200, 60) };
+  assert.equal(await (await call('/', {}, clientOn('n1'))).text(), 'n2');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.deepEqual(cancelled, ['n1', 'late']);
+});
+
+// A node that does not route the site yet answers Traefik's 503 (platform/edge/dynamic/zz-unrouted.yml).
+test('when every other node fails, the one that only ran out of time for its headers is waited for, not asked twice', async () => {
+  _test.timing.ttfbMs = 20;
+  replies.n1 = slow(60, 'n1');
   replies.n2 = 503;
   const response = await call('/ads.txt', {}, clientOn('n1'));
   assert.equal(await response.text(), 'n1');
-  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2', 'n1']);
+  assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2']);
   // Nothing stalled: the last failure is the answer, nothing is tried twice.
   replies = { n1: 502, n2: 503 };
   calls = [];
@@ -312,14 +430,14 @@ test('public images come from the bucket with the API headers; others fall throu
 test('a node takes the lease only with its key from its own address, and only once the writer stopped renewing', async () => {
   assert.equal((await leaseCall('n2', { op: 'promote' }, 'guess')).status, 404);
   assert.equal((await call('/__edge/lease/mc-hub-api', { method: 'POST', body: '{"op":"promote"}', headers: { authorization: 'Bearer node-key' } })).status, 404);
-  assert.deepEqual(await (await leaseCall('n1', { op: 'beat' })).json(), { writer: 'n1', epoch: 0, version: 0, down: [], load: {}, checked: 0, watch: 'n1', vantages: {} });
+  assert.deepEqual(await (await leaseCall('n1', { op: 'beat' })).json(), { writer: 'n1', epoch: 0, version: 0, down: [], load: {}, checked: 0, watch: 'n1', vantages: {}, ramp: {} });
   const refused = await leaseCall('n2', { op: 'promote' });
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).writer, 'n1');
   assert.equal(telegrams.length, 0);
 
   const forced = await leaseCall('n2', { op: 'promote', force: true });
-  assert.deepEqual(await forced.json(), { writer: 'n2', epoch: 1, version: 1, down: [], load: {}, checked: 0, watch: 'n1', vantages: {} });
+  assert.deepEqual(await forced.json(), { writer: 'n2', epoch: 1, version: 1, down: [], load: {}, checked: 0, watch: 'n1', vantages: {}, ramp: {} });
   assert.match(telegrams[0], /n2-oci-sin2-arm-4c24g is now the writer \(was n1-oci-sin1-arm-4c24g, forced\)/);
   _test.leases.clear();
   await call('/api/comments', { method: 'POST', body: '{}' });
@@ -426,6 +544,12 @@ test('hashed assets try the next node on 404 without marking it down, and only s
   assert.equal(_test.downUntil.has('n2'), false);
   replies = { n1: 404, n2: 404 };
   assert.equal((await call('/_astro/gone.js')).status, 404);
+  // Another build is no fault: the next node is asked even with the retry budget spent (a page's
+  // dozens of assets during a deploy would spend it at once).
+  _test.budget.tokens = 5;
+  replies = { n2: 404 };
+  assert.equal(await (await call('/_astro/app.abc.js', {}, clientOn('n2'))).text(), 'n1');
+  assert.equal(_test.budget.tokens, 5.2);
 });
 
 test('the cron checks every node of each leased site and alerts after two failures and on recovery after two good rounds', async () => {
@@ -518,25 +642,64 @@ test('a read answered 500 is retried on the next node without marking the first 
   assert.equal((await call('/')).status, 500);
 });
 
-test('clients start on another node while theirs fails its check, and a replica whose follower stopped is read last', async () => {
-  const client = clientOn('n2');
-  replies = { n2: 502 };
-  await worker.scheduled({}, env);
-  await worker.scheduled({}, env);
+test('clients start on another node while theirs fails its check, return once it ramped back in, and a replica whose follower stopped is read last', () =>
+  later(async (clock) => {
+    const client = clientOn('n2');
+    replies = { n2: 502 };
+    await worker.scheduled({}, env);
+    await worker.scheduled({}, env);
+    replies = {};
+    calls = [];
+    await call('/', {}, client);
+    assert.deepEqual(calls.map((c) => c.node), ['n1']);
+    await worker.scheduled({}, env);
+    await worker.scheduled({}, env);
+    _test.leases.clear();
+    calls = [];
+    await call('/', {}, client);
+    assert.deepEqual(calls.map((c) => c.node), ['n1']);
+    // Past SLOW_START_MS every client of n2 is back.
+    clock.offset = 90_000;
+    _test.leases.clear();
+    calls = [];
+    await call('/', {}, client);
+    assert.deepEqual(calls.map((c) => c.node), ['n2']);
+    const now = Math.floor(Date.now() / 1000);
+    await leaseCall('n1', { op: 'beat', synced: now });
+    assert.deepEqual((await (await leaseCall('n2', { op: 'beat', synced: now - 600 })).json()).down, ['n2']);
+    assert.deepEqual((await (await leaseCall('n2', { op: 'beat', synced: now })).json()).down, []);
+  }));
+
+test('the lease ramps a node that leaves down, and readers follow the ramp', async () => {
+  await beat('n1');
+  replies = { n2: failing() };
+  await rounds(2);
+  const down = await beat('n1');
+  assert.deepEqual([down.down, down.ramp], [['n2'], {}]);
   replies = {};
-  calls = [];
-  await call('/', {}, client);
-  assert.deepEqual(calls.map((c) => c.node), ['n1']);
-  await worker.scheduled({}, env);
-  await worker.scheduled({}, env);
+  await rounds(2);
+  const state = await beat('n1');
+  assert.deepEqual(state.down, []);
+  assert.ok(Math.abs(state.ramp.n2 - Date.now()) < 1000);
+  // Just back: n2's own clients still read from n1.
   _test.leases.clear();
   calls = [];
-  await call('/', {}, client);
-  assert.deepEqual(calls.map((c) => c.node), ['n2']);
-  const now = Math.floor(Date.now() / 1000);
-  await leaseCall('n1', { op: 'beat', synced: now });
-  assert.deepEqual((await (await leaseCall('n2', { op: 'beat', synced: now - 600 })).json()).down, ['n2']);
-  assert.deepEqual((await (await leaseCall('n2', { op: 'beat', synced: now })).json()).down, []);
+  await call('/', {}, clientOn('n2'));
+  assert.deepEqual(calls.map((c) => c.node), ['n1']);
+});
+
+test('the lease ramps a node whose weight goes from 0 to above 0', async () => {
+  await beat('n1');
+  config.nodes.n2.weight = 0;
+  try {
+    await round('cron');
+    assert.deepEqual((await beat('n1')).ramp, {});
+    config.nodes.n2.weight = 70;
+    await round('cron');
+    assert.ok(Math.abs((await beat('n1')).ramp.n2 - Date.now()) < 1000);
+  } finally {
+    config.nodes.n2.weight = 70;
+  }
 });
 
 test('a renewing writer seen down from one vantage keeps the lease; down by a majority from two vantages for 5 min it hands over to a current replica', () =>

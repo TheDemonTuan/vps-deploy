@@ -19,11 +19,16 @@ flowchart LR
   reads go to a node chosen by weighted rendezvous hashing of the client IP
   (`hosts/<node>.yml` `edge.weight`; lower on a node that also runs unbalanced services), so a
   client always lands on the same node and nodes share clients by weight. A 5xx (a read's 500
-  too; a node that does not route the site yet answers 503, `edge/dynamic/zz-unrouted.yml`), a
-  connect failure or no response headers within 1 s is retried once on the next node and
-  (except a 500, or a 503 with `X-Overloaded`: the apps shed requests past their in-flight cap,
-  `MAX_ACTIVE_REQUESTS`, and such a node is up) marks the failed node last for 30 s. When every node failed, a stale edge copy
-  is served, else the first node that only ran out of time is waited for; with none of those a
+  too; a node that does not route the site yet answers 503, `edge/dynamic/zz-unrouted.yml`) or a
+  connect failure moves a read to the next node at once, and a node without response headers
+  within 1 s is raced by the next one (the first answer wins, the other is aborted): at most 3
+  nodes per read, and each past the first costs a token of the isolate's retry budget (10, spent
+  only while more than 5 are left, a fifth of one back per answered read), so a fleet-wide fault
+  cannot triple the nodes' load. A hashed asset's 404 (another build) goes to the next node
+  without a token. A failed node (except a 500, or a 503 with `X-Overloaded`: the apps shed
+  requests past their in-flight cap, `MAX_ACTIVE_REQUESTS`, and such a node is up) goes last for
+  30 s. When no further node may be asked, a stale edge copy is served, else the nodes still
+  running are waited for; with none of those a
   clean 503 with `Retry-After: 30` (JSON `UNAVAILABLE` on `api.` and `/api/`, a short page
   otherwise) replaces a gateway's error page or Cloudflare's own; the app's own answers (JSON, a
   500, an overloaded node's shed) pass. A `primary_paths` read waits for the
@@ -36,7 +41,9 @@ flowchart LR
   the probe left from (`X-Edge-Colo`). A node goes last for everyone once more than half of the
   voters that reported in the last 90 s saw it fail twice in a row, and comes back after two good
   rounds from more than half (one location's stalled path to a tunnel moves nothing: EWR
-  2026-11-26, BOM 2026-12-03); with no check from anyone for 3 minutes no mark counts. A
+  2026-11-26, BOM 2026-12-03); with no check from anyone for 3 minutes no mark counts. A node
+  back from down, or from weight 0, takes its readers back over 90 s (slow start: each client
+  returns once its own hash falls under the elapsed share, and stays; the lease answers `ramp`). A
   replica whose follower has not
   confirmed for 3 minutes that it is current (`peer.sh` sends `synced` with each renewal) is read
   last while the writer renews; down nodes still serve when nothing else does. A node whose `/healthz`

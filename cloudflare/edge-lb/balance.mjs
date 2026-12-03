@@ -6,9 +6,9 @@ export const RETRY_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525
 export const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 export const DOWN_MS = 30_000;
 
-// A node that has not sent response headers by then is treated as down and the read moves on (the
-// last node gets no limit). Origins answer reads in under 0.5 s (p99.9), while one Cloudflare
-// location's path to a tunnel can stall a request for 10 s or more (EWR, 2026-11-26).
+// A node that has not sent response headers by then is treated as down and the read races the next
+// one (edge-lb keeps waiting for the first too). Origins answer reads in under 0.5 s (p99.9), while
+// one Cloudflare location's path to a tunnel can stall a request for 10 s or more (EWR, 2026-11-26).
 // The lease (writer, cache version) is re-read from its Durable Object at most leaseMs apart.
 // A CLIProxyAPI request every node fails before answering waits holdStepMs and goes round again,
 // for up to holdMs after it came (anyNode). Each round asks every node: 5 s apart keeps a client's
@@ -28,9 +28,13 @@ export const downUntil = new Map();
 // weight (times the lease's load factor, so a busy node sheds only part of its clients), and a
 // node leaving moves only its own clients. Nodes marked down (here, or by the cron's checks) go
 // last; weight 0 is a fallback too (retries only).
+// Slow start: a node back from down (ramp: since when) takes its clients back over SLOW_START_MS,
+// each once its own hash is under the elapsed share; until then it counts as down for that
+// client, so a node alone in its region does not get all its readers at once either.
 const NEAR_KM = 2_000;
-export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null) {
-  const isDown = (n) => downUntil.get(n) > now || down.includes(n);
+export const SLOW_START_MS = 90_000;
+export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null, ramp = {}) {
+  const isDown = (n) => downUntil.get(n) > now || down.includes(n) || (ramp[n] > 0 && unit(client + "#" + n) > (now - ramp[n]) / SLOW_START_MS);
   const km = (n) => (where && config.nodes[n].location ? distance(where, config.nodes[n].location) : 0);
   const nearest = Math.min(...nodes.filter((n) => config.nodes[n].weight > 0 && !isDown(n)).map(km));
   const score = (n) => (config.nodes[n].weight > 0 && !(km(n) > nearest + NEAR_KM) ? (-config.nodes[n].weight * (load?.[n] ?? 1)) / Math.log(unit(n + "|" + client)) : 0);
@@ -59,8 +63,9 @@ function unit(text) {
   return ((h >>> 0) + 0.5) / 4294967296;
 }
 
-export async function send(request, node, site, ttfbMs = 0, cf = {}) {
-  const init = { cf: { ...cf, resolveOverride: `${node}-origin.${site.zone}` } };
+// signal: the caller's own abort (only without ttfbMs).
+export async function send(request, node, site, ttfbMs = 0, cf = {}, signal) {
+  const init = { cf: { ...cf, resolveOverride: `${node}-origin.${site.zone}` }, ...(signal && { signal }) };
   if (!ttfbMs) return fetch(request, init);
   // Aborts only while waiting for headers; a streaming body is not cut once they arrive.
   const controller = new AbortController();
