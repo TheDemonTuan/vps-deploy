@@ -150,6 +150,23 @@ traefik_service_request_duration_seconds_count{code="200",method="GET",protocol=
                 result = subprocess.run(['bash', str(helper), 'probe', 'demo.fixture.test', path, header], capture_output=True)
                 self.assertEqual(result.returncode, 2)
 
+    def test_probe_retries_a_dropped_probe_then_reports_public_health(self):
+        profile = dict(PROFILE, registration=dict(PROFILE['registration'], manifest=dict(PROFILE['registration']['manifest'], strategy='blue-green')))
+        dropped = Failure('COMMAND_FAILED')
+        cases = (([dropped, subprocess.TimeoutExpired('bash', 8), 'green ' + GENERATION], 3, ('green', GENERATION), 3),
+                 ([dropped] * 3, 3, 'PUBLIC_HEALTH', 3),
+                 (['garbage'] * 3, 3, 'PUBLIC_HEALTH', 3),
+                 ([dropped, 'green ' + GENERATION], 1, 'PUBLIC_HEALTH', 1))
+        for answers, attempts, expected, calls in cases:
+            with self.subTest(answers=answers, attempts=attempts), patch.object(route.time, 'sleep'), \
+                    patch.object(route, 'command', side_effect=answers) as fake:
+                if expected == 'PUBLIC_HEALTH':
+                    with self.assertRaisesRegex(Failure, 'PUBLIC_HEALTH'):
+                        route.probe(profile, attempts=attempts)
+                else:
+                    self.assertEqual(route.probe(profile, attempts=attempts), expected)
+                self.assertEqual(fake.call_count, calls)
+
     def test_cutover_acknowledges_through_this_node_only(self):
         # Behind the edge load balancer an unpinned probe may reach another node and its generation.
         helper = ROOT / 'lib/traefik.sh'

@@ -103,20 +103,26 @@ def edge_node(profile):
     return profile.get('host_registration', {}).get('edge', {}).get('id')
 
 
-def probe(profile):
+def probe(profile, attempts=3):
+    """This node's slot and route generation through the public edge. A failed probe (a dropped DNS
+    lookup: n6's first resolvers lost 1 in 70) is retried 1 s apart before PUBLIC_HEALTH."""
     strategy = profile['registration']['manifest']['strategy']
     require(strategy == 'blue-green', 'STRATEGY_MISMATCH')
-    try:
-        trust = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C'}
-        if profile.get('fixture_ci'):
-            trust['CURL_CA_BUNDLE'] = profile['ca_bundle']
-        node = edge_node(profile)
-        line = command('/usr/bin/bash', str(Path(__file__).with_name('traefik.sh')), 'probe', profile['api_host'], profile['registration']['manifest']['health']['path'], profile['registration']['route']['generation_header'], *([node] if node else []), timeout=8, env=trust)
-        slot, generation = line.strip().split()
-        require(slot in ('blue', 'green') and re.fullmatch('[0-9a-f]{32}', generation), 'PUBLIC_HEALTH')
-        return slot, generation
-    except (Failure, ValueError):
-        raise Failure('PUBLIC_HEALTH') from None
+    trust = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C'}
+    if profile.get('fixture_ci'):
+        trust['CURL_CA_BUNDLE'] = profile['ca_bundle']
+    node = edge_node(profile)
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(1)
+        try:
+            line = command('/usr/bin/bash', str(Path(__file__).with_name('traefik.sh')), 'probe', profile['api_host'], profile['registration']['manifest']['health']['path'], profile['registration']['route']['generation_header'], *([node] if node else []), timeout=8, env=trust)
+            slot, generation = line.strip().split()
+            if slot in ('blue', 'green') and re.fullmatch('[0-9a-f]{32}', generation):
+                return slot, generation
+        except (Failure, ValueError, subprocess.TimeoutExpired):
+            pass
+    raise Failure('PUBLIC_HEALTH')
 
 
 METRICS = 'http://127.0.0.1:18082/metrics'
@@ -172,7 +178,8 @@ def ack(profile, expected, timeout=30):
     consecutive = 0
     while time.monotonic() < deadline:
         try:
-            consecutive = consecutive + 1 if probe(profile) == expected else 0
+            # One attempt per round: this loop is the retry, against its own deadline.
+            consecutive = consecutive + 1 if probe(profile, attempts=1) == expected else 0
             if consecutive == 2:
                 return
         except Failure:
