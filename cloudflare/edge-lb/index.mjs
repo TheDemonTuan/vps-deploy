@@ -158,7 +158,9 @@ async function route(request, url, site, env, ctx, meta) {
   const pinKeyed = env.NODE_KEY && request.headers.has(PIN_KEY) && same(request.headers.get(PIN_KEY), await pinKey(env));
   if (pinned && SAFE.has(request.method) && site.nodes.includes(pinned) && (NODE_BY_IP.has(client) || pinKeyed)) {
     meta.node = pinned;
-    const forwarded = new Request(request);
+    // Past Cloudflare's cache: a probe checks that node's answer, not another node's (or the
+    // previous release's) copy of the same URL, which a pinned GET of a page otherwise got.
+    const forwarded = new Request(request, { cache: "no-store" });
     forwarded.headers.delete(PIN_KEY);
     return send(forwarded, pinned, site);
   }

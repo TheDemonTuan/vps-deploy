@@ -23,7 +23,7 @@ globalThis.fetch = async (request, init = {}) => {
     return new Response('{}');
   }
   const node = init.cf.resolveOverride.split('-origin.')[0];
-  calls.push({ node, method: request.method, url: request.url, cf: init.cf, headers: request.headers });
+  calls.push({ node, method: request.method, url: request.url, cf: init.cf, headers: request.headers, cache: request.cache });
   let reply = replies[node] ?? 200;
   if (typeof reply === 'function') reply = reply(request, init);
   if (reply instanceof Error) throw reply;
@@ -207,6 +207,8 @@ test('only a node (or the cron, with the derived pin key) may pin a read; a pinn
   await call('/healthz', { headers: { 'X-Edge-Node': 'n2', 'X-Edge-Pin': 'node-key' } }, clientOn('n1'));
   assert.deepEqual(calls.map((c) => c.node), ['n2', 'n1', 'n1', 'n2', 'n1']);
   assert.equal(calls[3].headers.has('x-edge-pin'), false);
+  // A pinned read skips Cloudflare's cache; reads balanced to a node do not.
+  assert.deepEqual(calls.map((c) => c.cache), ['no-store', 'default', 'default', 'no-store', 'default']);
 });
 
 test('a failing node is retried once on the other and then tried last', async () => {
