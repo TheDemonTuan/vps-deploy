@@ -24,8 +24,12 @@ cat >"$t/bin/curl" <<EOF
 #!/usr/bin/env bash
 cat >/dev/null
 if [[ "\$*" == *lease.invalid* ]]; then
-  if [ -e "$t/floor" ]; then echo '{"writer":"n1","epoch":7,"floor":{"epoch":7,"txid":"0000000000001388"}}'
-  else echo '{"writer":"n1","epoch":0}'; fi
+  # The edge's last health check (ms; now unless \$t/checked) and the node that watches it (n2
+  # unless \$t/watch); an older Worker (\$t/nochecked) sends neither.
+  edge=""
+  [ -e "$t/nochecked" ] || edge=",\"checked\":\$(cat "$t/checked" 2>/dev/null || echo \$((\$(date +%s) * 1000))),\"watch\":\"\$(cat "$t/watch" 2>/dev/null || echo n2)\""
+  if [ -e "$t/floor" ]; then echo "{\"writer\":\"n1\",\"epoch\":7,\"floor\":{\"epoch\":7,\"txid\":\"0000000000001388\"}\$edge}"
+  else echo "{\"writer\":\"n1\",\"epoch\":0\$edge}"; fi
   exit
 fi
 if [[ "\$*" == *127.0.45.2:8008/cluster* ]]; then
@@ -146,4 +150,27 @@ check "a standby out of sync alerts after three runs, not two" '! block "$pg" | 
 cluster sync_standby; echo agent >"$t/peer/lapi"; for _ in 1 2 3 4; do run; done
 check "a LAPI that does not follow the leader alerts after five runs" '! block "$lapi" | grep -q . &&
   { run; block "$lapi" | grep -q "this node.s LAPI state is agent"; }'
+
+# The edge's own health checks: the lease's checked (ms) and watch (the one node that alerts).
+edge="edge health checks stopped"
+stale() { echo $((($(date +%s) - 200) * 1000)) >"$t/checked"; }
+touch "$t/nochecked"; stale; touch -d @0 "$t/peer/edge_checks.fails"; run; run
+check "a lease without checked (an older Worker) raises nothing, and the check does not run" '! block "$edge" | grep -q . &&
+  [ "$(stat -c %Y "$t/peer/edge_checks.fails")" = 0 ]'
+
+rm "$t/nochecked"; echo n1 >"$t/watch"; run; run
+watched=$(block "$edge" | grep -c "^--- message")
+rm "$t/watch"; run; run
+check "edge checks older than 3 min alert once, only on the watching node" '[ "$watched" = 0 ] &&
+  [ "$(block "$edge" | grep -c "^--- message")" = 1 ] && block "$edge" | grep -q "Workers Logs" &&
+  block "$edge" | grep -q "none has reported for 3 min"'
+
+alert=$(block "$edge" | sed -n "s/^--- message //p")
+rm "$t/checked"; run
+check "its recovery replies to that alert" '[ -n "$alert" ] && [ "$(block "$edge" ": resolved" | grep -c "^--- message")" = 1 ] &&
+  block "$edge" ": resolved" | grep -qF "\"message_id\":$alert,"'
+
+stale; run; echo n1 >"$t/watch"; run
+check "an alert here clears once another node watches, so the next one is raised again" '[ "$(block "$edge" ": resolved" | grep -c "^--- message")" = 2 ] &&
+  block "$edge" ": resolved" | grep -q "n1 watches" && [ ! -e "$t/peer/edge_checks.alerted" ]'
 exit $fail
