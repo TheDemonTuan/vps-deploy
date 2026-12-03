@@ -113,8 +113,9 @@ class Cloudflare:
 
 
 TAGS = {'edge-lb': 'v2', 'edge-lb-live': 'v1', 'edge-lb-cpa': None}
-# edge-lb's Workers Logs: our own log lines only (invocation logs may carry request headers).
-WORKERS_LOGS = {'enabled': True, 'head_sampling_rate': 1, 'logs': {'enabled': True, 'invocation_logs': False}}
+# edge-lb's Workers Logs: our own log lines only (invocation logs may carry request headers); only
+# the required fields, so drift never hangs on a default Cloudflare may not echo.
+WORKERS_LOGS = {'enabled': True, 'logs': {'enabled': True, 'invocation_logs': False}}
 # Binding names of edge-lb's version from before the split (one Worker for every host).
 MONOLITH = ['MEDIA', 'METRICS', 'WRITE_LIMIT', 'LIVE', 'LIVE_ZONES', 'LEASE', 'WRITES']
 
@@ -129,7 +130,7 @@ def settled():
                   secrets=edge_lb.SECRETS[script], schedules=[] if script == 'edge-lb-cpa' else [edge_lb.CRON],
                   names=[b['name'] for b in metadata['bindings']] + [edge_lb.DIGEST])
     # Cloudflare answers with more than apply sets.
-    cf.scripts['edge-lb']['settings'] = {'logpush': False, 'observability': dict(WORKERS_LOGS, logs=dict(WORKERS_LOGS['logs'], persist=True))}
+    cf.scripts['edge-lb']['settings'] = {'logpush': False, 'observability': dict(WORKERS_LOGS, head_sampling_rate=1, logs=dict(WORKERS_LOGS['logs'], persist=True))}
     return cf
 
 

@@ -101,7 +101,7 @@ export default {
       return stamp(request, env, response);
     } catch (error) {
       // No node answered and no stale copy (or a fault here): a clean 503, not Cloudflare's error page.
-      log({ event: "unavailable", host: url.hostname, colo: request.cf?.colo ?? "", error: error?.name || String(error) });
+      log({ event: "unavailable", host: url.hostname, colo: request.cf?.colo ?? "", error: String(error) });
       meta.outcome = "unavailable";
       status = 503;
       return stamp(request, env, unavailable(url));
@@ -595,7 +595,7 @@ export class Lease {
 
   // Only through the binding (nodeLease passes beat, promote and confirm only).
   async arm(hint) {
-    await this.storage.put("vantage", hint);
+    if ((await this.storage.get("vantage")) !== hint) await this.storage.put("vantage", hint);
     if ((await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now());
     return new Response(null, { status: 204 });
   }
@@ -648,16 +648,27 @@ export class Lease {
     if (op === "check") {
       const age = now - (s.beats[s.writer] ?? 0);
       results.lease = age < LEASE_MS ? "" : `writer ${named(s.writer)} has not renewed the lease for ${Math.round(age / 60000)} min (it stopped taking writes after 150 s)`;
-      // s.fails is no longer written, but kept: an older Worker reads it after a rollback.
+      // An older Worker reads fails and failingSince after a rollback: the cron's checks keep them.
+      s.fails ??= {};
+      s.failingSince ??= {};
       s.votes ??= {};
       s.down ??= {};
       s.seen ??= {};
+      // A mark nobody voted on for STALE_MS (every voter quiet, or a rollback in between) is no
+      // evidence any more: should the check still fail, a new mark starts the 5 min over.
+      for (const check of Object.keys(s.down)) if (!reported(s, check, now)) delete s.down[check];
       s.checkedAt = now;
       s.seen[voter] = { at: now, colo: colo || "", rtt: rtt ?? {} };
       for (const [check, detail] of Object.entries(results)) {
+        if (voter === "cron") {
+          s.fails[check] = detail ? (s.fails[check] ?? 0) + 1 : 0;
+          if (s.fails[check] === 1) s.failingSince[check] = now;
+          if (!detail) delete s.failingSince[check];
+        }
         const votes = (s.votes[check] ??= {});
-        const n = votes[voter]?.n ?? 0;
-        votes[voter] = { n: detail ? Math.max(n, 0) + 1 : Math.min(n, 0) - 1, at: now, detail };
+        // A streak whose last round is older than VOTE_MS has ended.
+        const n = votes[voter] && now - votes[voter].at < VOTE_MS ? votes[voter].n : 0;
+        votes[voter] = { n: detail ? Math.max(n, 0) + 1 : Math.min(n, 0) - 1, at: now, detail: detail.slice(0, 200) };
         const { fresh, against, pro } = tally(s, check, now);
         if (!s.down[check] && against.length * 2 > fresh.length) {
           s.down[check] = now;
@@ -665,7 +676,7 @@ export class Lease {
           if (!s.alerted[check]) {
             s.alerted[check] = true;
             const seen = check === "lease" ? "" : `, seen from ${where(s, against)}${pro.length ? `; up from ${where(s, pro)}` : ""}`;
-            alerts.push(`🔴 <b>${label(check)}</b>: ${esc(detail || votes[against[0]].detail)}${seen}${impact(check, s.writer)}`);
+            alerts.push(`🔴 <b>${label(check)}</b>: ${esc(detail || votes[against[0]].detail)}${seen}${impact(check, s.writer, fresh.length)}`);
           }
         } else if ((s.down[check] || s.alerted[check]) && pro.length * 2 > fresh.length) {
           // alerted without down: a check an older Worker alerted on.
@@ -713,10 +724,12 @@ export class Lease {
           alerts.push(`✅ <b>${named(n)}</b>: load back to normal, full share of readers again`);
         }
       }
-      // The writer's longest-down check that two voters at least still see failing: one location's
-      // stalled path to its tunnel must not move the writer.
-      const writerDown = Object.keys(s.down).filter((check) => check.startsWith(`${s.writer} `) && tally(s, check, now).against.length >= 2)
-        .sort((a, b) => s.down[a] - s.down[b])[0];
+      // The writer's longest-down check that most voters, two at least, still see failing: one
+      // location's stalled path to its tunnel must not move the writer, nor half of them.
+      const writerDown = Object.keys(s.down).filter((check) => {
+        const { fresh, against } = tally(s, check, now);
+        return check.startsWith(`${s.writer} `) && against.length >= 2 && against.length * 2 > fresh.length;
+      }).sort((a, b) => s.down[a] - s.down[b])[0];
       const downFor = writerDown ? now - s.down[writerDown] : 0;
       // A writer that stopped renewing has fenced itself (writer-lease), checks or not; only a
       // peer.sh that sends its position does that, so an older one is left to the checks.
@@ -767,26 +780,29 @@ function tally(s, check, now) {
   return { fresh, against: fresh.filter((v) => votes[v].n >= FALL), pro: fresh.filter((v) => votes[v].n <= -RISE) };
 }
 
+// Whether some voter voted on a check within STALE_MS: only then does its mark count.
+const reported = (s, check, now) => Object.values(s.votes?.[check] ?? {}).some((v) => now - v.at < STALE_MS);
+
 // "apac (SIN), cron": voters with the location their probes last left from.
 const where = (s, voters) => voters.map((v) => (s.seen[v]?.colo ? `${v} (${s.seen[v].colo})` : v)).join(", ");
 
 // Telegram HTML: a check's name and what its failure means, from a detail that may hold anything.
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const label = (check) => (check === "lease" ? "Lease" : check.replace(/^(\S+) /, (_, n) => `${named(n)} · `));
-function impact(check, writer) {
+function impact(check, writer, voters) {
   if (check === "lease") return "";
   const node = check.split(" ")[0];
-  return node === writer
-    ? `. ${named(node)} is the writer: writes wait, and after ${PROMOTE_MS / 60000} min down from two vantages the edge hands writing to a current replica.`
-    : ". Readers are sent to the other nodes meanwhile.";
+  if (node !== writer) return ". Readers are sent to the other nodes meanwhile.";
+  return voters > 1
+    ? `. ${named(node)} is the writer: writes wait, and after ${PROMOTE_MS / 60000} min down from two voters at least the edge hands writing to a current replica.`
+    : `. ${named(node)} is the writer: writes wait. Only one voter checks now, and one alone never moves a writer that still renews the lease.`;
 }
 
 // Read last: nodes the voters hold down, while some voter still reports that check (a mark nobody
 // renewed for STALE_MS, voters gone or the host gone from the lease, is not evidence) and, while
 // the writer renews, replicas whose follower has not confirmed for SYNC_MS that their copy is current.
 function downNodes(s, now) {
-  const reported = (check) => Object.values(s.votes?.[check] ?? {}).some((v) => now - v.at < STALE_MS);
-  const marked = Object.keys(s.down ?? {}).filter((check) => check.includes(" ") && reported(check));
+  const marked = Object.keys(s.down ?? {}).filter((check) => check.includes(" ") && reported(s, check, now));
   const down = new Set(marked.map((check) => check.split(" ")[0]));
   if (now - (s.beats[s.writer] ?? 0) < LEASE_MS) {
     for (const [n, at] of Object.entries(s.synced)) if (n !== s.writer && now - at > SYNC_MS) down.add(n);

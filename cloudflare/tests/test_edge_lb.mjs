@@ -558,6 +558,8 @@ test('a renewing writer seen down from one vantage keeps the lease; down by a ma
     replies = { n1: from(['cron', 'apac', 'enam']) };
     for (let m = 9; m <= 13; m++) await minute(m);
     assert.equal((await beat('n2')).writer, 'n1');
+    assert.match(red().find((t) => t.includes('n1-oci-sin1-arm-4c24g · thedemontuan.dev')),
+      /is the writer: writes wait, and after 5 min down from two voters at least the edge hands writing to a current replica\./);
     await minute(14);
     const state = await beat('n2');
     assert.deepEqual([state.writer, state.epoch, state.down], ['n2', 1, ['n1']]);
@@ -580,6 +582,107 @@ test('a writer down from a majority of one voter only (the others silent) keeps 
     }
     const state = await beat('n2');
     assert.deepEqual([state.writer, state.down], ['n1', ['n1']]);
+    // The alert says so: one voter alone (the cron while no vantage reports) never moves it.
+    assert.match(red().find((t) => t.includes('n1-oci-sin1-arm-4c24g · thedemontuan.dev')),
+      /is the writer: writes wait\. Only one voter checks now, and one alone never moves a writer that still renews the lease\./);
+  }));
+
+// n1 fails for the given voters only; n2 always answers.
+const failingFor = (voters) => () => (voters.includes(voterNow) ? failing()() : 200);
+
+test('a writer two voters see down and two see up keeps the lease, however long', () =>
+  later(async (clock) => {
+    const minute = async (m) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2');
+      await rounds(2);
+    };
+    await minute(0);
+    replies = { n1: failingFor(['cron', 'apac', 'enam']) };
+    await minute(1);
+    // enam sees it up again: two against, two for; the mark stays, but no majority is against it.
+    replies = { n1: failingFor(['cron', 'apac']) };
+    for (let m = 2; m <= 8; m++) await minute(m);
+    const state = await beat('n2');
+    assert.deepEqual([state.writer, state.down], ['n1', ['n1']]);
+  }));
+
+test('a down mark from before every voter went quiet does not count toward the 5 min: the writer moves 5 min after the checks resume', () =>
+  later(async (clock) => {
+    const minute = async (m, voters = VOTERS) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2');
+      await rounds(2, voters);
+    };
+    await minute(0);
+    replies = { n1: failingFor(['cron', 'apac', 'enam']) };
+    await minute(1);
+    // No check from anyone for 9 min (a rollback in between, or the cron and every vantage stopped).
+    for (let m = 2; m <= 10; m++) await minute(m, []);
+    for (let m = 11; m <= 15; m++) await minute(m);
+    assert.equal((await beat('n2')).writer, 'n1');
+    await minute(16);
+    assert.equal((await beat('n2')).writer, 'n2');
+  }));
+
+test('an old failing round does not count toward two in a row', () =>
+  later(async (clock) => {
+    await beat('n1');
+    replies = { n2: failing() };
+    await rounds(1);
+    clock.offset = 100_000;
+    await beat('n1');
+    await rounds(1);
+    assert.deepEqual(red(), []);
+    assert.deepEqual((await beat('n1')).down, []);
+    await rounds(1);
+    assert.deepEqual((await beat('n1')).down, ['n2']);
+  }));
+
+test('a writer down by a majority for 5 min hands over only to a replica that was current, never to a stale one', () =>
+  later(async (clock) => {
+    // n2's follower last confirmed it current 20 min ago, until minute 9.
+    const minute = async (m, stale) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2', stale ? { synced: Math.floor(Date.now() / 1000) - 1200 } : {});
+      await rounds(2);
+    };
+    await minute(0);
+    replies = { n1: failingFor(['cron', 'apac', 'enam']) };
+    for (let m = 1; m <= 8; m++) await minute(m, true);
+    assert.equal((await beat('n2', { synced: Math.floor(Date.now() / 1000) - 1200 })).writer, 'n1');
+    assert.ok(telegrams.some((t) => t.includes('Needs a person')));
+    await minute(9);
+    assert.deepEqual((await beat('n2')).writer, 'n2');
+  }));
+
+test('with a floor, a writer down by a majority for 5 min hands over only to a replica holding the floor', () =>
+  later(async (clock) => {
+    const key = createHash('sha256').update('quorum:node-key').digest('hex');
+    const floor = { epoch: 0, txid: '0000000000000042' };
+    const below = { epoch: 0, txid: '0000000000000040' };
+    replies.n2 = (request) => new URL(request.url).pathname === '/api/_replication'
+      ? new Response(null, { status: 204, headers: { 'X-Follower-Epoch': '0', 'X-Follower-Txid': floor.txid } })
+      : new Response('{}');
+    await beat('n1');
+    assert.equal((await leaseCall('n1', { op: 'confirm', ...floor }, key)).status, 204);
+    const minute = async (m, position) => {
+      clock.offset = m * 60_000;
+      await beat('n1');
+      await beat('n2', { position });
+      await rounds(2);
+    };
+    await minute(0, below);
+    replies.n1 = failingFor(['cron', 'apac', 'enam']);
+    for (let m = 1; m <= 8; m++) await minute(m, below);
+    assert.equal((await beat('n2', { position: below })).writer, 'n1');
+    assert.ok(telegrams.some((t) => /Needs a person.*Even forced promotion requires the last acknowledged position/.test(t)));
+    await minute(9, floor);
+    const state = await beat('n2', { position: floor });
+    assert.deepEqual([state.writer, state.epoch], ['n2', 1]);
   }));
 
 test('a writer that stops renewing hands the lease to the replica holding its data, never to one too far behind', async () => {
@@ -666,10 +769,14 @@ test('the cron arms one vantage per region, each created with its location hint,
     { 'vantage:apac': 'apac', 'vantage:enam': 'enam', 'vantage:weur': 'weur' });
   const apac = env.LEASE.get('vantage:apac');
   assert.ok(Math.abs((await apac.storage.getAlarm()) - Date.now()) < 1000);
-  // Armed already: the cron's next call leaves its alarm alone.
+  // Armed already: the cron's next call leaves its alarm alone, and writes nothing.
   await apac.storage.setAlarm(42);
+  const puts = [];
+  const put = apac.storage.put;
+  apac.storage.put = async (k, v) => (puts.push(k), put(k, v));
   await worker.scheduled({}, env);
   assert.equal(await apac.storage.getAlarm(), 42);
+  assert.deepEqual(puts, []);
   calls = [];
   await round('apac');
   assert.ok(Math.abs((await apac.storage.getAlarm()) - Date.now() - 30_000) < 1000);
@@ -798,7 +905,7 @@ test("a read every node fails with no stale copy gets a clean 503 with Retry-Aft
   assert.deepEqual([page.status, page.headers.get('retry-after'), page.headers.get('cache-control')], [503, '30', 'no-store']);
   assert.match(page.headers.get('content-type'), /^text\/html/);
   assert.equal(points.at(-1).blobs[3], 'unavailable');
-  assert.ok(logs.some((l) => l.event === 'unavailable' && l.error === 'TypeError'));
+  assert.ok(logs.some((l) => l.event === 'unavailable' && l.error === 'TypeError: connect'));
   for (const [path, host] of [['/healthz', 'api.thedemontuan.dev'], ['/api/posts/a', 'thedemontuan.dev']]) {
     const api = await call(path, {}, '203.0.113.9', host);
     assert.equal(api.status, 503);
@@ -810,6 +917,7 @@ test("a read every node fails with no stale copy gets a clean 503 with Retry-Aft
   const gateway = await call('/');
   assert.equal(gateway.status, 503);
   assert.match(await gateway.text(), /unavailable for a moment/);
+  assert.match(logs.at(-1).error, /^Error: HTTP 5\d\d$/);
   // The app's own: JSON, a 500, an overloaded node's shed.
   _test.downUntil.clear();
   replies = { n1: () => Response.json({ error: { code: 'READ_ONLY' } }, { status: 503 }), n2: () => Response.json({ error: { code: 'READ_ONLY' } }, { status: 503 }) };
@@ -857,13 +965,28 @@ test('a check no voter reports any more (a host gone from the lease) does not ke
     assert.equal((await beat('n2', { txid })).writer, 'n2');
   }));
 
-test('state written by the voters keeps fails and alerted, which an older Worker reads after a rollback', async () => {
+test("the cron's checks keep fails and failingSince as an older Worker wrote them, so a rollback resumes with true counts", async () => {
+  const stored = () => env.LEASE.get('mc-hub-api').storage.get('lease');
   replies = { n2: failing() };
   await rounds(2);
-  const state = await env.LEASE.get('mc-hub-api').storage.get('lease');
-  assert.equal(typeof state.fails, 'object');
-  assert.equal(typeof state.alerted, 'object');
+  let state = await stored();
+  // The cron's two rounds, not every voter's.
+  assert.equal(state.fails['n2 thedemontuan.dev'], 2);
+  assert.equal(typeof state.failingSince['n2 thedemontuan.dev'], 'number');
   assert.ok(state.alerted['n2 thedemontuan.dev']);
+  replies = {};
+  await round('apac');
+  assert.equal((await stored()).fails['n2 thedemontuan.dev'], 2);
+  await round('cron');
+  state = await stored();
+  assert.equal(state.fails['n2 thedemontuan.dev'], 0);
+  assert.equal(state.failingSince['n2 thedemontuan.dev'], undefined);
+});
+
+test('a vote keeps at most 200 characters of what the node said', async () => {
+  replies = { n2: () => Response.json({ reason: 'x'.repeat(1000) }, { status: 503 }) };
+  await round('cron');
+  assert.equal((await env.LEASE.get('mc-hub-api').storage.get('lease')).votes['n2 thedemontuan.dev'].cron.detail.length, 200);
 });
 
 const cpa = (path, init = {}, client = '203.0.113.9', host = 'cpa-api.thedemontuan.dev') =>

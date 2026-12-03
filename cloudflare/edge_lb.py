@@ -64,7 +64,8 @@ CRON = '* * * * *'
 # Workers Logs: a script setting (script-settings), not part of a version, so it moves no traffic and a
 # push applies it. edge-lb only, and only its own JSON lines (health checks, votes, failovers): an
 # invocation log may hold request headers (a lease renewal's NODE_KEY); edge-lb-cpa logs nothing itself.
-OBSERVABILITY = {SCRIPT: {'enabled': True, 'head_sampling_rate': 1, 'logs': {'enabled': True, 'invocation_logs': False}}}
+# Only the API's required fields (sampling defaults to all), so drift never hangs on an unechoed default.
+OBSERVABILITY = {SCRIPT: {'enabled': True, 'logs': {'enabled': True, 'invocation_logs': False}}}
 # Namespace ids are account-wide integers; readers' writes peaked at 28 a minute per address.
 WRITE_LIMIT = {'type': 'ratelimit', 'name': 'WRITE_LIMIT', 'namespace_id': '1101', 'simple': {'limit': 60, 'period': 60}}
 METRICS = {'type': 'analytics_engine', 'name': 'METRICS', 'dataset': DATASET}

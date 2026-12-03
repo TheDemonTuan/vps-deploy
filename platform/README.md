@@ -1121,9 +1121,11 @@ change within about 5 minutes (each node's page cache).
 Reads keep working without action (the Worker retries the other nodes), readers' counters are
 queued at the edge, comments and other writes get 503 `WRITER_UNAVAILABLE` for a few minutes.
 The edge hands the lease to another node by itself once the health checks' voters (Routing) have
-held a check of the writer down for 5 minutes with two voters at least still seeing it fail (from
-one location only it never moves; 5 minutes is past the lease's 3, so a writer that stopped
-renewing takes the next path first), or once it stopped renewing the lease for 3 minutes (it
+held a check of the writer down for 5 minutes with most voters, two at least, still seeing it fail
+(from one location only it never moves; 5 minutes is past the lease's 3, so a writer that stopped
+renewing takes the next path first). With only one voter (the cron while no vantage reports, or
+`VANTAGES = []` in `cloudflare/edge-lb/index.mjs`), the checks never move a writer that still
+renews the lease: its 🔴 says so, and a person decides. The edge also moves it once it stopped renewing the lease for 3 minutes (it
 fenced itself after 150 s, so it no longer writes). It picks the healthy replica that renewed within 3 minutes, whose
 follower last confirmed it current at most 2 minutes before the writer's last good check, and
 that is at most 5 Litestream transactions behind the position the writer last reported (each
