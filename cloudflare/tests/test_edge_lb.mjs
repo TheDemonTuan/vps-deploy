@@ -170,6 +170,17 @@ test('a reader goes to the nodes nearest it; farther ones are fallbacks; drained
     assert.deepEqual(pickOrder(['n1', 'n2'], ipAt(1), 0, [], {}, NEW_YORK), ['n1', 'n2']);
   }));
 
+test('a fleet back from down all at once is not ramped: no node is spared, so every reader keeps its usual (nearest) node', () =>
+  located(() => {
+    const t0 = 1_000_000;
+    for (let i = 0; i < 500; i++) {
+      for (const where of [null, HANOI, NEW_YORK]) {
+        assert.deepEqual(pickOrder(['n1', 'n2'], ipAt(i), t0 + 10_000, [], {}, where, { n1: t0, n2: t0 }),
+          pickOrder(['n1', 'n2'], ipAt(i), t0 + 10_000, [], {}, where), `${ipAt(i)} ${where}`);
+      }
+    }
+  }));
+
 test("a read follows the client's location (request.cf) to its nearest node", () =>
   located(async () => {
     const request = new Request('https://thedemontuan.dev/', { headers: { 'cf-connecting-ip': clientOn('n2') } });
@@ -298,6 +309,45 @@ test('a stalled first node is raced by the next after ttfbMs; the first answer w
   assert.equal(calls[1].signal.aborted, true);
 });
 
+test("aborting the losers leaves the winner's streaming body whole", async () => {
+  _test.timing.ttfbMs = 20;
+  // n2 streams two parts 30 ms apart, and its body breaks if its own request is aborted.
+  replies = {
+    n1: 'hang',
+    n2: (request, init) => new Response(new ReadableStream({
+      start(controller) {
+        init.signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')));
+        controller.enqueue(new TextEncoder().encode('first '));
+        setTimeout(() => {
+          try {
+            controller.enqueue(new TextEncoder().encode('second'));
+            controller.close();
+          } catch {
+            // already errored by the abort
+          }
+        }, 30);
+      },
+    })),
+  };
+  const response = await call('/', {}, clientOn('n1'));
+  assert.equal(await response.text(), 'first second');
+  assert.deepEqual(calls.map((c) => [c.node, c.signal.aborted]), [['n1', true], ['n2', false]]);
+});
+
+test('an expired edge copy answers once the last allowed node also ran out of time, and both are aborted', async () => {
+  _test.timing.ttfbMs = 20;
+  replies = { n1: publicJson('v1'), n2: publicJson('v1') };
+  await call('/api/posts?limit=1');
+  await settle();
+  for (const response of cached.values()) response.headers.set('x-edge-stored', String(Date.now() - 31_000));
+  replies = { n1: 'hang', n2: 'hang' };
+  calls = [];
+  const stale = await call('/api/posts?limit=1');
+  assert.equal(stale.headers.get('x-edge-cache'), 'STALE');
+  assert.equal(await stale.text(), 'v1');
+  assert.deepEqual(calls.map((c) => c.signal.aborted), [true, true]);
+});
+
 test('a slow first node that answers before ttfbMs gets no hedge', async () => {
   _test.timing.ttfbMs = 50;
   replies = { n1: slow(10, 'n1') };
@@ -305,21 +355,44 @@ test('a slow first node that answers before ttfbMs gets no hedge', async () => {
   assert.deepEqual(calls.map((c) => c.node), ['n1']);
 });
 
-test('a read tries at most three nodes', async () => {
+// thedemontuan.dev on four nodes (n3, n4 copies of n1, n2) for the duration of fn.
+async function fourNodes(fn) {
   const { nodes } = config;
   const site = config.sites['thedemontuan.dev'];
   const listed = site.nodes;
   config.nodes = { ...nodes, n3: { ...nodes.n1, name: 'n3' }, n4: { ...nodes.n2, name: 'n4' } };
   site.nodes = ['n1', 'n2', 'n3', 'n4'];
   try {
-    replies = { n1: 502, n2: 502, n3: 502, n4: 502 };
-    assert.equal((await call('/')).status, 503);
-    assert.equal(calls.length, 3);
+    await fn();
   } finally {
     config.nodes = nodes;
     site.nodes = listed;
   }
-});
+}
+
+test('a read tries at most three nodes', () =>
+  fourNodes(async () => {
+    replies = { n1: 502, n2: 502, n3: 502, n4: 502 };
+    assert.equal((await call('/')).status, 503);
+    assert.equal(calls.length, 3);
+  }));
+
+test("a hashed asset only one node's build has is looked for on every node, without spending the budget; after any other failure three nodes at most", () =>
+  fourNodes(async () => {
+    const order = pickOrder(['n1', 'n2', 'n3', 'n4'], '203.0.113.9');
+    replies = Object.fromEntries(order.map((n, i) => [n, i < 3 ? 404 : 200]));
+    const found = await call('/_astro/app.abc.js');
+    assert.equal(await found.text(), order[3]);
+    assert.deepEqual(calls.map((c) => c.node), order);
+    assert.equal(_test.budget.tokens, 10);
+    // A gateway's error first: no longer just another build, so three nodes at most.
+    let n = 0;
+    replies = Object.fromEntries(order.map((node) => [node, () => new Response('', { status: n++ === 0 ? 502 : 404 })]));
+    calls = [];
+    _test.downUntil.clear();
+    assert.equal((await call('/_astro/app.abc.js')).status, 404);
+    assert.equal(calls.length, 3);
+  }));
 
 test('once the retry budget is spent a read goes to one node only, successes refill it, and a stale copy still answers', async () => {
   _test.budget.tokens = 5;

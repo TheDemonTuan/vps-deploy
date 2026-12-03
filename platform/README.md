@@ -25,7 +25,8 @@ flowchart LR
   nodes per read, and each past the first costs a token of the isolate's retry budget (10, spent
   only while more than 5 are left, a fifth of one back per answered read), so a fleet-wide fault
   cannot triple the nodes' load. A hashed asset's 404 (another build) goes to the next node
-  without a token. A failed node (except a 500, or a 503 with `X-Overloaded`: the apps shed
+  without a token, through every node while each failure is such a 404. A node coming back
+  ramps in as below, unless every node does (none to spare). A failed node (except a 500, or a 503 with `X-Overloaded`: the apps shed
   requests past their in-flight cap, `MAX_ACTIVE_REQUESTS`, and such a node is up) goes last for
   30 s. When no further node may be asked, a stale edge copy is served, else the nodes still
   running are waited for; with none of those a

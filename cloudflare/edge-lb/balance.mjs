@@ -30,10 +30,12 @@ export const downUntil = new Map();
 // last; weight 0 is a fallback too (retries only).
 // Slow start: a node back from down (ramp: since when) takes its clients back over SLOW_START_MS,
 // each once its own hash is under the elapsed share; until then it counts as down for that
-// client, so a node alone in its region does not get all its readers at once either.
+// client, so a node alone in its region does not get all its readers at once either. With every
+// node back at once there is none to spare, and a ramp would only send readers far: none.
 const NEAR_KM = 2_000;
 export const SLOW_START_MS = 90_000;
 export function pickOrder(nodes, client, now = Date.now(), down = [], load = {}, where = null, ramp = {}) {
+  if (nodes.every((n) => ramp[n] > 0)) ramp = {};
   const isDown = (n) => downUntil.get(n) > now || down.includes(n) || (ramp[n] > 0 && unit(client + "#" + n) > (now - ramp[n]) / SLOW_START_MS);
   const km = (n) => (where && config.nodes[n].location ? distance(where, config.nodes[n].location) : 0);
   const nearest = Math.min(...nodes.filter((n) => config.nodes[n].weight > 0 && !isDown(n)).map(km));

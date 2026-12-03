@@ -348,10 +348,11 @@ async function route(request, url, site, env, ctx, meta) {
   const usable = (response) => !RETRY_STATUS.has(response.status) && response.status !== 500 && !(immutable && response.status === 404);
   const colo = request.cf?.colo ?? "";
   const running = new Set();
-  let started = 0, refused, last, deadline, timer;
-  // Another node may start: within TRIES, the budget not refused (free: after a hashed asset's 404,
-  // another build, not a fault), and no body (sent once only).
-  const more = (free) => started < Math.min(TRIES, order.length) && (free || !refused) && !request.body;
+  let started = 0, skew = true, refused, last, deadline, timer;
+  // Another node may start: within TRIES, the budget not refused, and no body (sent once only).
+  // free: after a hashed asset's 404 (another build, not a fault), without the budget, and while
+  // every failure so far was one, on through every node (one may have that build).
+  const more = (free) => started < (free && skew ? order.length : Math.min(TRIES, order.length)) && (free || !refused) && !request.body;
   const start = () => {
     const node = order[started++];
     const attempt = { node, controller: new AbortController() };
@@ -401,6 +402,7 @@ async function route(request, url, site, env, ctx, meta) {
       }
     }
     const free = immutable && response?.status === 404 && !outcome.late;
+    skew &&= free;
     if (more(free)) {
       if (free || spend()) {
         if (outcome.late) log({ event: "hedge", node: order[started], colo });
