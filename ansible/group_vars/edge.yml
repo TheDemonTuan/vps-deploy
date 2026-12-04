@@ -111,7 +111,9 @@ balanced_apps: [mc-hub, mc-hub-api]
 # that folder only, through its rclone sidecar <name>-drive (the owner's token in
 # /etc/platform/<name>-drive/rclone.conf); vast: `vast-lunar` rents a Vast.ai GPU desktop and renders
 # Lunar Rewind recordings on it (platform/vast-lunar; its Vast and SSH keys, vast-api-key and
-# vast-ssh-key, next to its .env); prompt: extra system prompt lines (its job, in Vietnamese);
+# vast-ssh-key, next to its .env); mchub: `mchub` fetches the owner's MC Hub packs (beta included) by
+# the site's own release metadata, read-only (MCHUB_KEY in its .env, platform/README.md);
+# prompt: extra system prompt lines (its job, in Vietnamese);
 # mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2);
 # desktop: Bot Screen (the -desktop image, compose.yml.j2): each profile's own Xfce screen with a
 # headed Chromium whose cookie jar persists, watched and taken over in the Webapp (needs `web`) so
