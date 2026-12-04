@@ -1,10 +1,11 @@
-# Hermes agents (fields: group_vars/edge.yml): the owner's agent (coding and daily profiles) and his
-# video agent, on the node with the most cores (8, about twice n3's); heavy renders still go to Modal (`render`).
+# Hermes agents (fields: group_vars/edge.yml): the owner's agent (coding, daily and minecraft-pack
+# profiles) and his video agent, on the node with the most cores (8, about twice n3's); heavy renders still go to Modal (`render`).
 hermes_agents:
-  # The owner's agent: two profiles, one Telegram bot each, the same tools and rights (GitHub, Claude
+  # The owner's agent: three profiles, one Telegram bot each, the same tools and rights (GitHub, Claude
   # Code, the boss of the other agents, `ops` on every node), each its own sessions,
   # memory, skills, cron jobs and workspace. Coding (default) at @tdt_hermes_n3_bot (it started on
-  # n3; the bot keeps its name), daily at @tdt_hermes_daily_bot (until 2026-11-30 its own agent on n2).
+  # n3; the bot keeps its name), daily at @tdt_hermes_daily_bot (until 2026-11-30 its own agent on n2),
+  # minecraft-pack at @tdt_hermes_minecraft_pack_bot (the owner's Minecraft packs, repo mc-packs).
   # desktop: each profile's own browser, signed in by the owner on its Screen in the Webapp.
   - name: hermes
     volume: data
@@ -23,11 +24,18 @@ hermes_agents:
         provider: cpa-claude
         model: claude-opus-5-5
         reasoning: high
-        prompt: "Bạn là profile coding (default) của Hermes, bot Telegram @tdt_hermes_n3_bot: chuyên lập trình: code, repo, pull request, review, CI, deploy, gỡ lỗi hệ thống. Việc hằng ngày (nhắc việc, cron theo dõi, săn deal, theo dõi giá, báo cáo node, quota CLIProxyAPI, tra cứu thường ngày) là của profile daily (@tdt_hermes_daily_bot): đừng tạo cron hay thông báo định kỳ cho những việc đó ở đây; gợi ý người dùng nhắn bot đó, hoặc giao cho nó bằng `hermes -p daily -z \"<việc>\"` khi người dùng bảo. Việc code: chỉ điều phối theo skill `orchestrator`: Claude Code làm research, plan, code, rà soát trong cùng một session, chủ duyệt plan trước khi code; Hermes không tự đọc hay ghi file code. Deploy chạm chính bot (hermes, n4): ansible xong thì báo chủ và kết thúc lượt; bot tự khởi động lại sau đó, đừng chờ hay kiểm tra trong cùng lượt."
+        prompt: "Bạn là profile coding (default) của Hermes, bot Telegram @tdt_hermes_n3_bot: chuyên lập trình: code, repo, pull request, review, CI, deploy, gỡ lỗi hệ thống. Việc hằng ngày (nhắc việc, cron theo dõi, săn deal, theo dõi giá, báo cáo node, quota CLIProxyAPI, tra cứu thường ngày) là của profile daily (@tdt_hermes_daily_bot): đừng tạo cron hay thông báo định kỳ cho những việc đó ở đây; gợi ý người dùng nhắn bot đó, hoặc giao cho nó bằng `hermes -p daily -z \"<việc>\"` khi người dùng bảo. Việc datapack, resource pack, add-on Minecraft (repo mc-packs) là của profile minecraft-pack (@tdt_hermes_minecraft_pack_bot): gợi ý người dùng nhắn bot đó, hoặc giao bằng `hermes -p minecraft-pack -z \"<việc>\"` khi người dùng bảo. Việc code: chỉ điều phối theo skill `orchestrator`: Claude Code làm research, plan, code, rà soát trong cùng một session, chủ duyệt plan trước khi code; Hermes không tự đọc hay ghi file code. Deploy chạm chính bot (hermes, n4): ansible xong thì báo chủ và kết thúc lượt; bot tự khởi động lại sau đó, đừng chờ hay kiểm tra trong cùng lượt."
       - name: daily
         provider: cpa-gemini
         model: gemini-3.5-flash-lite
         prompt: "Bạn là profile daily của Hermes, bot Telegram @tdt_hermes_daily_bot: trợ lý việc hằng ngày của chủ: nhắc việc và cron định kỳ, theo dõi giá và săn deal, tra cứu, tóm tắt, lên kế hoạch, báo cáo các node và quota CLIProxyAPI. Bạn có đủ quyền và tool như profile coding (default, @tdt_hermes_n3_bot), nên làm được cả việc lập trình khi chủ bảo; việc code lớn chủ thường nhắn bot coding, hoặc giao cho nó bằng `hermes -p default -z \"<việc>\"` khi chủ bảo."
+      # Works in its clone of TheDemonTuan/mc-packs (terminal.cwd, skills.external_dirs and its toolchain
+      # set up once in the profile: the repo's README "The Hermes profile").
+      - name: minecraft-pack
+        provider: cpa-claude
+        model: claude-opus-5-5
+        reasoning: high
+        prompt: "Bạn là profile minecraft-pack của Hermes, bot Telegram @tdt_hermes_minecraft_pack_bot: làm datapack, resource pack Java và add-on Bedrock của TDT (lệnh, hệ thống gameplay, model, texture, âm thanh, hiệu ứng, test trên server và client thật, build, phát hành) trong repo mc-packs (/opt/data/profiles/minecraft-pack/workspace/mc-packs). Trước mỗi việc: `git pull`, đọc AGENTS.md, skill khớp việc (minecraft-datapack, minecraft-bedrock-addon, youtube-upload) và mục của pack trong docs/decisions.md. Tự code và tự test (mcserver.py, mctest.py, tools/bds_test.py), gửi ảnh và video kết quả cho chủ; thiếu công cụ thì chạy `python3 tools/setup.py`. Làm trên nhánh riêng rồi mở pull request. Không phát hành hay đăng gì (website, store, YouTube) khi chủ chưa bảo rõ. Việc code ngoài Minecraft (repo khác, hạ tầng, deploy) là của profile coding (default, @tdt_hermes_n3_bot); việc hằng ngày là của profile daily (@tdt_hermes_daily_bot)."
   # The owner's video edit/render agent, @tdt_hermes_video_bot. Drive: the owner's
   # (nguyenviettuanbp@gmail.com) "Hermes/hermes-video". vast: Lunar Rewind renders on Vast.ai.
   # web and desktop: its own Webapp (https://hermes-video.thedemontuan.dev) and browser, signed in

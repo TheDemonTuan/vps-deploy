@@ -183,7 +183,8 @@ unauthorized_dm_behavior: ignore
 # minutes, never the rest of /opt/data (state, memory, auth): a prompt injection cannot send them.
 gateway:
   strict: true
-  media_delivery_allow_dirs: [/opt/data/workspace]
+{# Each profile's own workspace too (host_vars `profiles`). #}
+  media_delivery_allow_dirs: [/opt/data/workspace{% for p in agent.profiles | default([]) if p.name != 'default' %}, /opt/data/profiles/{{ p.name }}/workspace{% endfor %}]
 # The image is pinned (compose.yml.j2): no update checks.
 updates:
   check: false
