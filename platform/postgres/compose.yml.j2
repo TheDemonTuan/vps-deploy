@@ -12,7 +12,7 @@ x-logging: &logging
     max-file: "3"
 services:
   etcd:
-    image: gcr.io/etcd-development/etcd:v3.6.17@sha256:f84fa13db51b1458a5a51d7eb3fa303c179dd28f5d337935418a5bae4a305e5f
+    image: gcr.io/etcd-development/etcd:v3.7.4@sha256:47d217be8ec4ca943954b5f4bf8029ee9bc0ffb05fbe2a44d579a1f640e03ed4
     container_name: etcd
     restart: unless-stopped
     network_mode: host
