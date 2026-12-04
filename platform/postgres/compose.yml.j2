@@ -49,8 +49,11 @@ services:
 {% if inventory_hostname in postgres_nodes %}
   postgres:
     build: .
-    # Built here from ./Dockerfile; a new tag (its versions) builds the next one.
-    image: platform-postgres:17.12-patroni4.1.5-3
+    # Built here from ./Dockerfile and tagged with its versions (PostgreSQL major.minor, Patroni without
+    # its pgdg suffix), so a Dockerfile with new versions builds the next image; one it does not
+    # recognise fails the render.
+{% set dockerfile = lookup('ansible.builtin.file', platform_src ~ '/postgres/Dockerfile') %}
+    image: platform-postgres:{{ dockerfile | regex_findall('^FROM postgres:([0-9]+[.][0-9]+)', multiline=True) | first }}-patroni{{ dockerfile | regex_findall('^ARG PATRONI_VERSION=(.+?)[.]pgdg', multiline=True) | first }}
     container_name: postgres
     restart: unless-stopped
     network_mode: host

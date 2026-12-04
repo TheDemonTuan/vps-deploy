@@ -98,7 +98,7 @@
   notify: Reload crowdsec
 
 # auditd: cscli setup's collection, with no acquisition left. whitelists (127/8, 10/8, 172.16/12,
-# 192.168/16): what keeps an internal address (the connector 172.31.250.2 among them) from a ban.
+# 192.168/16): what keeps an internal address (the connectors 172.31.250.2 and .3 among them) from a ban.
 - name: Hub items alike on every node (no auditd; the private-address whitelist everywhere)
   ansible.builtin.shell: |
     set -euo pipefail
@@ -344,6 +344,9 @@
     NODE: "{{ edge_id }}"
   register: crowdsec_lapi_move
   changed_when: crowdsec_lapi_move.stdout != ''
+  # A new node's agent cannot log in before its registration below; the tunnel is up (next task),
+  # and lapi.sh, its state unwritten, starts the registered agent on its next run (platform-lapi.timer).
+  failed_when: crowdsec_lapi_move.rc != 0 and 'Job for crowdsec.service failed' not in crowdsec_lapi_move.stderr
 
 - name: Wait for the LAPI (here, or through the tunnel)
   ansible.builtin.uri:

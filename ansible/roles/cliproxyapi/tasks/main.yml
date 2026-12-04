@@ -307,10 +307,12 @@
     mode: "0644"
 
 # Recreated when its service changed (image, compose.yml): the old container stops before the new
-# one starts. --wait: until /healthz answers.
+# one starts. --wait: until /healthz answers, once Home took the node (about 2 min after a restart).
+# One node at a time: the others serve meanwhile (edge-lb holds a request at most 2 min).
 - name: CLIProxyAPI container
   when: not ansible_check_mode
-  ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
+  throttle: 1
+  ansible.builtin.command: docker compose up -d --wait --wait-timeout 300
   args:
     chdir: /opt/platform/cliproxyapi
   register: cliproxyapi_up

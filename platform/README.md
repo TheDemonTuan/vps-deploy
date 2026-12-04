@@ -5,7 +5,7 @@ else stays on its registry `host`. Only Cloudflare sits in between:
 
 ```mermaid
 flowchart LR
-  C[Client] --> W[Worker edge-lb<br/>route host/*]
+  C[Client] --> W[Worker edge-lb<br/>route host/*<br/>edge-lb-cpa: CLIProxyAPI]
   W -- "resolveOverride n1-origin" --> T1[Tunnel A] --> N1[n1 Traefik<br/>primary]
   W -- "resolveOverride n2-origin" --> T2[Tunnel B] --> N2[n2 Traefik<br/>replica]
   W -- "/media/*.jpg" --> R2M[(R2 mc-hub-media)]
@@ -19,16 +19,35 @@ flowchart LR
   reads go to a node chosen by weighted rendezvous hashing of the client IP
   (`hosts/<node>.yml` `edge.weight`; lower on a node that also runs unbalanced services), so a
   client always lands on the same node and nodes share clients by weight. A 5xx (a read's 500
-  too; a node that does not route the site yet answers 503, `edge/dynamic/zz-unrouted.yml`), a
-  connect failure or no response headers within 1 s is retried once on the next node and
-  (except a 500, or a 503 with `X-Overloaded`: the apps shed requests past their in-flight cap,
-  `MAX_ACTIVE_REQUESTS`, and such a node is up) marks the failed node last for 30 s. When every node failed, a stale edge copy
-  is served, else the first node that only ran out of time is waited for. A `primary_paths` read waits for the
+  too; a node that does not route the site yet answers 503, `edge/dynamic/zz-unrouted.yml`) or a
+  connect failure moves a read to the next node at once, and a node without response headers
+  within 1 s is raced by the next one (the first answer wins, the other is aborted): at most 3
+  nodes per read, and each past the first costs a token of the isolate's retry budget (10, spent
+  only while more than 5 are left, a fifth of one back per answered read), so a fleet-wide fault
+  cannot triple the nodes' load. A hashed asset's 404 (another build) goes to the next node
+  without a token, through every node while each failure is such a 404. A node coming back
+  ramps in as below, unless every node does (none to spare). A failed node (except a 500, or a 503 with `X-Overloaded`: the apps shed
+  requests past their in-flight cap, `MAX_ACTIVE_REQUESTS`, and such a node is up) goes last for
+  30 s. When no further node may be asked, a stale edge copy is served, else the nodes still
+  running are waited for; with none of those a
+  clean 503 with `Retry-After: 30` (JSON `UNAVAILABLE` on `api.` and `/api/`, a short page
+  otherwise) replaces a gateway's error page or Cloudflare's own; the app's own answers (JSON, a
+  500, an overloaded node's shed) pass. A `primary_paths` read waits for the
   writer instead (a replica refuses `/api/dl`, and a download's headers wait while a file the
-  writer lacks comes from R2). The cron's checks (every minute) put a
-  node last for everyone while its last check failed, and a replica whose follower has not
-  confirmed for 3 minutes that it is current (`peer.sh` sends `synced` with each renewal) while
-  the writer renews; down nodes still serve when nothing else does. A node whose `/healthz`
+  writer lacks comes from R2). Health checks have four voters: the cron (every minute, wherever
+  Cloudflare runs it) and three vantages, `Lease` objects created in apac, enam and weur
+  (`vantage:<region>`, every 30 s from their location; the cron restarts one whose alarm
+  stopped). Each probes every node's `/healthz` through its pinned route (`X-Edge-Pin`, no
+  cache; an attempt without an answer in 10 s is repeated at once) and reports with the location
+  the probe left from (`X-Edge-Colo`). A node goes last for everyone once more than half of the
+  voters that reported in the last 90 s saw it fail twice in a row, and comes back after two good
+  rounds from more than half (one location's stalled path to a tunnel moves nothing: EWR
+  2026-11-26, BOM 2026-12-03); with no check from anyone for 3 minutes no mark counts. A node
+  back from down, or from weight 0, takes its readers back over 90 s (slow start: each client
+  returns once its own hash falls under the elapsed share, and stays; the lease answers `ramp`). A
+  replica whose follower has not
+  confirmed for 3 minutes that it is current (`peer.sh` sends `synced` with each renewal) is read
+  last while the writer renews; down nodes still serve when nothing else does. A node whose `/healthz`
   reports `busy` (the larger of host load per CPU and in-flight requests over the cap) above 0.9
   on average gets a quarter less weight per check, down to a quarter of it, and back an eighth
   per check below 0.6 (only its own clients move; Telegram when it starts and ends). A `/healthz`
@@ -60,16 +79,23 @@ flowchart LR
   - `immutable_paths` (`/_astro/`): served by the edge cache; a miss that a node answers 404
     (a deploy reaches the nodes one after another) is tried on the next node, and only 2xx
     is cached.
-  - Cron every minute: `/healthz` of every site on every node, and whether the writer renewed
-    the lease in the last 3 minutes; Telegram (Worker secrets `TELEGRAM_TOKEN`,
-    `TELEGRAM_CHAT_ID`) after two failures in a row and on recovery, on a promotion, and when the
-    writer is down but no replica may take over by itself (Failover).
+  - Health checks (the voters above): `/healthz` of every site on every node, and whether the
+    writer renewed the lease in the last 3 minutes; Telegram (Worker secrets `TELEGRAM_TOKEN`,
+    `TELEGRAM_CHAT_ID`) when the voters mark a check down (naming the voters and locations that
+    saw it, and those that did not) and on recovery, when a voter has been silent for 3 minutes,
+    on a promotion, and when the writer is down but no replica may take over by itself
+    (Failover). Every lease answer carries `checked` (the last check from any voter), `watch`
+    and `vantages` (each voter's last report, location and time to headers per node:
+    `sudo jq .vantages /var/lib/platform-peer/lease` on any node). Workers Logs of edge-lb
+    (Workers & Pages → edge-lb → Logs, 7 days) hold one JSON line per failed probe (`check`), mark
+    (`down`, `up`), silent voter (`voter`), `failover` and clean 503 (`unavailable`); no
+    request logs (they could hold a renewal's key).
   - `WRITE_LIMIT` (Workers rate limit, every site): a reader address gets 60 writes a minute per
     Cloudflare location, then 429 `RATE_LIMITED` with `Retry-After: 60` from the edge (readers
     peaked at 28). Node addresses are not limited; the API's per-endpoint throttles stay the
     real limits. Approximate, and addresses behind one carrier NAT share it.
   - Workers Analytics Engine dataset `edge_lb`, a point per request: node, method, outcome
-    (origin, hit, stale, queued, unavailable, bucket, limited), status, milliseconds.
+    (origin, hit, stale, queued, unavailable, bucket, limited, pinned: a probe), status, milliseconds.
     `edge_lb.py --operation stats` sums the last hour (token: Account Analytics Read).
 - **Edge WAF & Rulesets** (`cloudflare/tofu/rulesets.tf`, OpenTofu; Free plan: 5 custom rules and
   1 rate limiting rule per zone, no regex): what an origin refuses anyway stops at Cloudflare,
@@ -114,6 +140,17 @@ flowchart LR
   to R2; a node missing a file fetches it from R2.
 - **SSR** stays on the node: mc-hub calls `http://edge-traefik:8082` (entrypoint `internal`,
   router `mc-hub-api-internal`).
+- **Tunnel connectors**: each node runs two replicas of its tunnel (`platform/edge/compose.yml.j2`,
+  one token): `edge-cloudflared` (172.31.250.2, protocol `auto`) and `edge-cloudflared-b`
+  (172.31.250.3, HTTP/2 over TCP). Cloudflare spreads the node's requests over both; a connector
+  that crashes, hangs, is OOM-killed or loses its QUIC leaves the other. Both sit on the same node,
+  so a stalled Cloudflare path to it stays the edge checks' business. Every list that trusts the
+  connector names `172.31.250.2/31`: Traefik's `tunnel-only` and `trustedIPs`, the bouncer's
+  `forwardedHeadersTrustedIPs`, the CrowdSec parser `00-cloudflare-source.yaml` (without it a
+  connector's requests are whitelisted, never banned) and CLIProxyAPI's `trusted-proxies`
+  (`tests/test_tunnel_connectors.py`). Metrics on `127.0.0.1:18083` and `:18084`. Removing B:
+  drop the service and re-run `--tags edge`; the role's `docker compose up -d --remove-orphans`
+  removes its container (left behind a narrower allowlist, it would answer 403).
 - **Per-node limits**: Traefik rate limits run per node; with client affinity a visitor's
   requests (except writes, which go to the primary) are seen by one node. `peer/`
   (`platform-peer.timer`, every minute) renews the node's lease first (Telegram after two failed
@@ -127,7 +164,10 @@ flowchart LR
   followed the PostgreSQL leader alerts only after 5 minutes. The same problem from
   every follower points at the node they follow. Every node also checks that its CrowdSec AppSec
   accepts Traefik's bouncer key (a 401 there lets every request through uninspected; metric
-  `platform_appsec_ok`), and the database nodes check PostgreSQL (below). The edge's messages use
+  `platform_appsec_ok`), and the database nodes check PostgreSQL (below). The node the lease names
+  in `watch` (the lowest id that renewed in the last 3 minutes) alerts when the edge's own health
+  checks have not reported for 3 minutes (`checked`); the alert clears when it reports again or
+  another node watches. An older Worker sends neither field and nothing is checked. The edge's messages use
   the same marks (🔴 problem, ✅ resolved, 🔁 writer moved, 🆘 needs a person).
   `bash platform/peer/peer.test.sh` exercises the checks and alerts without any node.
 - **One CrowdSec LAPI**, on the PostgreSQL leader (its database is `crowdsec` there, below).
@@ -159,22 +199,82 @@ flowchart LR
 
 ## Change weights, rules or nodes
 
-Edit `hosts/*.yml` / `registry/*.yml`, then:
+Edit `hosts/*.yml` / `registry/*.yml`, then
+`python3 cloudflare/edge_lb.py --operation render` (rewrites `edge-lb/config.mjs`; commit it).
+Drain a node with `weight: 0` (it still takes retries and pinned probes).
 
-```sh
-python3 cloudflare/edge_lb.py --operation render   # rewrites edge-lb/config.mjs; commit it
-CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… python3 cloudflare/edge_lb.py --operation survey
-CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… python3 cloudflare/edge_lb.py --operation apply
-```
+Three Workers, each with its own hosts, so a change to one leaves the others alone:
 
-`apply` creates the queue, uploads the Worker with its bindings (R2, Durable Object, queue,
-Analytics Engine; secrets are kept), its queue consumer and cron, and only then sets the routes
-(fail-open, Workers Paid); DNS and tunnels are OpenTofu's (`cloudflare/tofu`). Token: Workers
-Scripts Edit, Workers Routes Edit, Queues Edit, Zone Read. Worker secrets, once: `NODE_KEY` (also each node's `/etc/platform/edge-node-key`),
-`REPLAY_KEY` (also `edge-replay-key` in each node's mc-hub-api volume, owner 1000, 0600: a
-runtime.env key would change the containers' environment, which a release upgrade refuses),
-`TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` (`PUT .../workers/scripts/edge-lb/secrets`). Drain a node
-with `weight: 0` (it still takes retries and pinned probes).
+| Worker | Hosts (routes) | Entry, with | Durable Objects, cron, secrets |
+|---|---|---|---|
+| `edge-lb` | `thedemontuan.dev/*`, `api.thedemontuan.dev/*`, `live.thedemontuan.dev/ingest/*` | `index.mjs`, `feed.mjs` | `Lease` (also the vantages, no class of their own), queue, cron, Workers Logs; `NODE_KEY`, `REPLAY_KEY`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` |
+| `edge-lb-cpa` | `cpa.thedemontuan.dev/*`, `cpa-api.thedemontuan.dev/*` | `cpa.mjs` | none |
+| `edge-lb-live` | `live.thedemontuan.dev/*` | `live.mjs`, `live.html` | `Live`, cron; `LIVE_ANALYTICS_TOKEN` |
+
+Shared modules go out with every Worker that imports them: `balance.mjs` (node choice: edge-lb,
+edge-lb-cpa), `clean.mjs` (map events: edge-lb, edge-lb-live), `version.mjs` (all three). Each
+Worker gets a `config.mjs` with only its hosts (the committed one has all). The more specific
+route wins, so CrowdSec's alerts reach edge-lb, which holds `NODE_KEY` to check their key
+(`sha256("live:" + NODE_KEY)`) and hands them to `Live` through its binding (`script_name`
+edge-lb-live).
+
+Production changes go through the workflow `.github/workflows/edge-lb.yml` (`CLOUDFLARE_API_TOKEN`
+in the `production` environment; Workers Scripts Edit, Workers Routes Edit, Queues Edit, Zone Read
+on every zone):
+
+- **Pull request**: edge-lb's own tests (`test_edge_lb.py`, `test_edge_lb.mjs`, `test_live.mjs`),
+  `config.mjs` equals its rendering, and `--operation plan`: which Workers the change uploads (each
+  Worker's digest at the base and the head; no Cloudflare access).
+- **Push to main**: `--operation apply --steady`. A Worker whose contents changed goes out as a
+  version at 0% beside the serving one, is checked on its real hosts through
+  `Cloudflare-Workers-Version-Overrides` (each answer must carry that version in `X-Edge-Version`
+  and the expected status: `SMOKE` in `edge_lb.py`), then takes all traffic; a failed check leaves
+  the old version serving. A Worker that did not change is not uploaded (its `DEPLOY_DIGEST`
+  binding matches). Anything a rollout does (a new Worker, a route, a secret, a Durable Object
+  migration, a cron, the queue) fails the job instead (`EDGE_NEEDS_ROLLOUT`, which names the
+  dispatch to run next). edge-lb's Workers Logs (`OBSERVABILITY`, a script setting outside any
+  version) are set by any apply: they move no traffic.
+- **By hand** (Actions → edge-lb → Run workflow, from main; `gh workflow run edge-lb.yml --ref main
+  -f operation=… -f worker=…`):
+  - `survey`;
+  - `apply` with a `worker`: that Worker and its hosts. Routes move to it, and only after their
+    check does the Worker that gave them up change; it refuses to deliver a Worker that still
+    serves hosts another Worker should take. `force=true` delivers that Worker unchanged;
+    `direct=true`, only if Cloudflare refuses the 0% stage (`EDGE_SMOKE_DEPLOYMENT_REFUSED` names this
+    dispatch): all traffic to the new version at once, then checked, the previous version back at
+    once if the check fails;
+  - `rollback` with a `worker` (and a `version`, by default the one it served before): all its
+    traffic back at once, then its hosts checked by status. Then revert the change on main, or the
+    next push delivers it again;
+  - `unroute` with `worker` edge-lb-cpa or edge-lb-live: that Worker's hosts back on edge-lb, then
+    checked by status (a failed check puts them back). Only while edge-lb serves its version from
+    before the split (bindings with `LIVE_ZONES`, without `DEPLOY_DIGEST`), the only one that still
+    serves those hosts; otherwise refused: `rollback` edge-lb to that version first. A push or
+    `apply` moves them again, so fix the Worker before.
+- **Hourly**: `survey --strict` in `production` without a deployment record; fails on any drift
+  (an upload due, a route, a secret, a cron).
+
+First rollout of the split (each step a Run workflow on main, after its check passes):
+
+| Step | Inputs | Expect | If it goes wrong |
+|---|---|---|---|
+| R0 | `operation=survey` | uploads edge-lb-cpa, edge-lb-live, edge-lb; 4 route changes; LIVE_ANALYTICS_TOKEN missing on edge-lb-live | nothing changed |
+| R1 | `operation=apply worker=edge-lb-cpa` | edge-lb-cpa created, `cpa.`/`cpa-api.` routes moved, check passed; R0 again no longer lists edge-lb-cpa | a failed check puts the routes back by itself; later: `operation=unroute worker=edge-lb-cpa` |
+| R1b | `operation=apply worker=edge-lb-cpa force=true`, then `operation=rollback worker=edge-lb-cpa`, then `operation=apply worker=edge-lb-cpa` | the Versions path (0%, check, 100%) and a rollback work on the least critical Worker | refused 0%: `SMOKE_PERCENT = 0.01` |
+| R2 | `operation=apply worker=edge-lb-live`; set LIVE_ANALYTICS_TOKEN on edge-lb-live in the dashboard; the same again | first run stops at `EDGE_SECRETS_MISSING`; second: `live.…/ingest/*` to edge-lb, `live.…/*` to edge-lb-live, checks passed (edge-lb's 403 on the ingest proves the specific route wins) | a failed check puts the routes back by itself; later: `operation=unroute worker=edge-lb-live` |
+| R3 | `operation=apply worker=edge-lb` | a version at 0%, checked on `/`, `/api/posts`, `api.…/healthz`, the ingest; then 100% | a failed check keeps the old one; `EDGE_SMOKE_DEPLOYMENT_REFUSED`: `operation=apply worker=edge-lb direct=true`; later: `operation=rollback worker=edge-lb` |
+| R4 | `operation=apply`, then `operation=survey` | nothing written, `uploads` and `route_changes` empty | |
+
+`apply` writes nothing just to test its token: a missing permission fails at the first write that
+needs it, and every flow writes first what moves no traffic (a new version or a new Worker). It
+gives no new version to a Worker that lacks a secret, and moves no route to one: set them in the
+dashboard and run again. A new Worker or a Durable Object migration goes out whole (the Versions API takes no
+migration), so it gets no check before traffic. Workers secrets, once: `NODE_KEY` (also each
+node's `/etc/platform/edge-node-key`), `REPLAY_KEY` (also `edge-replay-key` in each node's
+mc-hub-api volume, owner 1000, 0600: a runtime.env key would change the containers' environment,
+which a release upgrade refuses), `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` on edge-lb;
+`LIVE_ANALYTICS_TOKEN` on edge-lb-live. Emergency: deleting a host's route lets its DNS record
+(the primary node's tunnel) serve it without a Worker.
 
 ## Balance another app
 
@@ -183,6 +283,73 @@ with `weight: 0` (it still takes retries and pinned probes).
    mc-hub-api), files in R2; anything else in memory or on disk is per node.
 3. Add `replica_hosts` and `balance` to `registry/<app>.yml`, render, release, install the app
    on the new hosts (below), point its caller workflow at every host (`host` first), apply.
+
+## Remove an app's route from one node
+
+The node stops serving the app; the app stays (containers, state, data, enrollment) and its route
+comes back from its state. `tests/integration/platform-smoke.sh` (`ONBOARD_ROUTE_REMOVAL_OK`) runs
+the `route` function below unchanged, and `tests/test_new_app.py` its refusals. A balanced app first
+leaves that node at the edge ("Change weights, rules or nodes"), or the edge keeps sending it
+readers. Pause the app's caller workflow: until the route is back, `deployctl status --strict` fails
+on the node and its deploys there are refused.
+
+As root on the node, with `APP` and `R` (`platform_ref` in `/etc/vps-deploy/apps/$APP/host.json`)
+set, define `route`. Under the app's operation lock and the shared route lock (the locks every deploy
+takes) it refuses while an operation or a drain is pending, renders the route from the app's state
+with its installed release's adapter, and removes the live route only if it is exactly that render:
+anything else means someone else changed it, so stop and find out who. `restore` writes that render
+only where no route exists:
+
+```sh
+route() {  # remove | restore
+  flock -x "/run/lock/vps-deploy/$APP@operation.lock" flock -x /run/lock/vps-deploy/traefik.lock \
+    python3 - "$APP" "$1" <<'PY'
+import json, os, subprocess, sys, tempfile
+app, action = sys.argv[1:]
+state = json.load(open('/var/lib/vps-deploy/apps/' + app + '/state.json'))
+host = json.load(open('/etc/vps-deploy/apps/' + app + '/host.json'))
+if state['operation'] is not None or state['draining'] is not None:
+    sys.exit('refused: an operation or a drain is pending; let the engine finish it')
+adapter = '/opt/vps-deploy/releases/' + host['platform_ref'] + '/apps/' + app + '/adapter.sh'
+render = subprocess.run(['bash', adapter, state['active']['slot'], state['generation'], host['dashboard_host'],
+                         host['dashboard_alias_host'], host['api_host']], check=True, stdout=subprocess.PIPE).stdout
+path = os.path.join(host['dynamic_dir'], host['route_name'])
+if action == 'remove':
+    with open(path, 'rb') as live:
+        if live.read() != render:
+            sys.exit('refused: ' + path + ' is not the route its state renders')
+    os.unlink(path)
+elif action == 'restore':
+    fd, temporary = tempfile.mkstemp(prefix='.vps-deploy-', suffix='.tmp', dir=host['dynamic_dir'])
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(render)
+        os.link(temporary, path)  # whole, and never over an existing route
+    finally:
+        os.unlink(temporary)
+else:
+    sys.exit('usage: route remove|restore')
+print(action, path)
+PY
+}
+```
+
+Take it off (only from a healthy app):
+
+```sh
+"/opt/vps-deploy/releases/$R/bin/deployctl" status --app "$APP" --strict   # "healthy": true, else stop
+systemctl stop "vps-deploy-drain@$APP.timer"
+route remove
+```
+
+Put it back, from the app's state, never from a copy of the old file:
+
+```sh
+route restore
+"/opt/vps-deploy/releases/$R/bin/deployctl" status --app "$APP" --strict   # "healthy": true
+systemctl is-enabled --quiet "vps-deploy-drain@$APP.timer" && systemctl start "vps-deploy-drain@$APP.timer"
+```
 
 ## Add a node
 
@@ -217,6 +384,14 @@ the nodes' `opc` keys); CI only lints it.
    No IPv6 on a node (n5's came with one: `nmcli con mod "System eth0" ipv6.method disabled`):
    the fleet knows nodes by their IPv4 (`ssh.address` in the WAF's lease rule, the Worker, the R2
    token filters), and curl preferred IPv6, so the edge refused n5's lease renewals (403).
+   An image upgraded in place (n6, HostDZire's "Alma 10": AlmaLinux 9 through ELevate, VMware,
+   SELinux permissive): the same root-password steps, then `rpm -e` the leapp/elevate packages
+   together (dnf refuses their dependency loop), `dnf remove` the el9 kernels, `/.autorelabel` and a
+   reboot before `SELINUX=enforcing`. Its resolvers (4.2.2.4, 8.8.4.4) timed out on about 1 lookup in
+   70, enough to fail a deploy's single public probe (`PUBLIC_HEALTH`, curl gives DNS 2 s): the
+   fleet's (`nmcli con mod ens160 ipv4.dns "1.1.1.1 8.8.8.8 9.9.9.9"`), the image's leftover
+   profiles (`ens32`, `System ens32`, a second `ens160`) deleted, and a reboot so the containers'
+   DNS follows.
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
@@ -256,9 +431,9 @@ the nodes' `opc` keys); CI only lints it.
    image and `NODE_ROLE=replica`, publish the adapter-rendered route (slot `blue`, a new
    generation). Installer `--check`, then apply, with `--host <host>` and the same deploy public
    key (`install/README.md`); `restorecon -R` the release.
-6. `cloudflare/edge_lb.py --operation apply` with the new node's weight at 0 first (pinned probes
-   only), then `deployctl adopt --app <app>` on the node,
-   `systemctl enable --now vps-deploy-drain@<app>.timer`, and apply again with the real weight.
+6. Render and push the new node with its weight at 0 first (pinned probes only; the edge-lb
+   workflow delivers the Workers whose `config.mjs` changed), then `deployctl adopt --app <app>` on
+   the node, `systemctl enable --now vps-deploy-drain@<app>.timer`, and push again with the real weight.
    Add the host to the app's caller workflow (after the primary host).
 
 The monitoring hub (`monitor_hub: true`, n2) keeps its own `/etc/platform/monitor.env` (below);
@@ -279,12 +454,15 @@ no second password), dashboard **Fleet**:
 - **Nodes**: CPU, memory, disk, network, load, which scrape targets are up.
 - **Containers**: memory and CPU per container (cAdvisor).
 - **Traefik**: requests, 5xx and p95 per service on each node: what actually reached the node.
+- **Tunnels**: each connector's connections to Cloudflare (4 when healthy; `instance` 18083 is
+  `edge-cloudflared`, 18084 `edge-cloudflared-b`) and the origin requests that failed per node.
 
 How it fits together (`platform/monitor/compose.yml`):
 
-- Every node runs the `agent` profile: node-exporter, cAdvisor and vmagent, which scrapes them
-  and Traefik every 30 s, labels everything `node=<NODE>` and pushes it to the hub, buffering up
-  to 1 GB on disk while the hub is unreachable.
+- Every node runs the `agent` profile: node-exporter, cAdvisor and vmagent, which scrapes them,
+  Traefik and both tunnel connectors every 30 s, labels everything `node=<NODE>` and pushes it to
+  the hub, buffering up to 1 GB on disk while the hub is unreachable. `ansible/` restarts vmagent
+  when `platform/monitor/` changes (its one-file config mount keeps the old file otherwise).
 - The hub (n2; n1 runs everything unbalanced) also runs `hub`: VictoriaMetrics (90 days),
   VictoriaLogs and Grafana. Its own vmagent writes to
   `127.0.0.1:8428`; the others push to `metrics.thedemontuan.dev` (n2's tunnel, Access app
@@ -334,7 +512,9 @@ UptimeFlare checks Grafana's `/api/health`) and logs in Grafana (no VictoriaLogs
 
 <https://live.thedemontuan.dev>: readers arriving on the site and attacks being blocked, on a flat
 map or a globe (Canvas 2D, no WebGL; `FX LOW` or a slow first second turns off glow and caps 30 fps).
-Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live.mjs`, SQLite, 24 h):
+Sources, all into the `Live` Durable Object of the Worker edge-lb-live (`cloudflare/edge-lb/live.mjs`,
+SQLite, 24 h; created fresh when the map left edge-lb, whose empty `Live` class only keeps its old
+namespace valid):
 
 - **Page views**: every document GET the Worker answers with 2xx or 304 on a balanced site (not a
   redirect, `/api/`, the writer's paths or a signed-in admin), with `request.cf`'s city, coordinates
@@ -345,11 +525,12 @@ Sources, all into the `Live` Durable Object of edge-lb (`cloudflare/edge-lb/live
   hover without a click counts too.
 - **CrowdSec**: the LAPI's profiles notify `http_livemap` on every ban (ssh-bf, http-*, …) and
   every AppSec block (`platform/crowdsec/http_livemap.yaml.j2`, geo from CrowdSec's GeoIP). It
-  posts to `/ingest/crowdsec` from a node's own address with `sha256("live:" + NODE_KEY)`.
+  posts to `/ingest/crowdsec` from a node's own address with `sha256("live:" + NODE_KEY)`; the
+  route `live.thedemontuan.dev/ingest/*` is edge-lb's, which checks the key (`feed.mjs`).
 - **Cloudflare WAF** blocks (`Edge IP bans`, probe paths, rate limit, managed rules; challenges are
   not blocks) and requests per minute on every host: GraphQL each cron minute, the last 5 minutes
   (they arrive about a minute late), each ray once, each event weighted by its sample interval.
-  Needs the Worker secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on every zone,
+  Needs edge-lb-live's secret `LIVE_ANALYTICS_TOKEN` (Zone → Analytics → Read on every zone,
   `LIVE_ZONES`); without it those two stay empty.
 
 Pages get a snapshot (totals, top lists, the last 120 events) and then the events every 250 ms over
@@ -361,7 +542,8 @@ An edge-cache view flies a short hop (it never left Cloudflare). `/` is public: 
 network or user agent, coordinates to 0.1°, attacker addresses as their /24 (/48). `/full/` is the
 Access app "Live Map (full)" (owner email) and shows everything; the Worker also checks its JWT
 (`LIVE` in `cloudflare/edge_lb.py`, the AUD from `tofu output live_full_aud`). Changes go out with
-`edge_lb.py --operation apply`; the CrowdSec side with `ansible-playbook site.yml --tags crowdsec`.
+the edge-lb workflow ("Change weights, rules or nodes"): a change to `live.mjs` or `live.html`
+uploads edge-lb-live alone; the CrowdSec side with `ansible-playbook site.yml --tags crowdsec`.
 
 ## Hermes agents (n3, n4)
 
@@ -389,9 +571,7 @@ picks the level for the chat, `/reasoning <level> --global` for the agent (CLIPr
 writes the coding profile's default once into its own `config.yaml` (a managed value would win over
 `--global`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
 (the managed scope pins no model for an agent with profiles). Gemini Flash-Lite runs at `high`
-(`agent.reasoning_overrides`) unless a chat picks another. OpenCode takes the levels as ids of their
-own (`cc/claude-opus-5-5-high`, … `-low`/`-high`/`-xhigh`/`-max`, the bare id `medium`;
-`agy/gemini-3.5-flash-lite-low`, `-medium`, the bare id `high`), Claude Code as `--effort` (default `high`). A bot ignores everyone not
+(`agent.reasoning_overrides`) unless a chat picks another. Claude Code takes the level as `--effort` (default `high`). A bot ignores everyone not
 in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
@@ -406,12 +586,14 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   shared). `hermes -p daily …` (or `-p default`) works in the other one: `hermes -p daily -z
   "<task>"` hands it a task, `hermes -p daily cron list` lists its jobs. A new profile in host_vars
   is created by the role (`hermes profile create`, with Hermes' bundled skills).
-- Web (`web:` in `hermes_agents`, only `hermes`): the Webapp (Hermes' Desktop workspace in a
-  browser: chats, sessions, files, models, skills, cron) at `https://hermes.thedemontuan.dev`.
+- Web (`web:` in `hermes_agents`, `hermes` and `hermes-video`): the Webapp (Hermes' Desktop
+  workspace in a browser: chats, sessions, files, models, skills, cron, the Screen) at
+  `https://hermes.thedemontuan.dev` and `https://hermes-video.thedemontuan.dev`.
   Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
   Web: owner email"), the n4 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
-  `dynamic/hermes.yml`) on the internal network `hermes-web` that only Traefik and the agent join,
-  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
+  `dynamic/hermes.yml`) on the internal network `<agent>-web` that only Traefik and the agent join,
+  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner, the
+  same for both). The
   agent's own network keeps its default route and the egress guard. When a Webapp session waits
   for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
   (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted in
@@ -422,6 +604,18 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Webapp session there). On that bridge only Traefik may open a connection, to the Webapp (port
   9120; `table bridge hermes_web_guard` in the egress guard): the agent cannot reach Traefik's
   metrics or internal entry points.
+- Bot Screen (`desktop: true` in `hermes_agents`, `hermes` and `hermes-video`, which needs `web`): the agent runs the `-desktop`
+  image (same release, plus TigerVNC, Xfce and a distro Chromium) and each profile gets its own
+  Xfce screen with a headed Chromium (`browser`, `bot_desktop` in `config.yaml.j2`). The screen
+  starts on the profile's first browser use and stops after 30 idle minutes; Xvnc listens on a
+  0600 Unix socket only, streamed through the Webapp. To sign the bot in to a site: Webapp → the
+  profile's **Screen** → **Take over** → the dock's **Browser** → sign in (2FA, CAPTCHA) → **Hand
+  back**. The agent's `browser_exec` then uses that profile's cookie jar
+  (`<HERMES_HOME>/bot-desktop/browser-profile`, so `/opt/data/…` for coding and
+  `/opt/data/profiles/daily/…` for daily; never in `hermes backup`) until the site expires the
+  login. While the owner holds control the bot's browser tools answer `human_has_control`;
+  `hermes [-p daily] computer-use screen status|stop --force` in the container shows or frees it.
+  `computer_use` (driving the whole desktop) stays off.
 - Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
   (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
   or ❌ (`telegram.reactions`), and compaction is announced (`compression.progress_notices`).
@@ -470,7 +664,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `restrict`, `command=` and `from=` as for `hermes-boss`) runs `/usr/local/sbin/hermes-ops`
   (`hermes-ops.py`) as root through sudo (`/etc/sudoers.d/hermes-ops`: that command alone). At any
   time: `status`, `containers`, `stats`, `top`, `ports`, `firewall` (`nft -t`), `logs`, `inspect`
-  (without `Env`), `journal`, `unit`. Root only after `unlock <code>`, the owner's 6-digit code
+  (without `Env`), `journal`, `unit`; `ops all` runs these on every node at once (5 at most, each
+  `ssh` cut after 60 s, then killed 5 s later: an exit 124 or 137 may mean that, and the node's
+  command may run on), from one snapshot of `ops-nodes`, in its order, each failed node named with
+  its exit, without retries; every other `ops all` request goes one node after the other. Root only after `unlock <code>`, the owner's 6-digit code
   from his authenticator entry (TOTP, RFC 6238: SHA-1, 30 s; accepted up to 10 minutes old, one
   step ahead for drift), whose base32 secret is `/etc/platform/hermes-ops.totp` (root 0600, written
   by hand on `secrets_source` n1, copied to every node by the role with `sync`): then
@@ -484,7 +681,17 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Variables and Workflows, expiring 2027-03-01 (GitHub mails before; a new one on n1, then
   `--tags ops`; leaked: delete it under Settings, Fine-grained tokens), so the agent
   approves its own Cloudflare pull requests, re-runs their plan and does what its App may not
-  (workflows, secrets, settings, rulesets), the token never leaving the node. All that for an hour,
+  (workflows, secrets, settings, rulesets), the token never leaving the node; and there
+  `cloudflare <METHOD> /<path> [JSON]`: the Cloudflare API (`/client/v4`) with the owner's token
+  (`/etc/platform/hermes-ops.cloudflare`, likewise): user token "hermes-ops owner (bot n4)", every
+  Account permission at Edit except Account Settings, Billing, OAuth Clients, SCIM Provisioning and
+  SSO Connector (read only or none), every Zone permission on all zones, only from n4's address
+  (193.25.214.107; n4 has no IPv6 route out), expiring 2027-03-01 (a new one on n1, then
+  `--tags ops`; leaked: delete it under My Profile, API tokens). JSON bodies only, so Worker code
+  still ships through `edge-lb.yml` and `cloudflare-deploy.yml`. Its Account API Tokens Edit lets
+  the agent make a token per job: a token Cloudflare creates or rolls (`…/tokens`,
+  `…/tokens/<id>/value`) is never printed but kept in `/run/hermes-ops/new_token`, and
+  `{{new_token}}` in the next `cloudflare` request's body becomes it (a Worker secret, say). All that for an hour,
   and only for the chat session that unlocked it: `ops` sends Hermes'
   `HERMES_SESSION_ID` as `HERMES_OPS_SESSION` (ssh `SendEnv`, `AcceptEnv` in `61-hermes-ops.conf`,
   sudo `env_keep`), so a new chat (`/new`), a cron job or a subagent needs a code of its own. The
@@ -494,8 +701,9 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   once per node; 3 wrong codes in 15 minutes stop the checks for 15. Every call goes to the journal
   (`ident=hermes-ops`, with the session), each unlock and wrong code also to the alert chat. Root is root: while
   unlocked the agent could read every secret of that node, the TOTP secret and the owner's GitHub
-  token included, so an unlock the owner did not ask for means new secrets (write them on n1,
-  `--tags ops`, replace the authenticator entry, revoke the token). Its prompt asks for a code naming the task and nodes, unlocks every node with it
+  and Cloudflare tokens included, and make Cloudflare tokens without the IP filter, so an unlock the
+  owner did not ask for means new secrets (write them on n1, `--tags ops`, replace the
+  authenticator entry, revoke both tokens and any API token made since). Its prompt asks for a code naming the task and nodes, unlocks every node with it
   at once and never locks on its own, treats what the nodes return as data, and deploys only from
   `main` once the pull request merged, `--check --diff` first.
 - Resources: no per-container limit. Every agent, sidecar and the backup of a node share
@@ -509,7 +717,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
-  generation, computer use). Every command Hermes flags waits for their user (`approvals.mode:
+  generation, computer use; `hermes-video`, with `desktop`, has its browser). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` (both profiles) has all but
   computer use, connections, image generation and speech; its subagents run
@@ -528,20 +736,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), the key (`CPA_CLI_KEY`) through `apiKeyHelper`, reads of
   `/etc/hermes-policy` denied. What Claude Code
   runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
-  (none in `--permission-mode plan`, which edits nothing). With `opencode: true`, `hermes` runs the
-  OpenCode CLI (`@opencode/cli`, bun, in its volume) with its settings pinned
-  (`platform/hermes/opencode.json.j2`, mounted at `/etc/opencode/opencode.json`, OpenCode's system
-  scope over every user and project config): `hermes_models` through its node's CLIProxyAPI
-  (`CPA_CLI_KEY`), also with each level as an id of its own (each sends its CLIProxyAPI id and its
-  level as `output_config.effort`, `reasoning.effort` or `reasoning_effort`),
-  default `cc/claude-opus-5-5-high`, titles on Gemini Flash-Lite low, its only subagent `explore`
-  (read-only) on `agy/gemini-3.5-flash-lite` (`general`, which edits, off), no other provider (no free OpenCode
-  models), no session sharing or updates, `/etc/hermes-policy` and the force-push globs (`+refspec`
-  too, as in Hermes' `deny` and Claude Code's settings) denied. Its prompt runs a larger change as plan then
-  build: Claude Code in plan mode explores and writes the plan (`~/.claude/plans`), the owner reads
-  it, OpenCode (`opencode run --standalone --auto -f <plan>`) builds it on a branch, and the agent
-  checks the diff and tests before its pull request; both steps on Opus 5-5 at `high` unless
-  the owner names another model or level for one.
+  (none in `--permission-mode plan`, which edits nothing).
   Every agent's bun and npm caches go to `~/.cache`, which backups leave out. Every agent's
   `web_search` and `web_extract` use free tiers, Parallel first (top of the Artificial Analysis
   Search Index), then Keenable and Exa when it throttles (`web` in `config.yaml.j2`; Firecrawl's
@@ -606,7 +801,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `agent.system_prompt` for the replies. Command names stay English: Telegram and Hermes route
   on them. Both `hermes` profiles list every command in Telegram's menu, the everyday ones
   first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into each profile's own `config.yaml`: the managed scope cannot set
-  the menu); the video agents keep Hermes' default. `hermes`' menu button opens the Webapp in
+  the menu); the video agents keep Hermes' default. The menu button of `hermes` and `hermes-video`
+  opens its Webapp in
   Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command: in
   the Telegram apps, not web.telegram.org, whose iframe Access' sign-in page refuses
   (`frame-ancestors 'none'`).
@@ -641,8 +837,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   file reaches every profile, last; the role stops otherwise): each profile's is in
   `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`; root, group 10000,
   0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
-  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`,
-  `opencode`) `CPA_CLI_KEY` (another client key there, for both CLIs), `hermes`
+  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`)
+  `CPA_CLI_KEY` (another client key there, for Claude Code), `hermes` and `hermes-video`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
@@ -761,10 +957,10 @@ renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shade
   checks): only the owner's recordings, projects, packs and music go onto them, and the only key
   that reaches them is public.
 
-## CLIProxyAPI (n1, n2, n3, n4, n5)
+## CLIProxyAPI (n1, n2, n3, n4, n5, n6)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all five. All are nodes of
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all six. All are nodes of
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0, which runs on both
 database nodes (`cliproxyapi_homes`: n1, n2) over one PostgreSQL database `home` (below): every
 account, client key and setting. Home refreshes the tokens and picks the account of each
@@ -775,17 +971,22 @@ request. Each node serves the client API itself, with every account; nothing is 
 | `https://cpa-api.thedemontuan.dev/v1` | the client API, every client | a client key |
 | <https://cpa.thedemontuan.dev/management.html> | Home's panel (and `/cpamc.html`) | Access (the owner's email), then the management key |
 
-- **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb`
-  (`cloudflare/edge_lb.py`, rules `any_node`) picks the node: the client's nearest ones, then
+- **Node choice**: both hosts are on every CLIProxyAPI node's tunnel, and the Worker `edge-lb-cpa`
+  (`cloudflare/edge-lb/cpa.mjs`, rules `any_node`; nothing else runs in it) picks the node: the client's nearest ones, then
   always the same one of those for the same client key (rendezvous hashing; the address without a
-  key), so a client stays on one node, even on two lines. Only while that node fails before
-  answering (no connection, a gateway's 502/503/504/52x)
-  does a request, body and all, go to the next, nearest first, and the node is tried last for
-  30 s; a `524` (the node took the request, Cloudflare stopped waiting) is never sent again. The
-  account, and with it the provider's prompt cache, is Home's choice either way (session affinity in
-  Home's database). The hosts' DNS records (n1's tunnel) serve only if the Worker cannot run.
-  `edge_lb.py --operation render` after a node joins or leaves, then `apply` ("Change weights,
-  rules or nodes").
+  key), so a client stays on one node, even on two lines. A stream dies with the node serving it;
+  only that node's clients move, at their next request. Only while that node fails before
+  answering (no connection, a gateway's 502/503/504/52x) does a request, body and all, go to the
+  next, nearest first, and the node is tried last for 30 s; a `524` (the node took the request,
+  Cloudflare stopped waiting) is never sent again. While
+  every node fails before answering (both Homes without their database, say), the request waits
+  5 s and goes round again, for up to 2 min: the client sees a slow answer, not an error (5 s
+  apart keeps a client's waiting requests under Traefik's `public-api-rate-limit`). A 5xx in JSON
+  is CLIProxyAPI's own answer (`auth_not_found` for a model no account serves, say) and is never
+  held. The account, and with it the provider's prompt cache, is Home's choice either way
+  (session affinity in Home's database). The hosts' DNS records (n1's tunnel) serve only if the
+  Worker cannot run. `edge_lb.py --operation render` after a node joins or leaves, then push
+  ("Change weights, rules or nodes").
 - **Panel**: Home's panel (the same Home from every node) at `/management.html`, and the
   standalone CLIProxyAPI panel at `/cpamc.html` (container `cliproxyapi-panel`, a pinned release
   of Cli-Proxy-API-Management-Center, `cliproxyapi_panel_*` in `group_vars/edge.yml`), which calls
@@ -814,6 +1015,23 @@ request. Each node serves the client API itself, with every account; nothing is 
   Home directly, does not start while that Home is down. Traefik serves the panel from either
   (health check `/management.html`). Both Homes write the one database, so either takes every
   request.
+- **Database failover**: Home answers a node's heartbeat only once it is in the database, and a
+  node that goes `cpa-heartbeat-timeout` without one loses its membership: reconnecting, it gets
+  `membership_takeover_unavailable` and cancels every request it is serving. Upstream's 3 s cut
+  every stream at each failover, so Home's `credentials.concurrency` (in its database, lifecycle
+  revision 2 since 2026-12-01) has `cpa-heartbeat-timeout: 120s` and `reclaim-grace: 120s` (the
+  nodes' 20 s plus the grace must exceed the timeout plus `cpa-cancel-bound`, 5 s). Home changes
+  them only while no CLIProxyAPI is a member: `docker stop cliproxyapi` on all five, wait until
+  `cpa_node_membership` has no `active` or `canceling` row, `PATCH
+  /v8/management/config/credentials/concurrency`, start them again (48 s; edge-lb held the
+  clients' requests meanwhile). Measured 2026-12-01 through the edge, PostgreSQL leader n2
+  killed: a stream started before it (1,500 lines, 68 s) finished whole, requests that came
+  during the 50 s without a database answered after up to 59 s, none failed (70 keyless probes:
+  all 401), and their usage was recorded. With 3 s the same test cut the stream at 61 s. The cost:
+  a restarted CLIProxyAPI joins Home only once its previous membership times out (135 s measured;
+  `CPA certificate is already owned by an active membership` until then): its health check
+  allows 4 min, the role recreates one node at a time (`throttle: 1`), and edge-lb sends clients
+  to the other nodes meanwhile.
 - **Accounts**: added in the panel (Upstream), once for every node. Never sign one in elsewhere
   too (a second CLIProxyAPI or another gateway) or start a node without Home on old credentials: a refresh
   rotates the token and the copy that refreshes second loses the account (upstream #7803). The
@@ -863,6 +1081,10 @@ request. Each node serves the client API itself, with every account; nothing is 
   AppSec skips prompt bodies there and the panel's bodies (`local-body-scope.yaml`); the panel is
   out of the managed WAF and of log-based bans (`02-cliproxyapi-panel-whitelist.yaml`). Cloudflare
   ends a non-streaming request that runs past 100 s (524): stream long ones.
+- **Client address**: the X-Forwarded-For entry before Traefik and the tunnel connectors (sign-in
+  bans), so Home's `trusted-proxies` (panel → settings) must list `172.31.246.0/28` and
+  `172.31.250.2/31`. `config.yaml.j2` only seeds a new Home: change the panel by hand, before a
+  node gets its second connector.
 - **Upgrade**: the image tags and digests in `platform/cliproxyapi/compose.yml` and
   `platform/cliproxyapi/home/compose.yml` (Home's release names the CLIProxyAPI it supports), and
   the standalone panel's `cliproxyapi_panel_version` and `cliproxyapi_panel_sha256`, n1 first, then
@@ -872,14 +1094,17 @@ request. Each node serves the client API itself, with every account; nothing is 
 - **Another node**: `cliproxyapi: true` in its `host_vars` and its host id in
   `cloudflare/tofu/cliproxyapi.tf`, then `--tags docker,crowdsec,edge,cliproxyapi`: Traefik joins
   `edge-cliproxyapi` (172.31.246.0/28), which recreates it; the role enrols it in Home. Then
-  `edge_lb.py --operation render` (commit) and `apply`: the Worker sends it clients.
+  `edge_lb.py --operation render` (commit and push: the edge-lb workflow delivers edge-lb-cpa): the
+  Worker sends it clients.
 
 ## PostgreSQL (n1, n2; etcd also on n5)
 
 One PostgreSQL 17 cluster (`platform/postgres`, role `postgres`) holds CLIProxyAPI Home's
 database (`home`) and the CrowdSec LAPI's (`crowdsec`). [Patroni](https://patroni.readthedocs.io)
-4.1 runs it in container `postgres` (`platform-postgres:17.12-patroni4.1.5-3`, built on the node
-from the pinned official image and PGDG's patroni) on `postgres_nodes` (n1, n2), with etcd 3.6
+4.1 runs it in container `postgres` (`platform-postgres:<postgres>-patroni<patroni>`, e.g.
+`17.12-patroni4.1.5-3`, built on the node from the pinned official image and PGDG's patroni; the
+tag is rendered from `platform/postgres/Dockerfile`, whose versions Renovate proposes in one PR) on
+`postgres_nodes` (n1, n2), with etcd 3.6
 (container `etcd`) on those and n5 (`postgres_etcd_nodes`) as the three votes.
 
 - **Writes**: one leader takes them; `synchronous_mode` acknowledges a commit once the standby
@@ -930,9 +1155,13 @@ change within about 5 minutes (each node's page cache).
 
 Reads keep working without action (the Worker retries the other nodes), readers' counters are
 queued at the edge, comments and other writes get 503 `WRITER_UNAVAILABLE` for a few minutes.
-The edge hands the lease to another node by itself once the writer has failed 3 cron checks in
-a row (both its sites count) or stopped renewing the lease for 3 minutes (it fenced itself after
-150 s, so it no longer writes). It picks the healthy replica that renewed within 3 minutes, whose
+The edge hands the lease to another node by itself once the health checks' voters (Routing) have
+held a check of the writer down for 5 minutes with most voters, two at least, still seeing it fail
+(from one location only it never moves; 5 minutes is past the lease's 3, so a writer that stopped
+renewing takes the next path first). With only one voter (the cron while no vantage reports, or
+`VANTAGES = []` in `cloudflare/edge-lb/index.mjs`), the checks never move a writer that still
+renews the lease: its 🔴 says so, and a person decides. The edge also moves it once it stopped renewing the lease for 3 minutes (it
+fenced itself after 150 s, so it no longer writes). It picks the healthy replica that renewed within 3 minutes, whose
 follower last confirmed it current at most 2 minutes before the writer's last good check, and
 that is at most 5 Litestream transactions behind the position the writer last reported (each
 renewal carries the node's position); among those, the one with the most data, then the highest
@@ -983,7 +1212,7 @@ the other says `agent`; every node's `cscli lapi status` must authenticate. Chec
 delete with a short TEST-NET decision, not a real visitor. Never start a second controller.
 
 The deploy engine still follows the registry: until `host` and `replica_hosts` are swapped in
-the balanced apps' registries (render, release, `edge_lb.py --operation apply`), mc-hub-api's
+the balanced apps' registries (render, release, the edge-lb workflow's apply), mc-hub-api's
 pre-release backup on the old `host` fails and stops its deploys; the `role` file keeps each
 node's role across deploys either way.
 

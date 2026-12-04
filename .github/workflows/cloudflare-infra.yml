@@ -5,6 +5,8 @@ on:
       - 'cloudflare/tofu/**'
       - 'hosts/**'
       - 'registry/**'
+      - '.github/workflows/edge-lb.yml'
+      - '.github/workflows/cloudflare-infra.yml'
   push:
     branches:
       - main
@@ -62,10 +64,12 @@ jobs:
       # A pull request's own code runs in its plan (providers, external data sources), so the plan
       # gets the secrets only on runs the owner or Renovate started; another author's pull request
       # (tdt-hermes[bot], the Hermes coding agent) waits for the owner to re-run this job.
+      # A push to main must apply: missing secrets fail it rather than skip it green.
       - name: Check required secrets
         id: check_secrets
         env:
           TRUSTED: ${{ github.event_name != 'pull_request' || contains(fromJSON('["TheDemonTuan", "thedemontuan-renovate-oss[bot]"]'), github.triggering_actor) }}
+          REQUIRE_APPLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           ACTOR: ${{ github.triggering_actor }}
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_TOFU_TOKEN != '' }}
           HAS_S3_KEY: ${{ secrets.TOFU_STATE_ACCESS_KEY_ID != '' }}
@@ -74,6 +78,7 @@ jobs:
         run: |
           if [ "$TRUSTED" != "true" ]; then
             echo "::notice title=Cloudflare Infra::Plan skipped for a run started by $ACTOR; the owner re-runs this job to plan"
+            echo "Cloudflare infra: skipped (run started by $ACTOR)" >> "$GITHUB_STEP_SUMMARY"
             echo "has_secrets=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -82,8 +87,12 @@ jobs:
           [ "$HAS_S3_KEY" = "true" ] || missing+=(TOFU_STATE_ACCESS_KEY_ID)
           [ "$HAS_S3_SECRET" = "true" ] || missing+=(TOFU_STATE_SECRET_ACCESS_KEY)
           [ "$HAS_PASSPHRASE" = "true" ] || missing+=(TOFU_ENCRYPTION_PASSPHRASE)
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::notice title=Cloudflare Infra::Skipping remote plan/apply; missing secrets: ${missing[*]}"
+          if [ ${#missing[@]} -gt 0 ] && [ "$REQUIRE_APPLY" = "true" ]; then
+            echo "::error title=Cloudflare Infra::main apply required; missing secrets: ${missing[*]}"
+            exit 1
+          elif [ ${#missing[@]} -gt 0 ]; then
+            echo "::notice title=Cloudflare Infra::Skipping remote plan; missing secrets: ${missing[*]}"
+            echo "Cloudflare infra: skipped (missing secrets: ${missing[*]})" >> "$GITHUB_STEP_SUMMARY"
             echo "has_secrets=false" >> "$GITHUB_OUTPUT"
           else
             echo "has_secrets=true" >> "$GITHUB_OUTPUT"
@@ -123,6 +132,15 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.TOFU_STATE_SECRET_ACCESS_KEY }}
           TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_TOFU_TOKEN }}
           TF_VAR_tofu_encryption_passphrase: ${{ secrets.TOFU_ENCRYPTION_PASSPHRASE }}
+        # -detailed-exitcode: 0 no changes, 2 changes to apply, anything else an error.
         run: |
-          tofu plan -out=tfplan
-          tofu apply -auto-approve tfplan
+          set +e
+          tofu plan -detailed-exitcode -out=tfplan
+          rc=$?
+          set -e
+          case "$rc" in
+            0) echo "Cloudflare infra: no changes" >> "$GITHUB_STEP_SUMMARY" ;;
+            2) tofu apply -auto-approve tfplan
+               echo "Cloudflare infra: applied" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac

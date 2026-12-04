@@ -376,22 +376,24 @@
 
 # patches/: whole upstream files with a fix Hermes lacks, mounted over the image's (compose.yml.j2).
 # They replace the image's version, so an image bump stops here until they are re-ported onto it.
-- name: Hermes patches still match the pinned image's files
+# Checked in the agents' image and, on a node with a `desktop` agent, in its -desktop twin.
+- name: Hermes patches still match the pinned images' files
   ansible.builtin.command:
-    argv: [docker, run, --rm, --network, none, --entrypoint, sha256sum, "{{ hermes_image }}",
+    argv: [docker, run, --rm, --network, none, --entrypoint, sha256sum, "{{ item }}",
            /opt/hermes/agent/side_question.py, /opt/hermes/gateway/session_tui_side.py,
            /opt/hermes/gateway/session_commands.py, /opt/hermes/gateway/run_turn_runner.py]
+  loop: "{{ hermes_images[:1] + (hermes_images[1:] if hermes_agents | selectattr('desktop', 'defined') | selectattr('desktop') | list else []) }}"
   vars:
-    hermes_image: "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/compose.yml.j2') | regex_search('nousresearch/hermes-agent:\\S+') }}"
+    hermes_images: "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/compose.yml.j2') | regex_findall('nousresearch/hermes-agent:\\S+') }}"
   register: hermes_upstream
   changed_when: false
   check_mode: false
   failed_when: >-
     hermes_upstream.rc != 0 or hermes_upstream.stdout_lines | map('split') | map('first') | list
     != ['e66889426d150161190dc83a2f25ee556f8ff5bbe22386cd5a487f6789405bd7',
-        '3d55318097212038fcf18306edcbef0263f9b9bfb7c54c940b2cfbdcf530ba50',
-        'dbba646d4a23da07aef41dfe1c1c45599b4351153bf913bf3718d99f09388eed',
-        '3843440af2cd02c925e6adebd093090d35dbec5df79d8bb627d4f60960da2c97']
+        '5059f291f5b1525c456f0f924ad3b8204b2d277abe304cba6d1d833960dfd395',
+        'bf5314c64bf25f01ff47e5d9f06b40e52fbfab2abb6b8faa43dea5db2b56092c',
+        '5f6592ae45333e21e8295f72034f0e8db51c1afa7eb3f91cc9ed1c9be833ed10']
 
 - name: Hermes patches
   ansible.builtin.copy:
@@ -467,14 +469,11 @@
     mode: "0644"
   register: hermes_claude_settings
 
-- name: OpenCode settings for opencode agents (opencode.json)
-  ansible.builtin.template:
-    src: "{{ platform_src }}/hermes/opencode.json.j2"
-    dest: /opt/platform/hermes/opencode.json
-    owner: root
-    group: root
-    mode: "0644"
-  register: hermes_opencode_settings
+# OpenCode is gone; its pinned settings with it.
+- name: No OpenCode settings
+  ansible.builtin.file:
+    path: /opt/platform/hermes/opencode.json
+    state: absent
 
 - name: Drain command (restarts and recreations wait for the agent's work)
   ansible.builtin.copy:
@@ -495,7 +494,7 @@
 # Hermes reads its managed scope at start. drain.sh restart: the gateway's own restart (SIGUSR1,
 # then its supervisor) waits until no turn, cron job or subagent of it runs, and the policy
 # directory already shows the new config.yaml. A changed single-file mount (UI strings, patches, render,
-# notify, gh-token, boss, ops, Claude Code and OpenCode settings) needs the container restarted: drain.sh stop holds the gateway down once
+# notify, gh-token, boss, ops, Claude Code settings) needs the container restarted: drain.sh stop holds the gateway down once
 # idle first (30 minutes at most).
 # The agent this run comes from (ops ansible: its boss key logs in as hermes-ops) is not drained here: its
 # turn waits for this run. It is only marked ("later") and restarts at the end of the role (drain.sh later).
@@ -513,8 +512,7 @@
       or (hermes_boss_cmd.changed and item.agent.boss | default(false))
       or (hermes_drive.changed and item.agent.drive is defined)
       or (hermes_vast.changed and item.agent.vast | default(false))
-      or (hermes_claude_settings.changed and item.agent.claude_code | default(false))
-      or (hermes_opencode_settings.changed and item.agent.opencode | default(false)) }}
+      or (hermes_claude_settings.changed and item.agent.claude_code | default(false)) }}
   ansible.builtin.shell: |
     {% if item.agent.name == hermes_self %}
     echo later
@@ -712,9 +710,15 @@
   ansible.builtin.shell: |
     set -euo pipefail
     url=https://{{ item.name }}.thedemontuan.dev/
-    api=https://api.telegram.org/bot$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/{{ 'default.env' if item.profiles is defined else '.env' }})
-    curl -fsS "$api/getChatMenuButton" | grep -qF "\"url\":\"$url\"" && exit 0
-    curl -fsS "$api/setChatMenuButton" -H 'content-type: application/json' \
+    token=$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/{{ 'default.env' if item.profiles is defined else '.env' }})
+    {% if item.bot_api | default(false) %}
+    # Through its local telegram-bot-api: a cloud API call would log the bot back in there.
+    api() { local m=$1; shift; docker exec {{ item.name }} curl -fsS "http://{{ item.name }}-bot-api:8081/bot$token/$m" "$@"; }
+    {% else %}
+    api() { local m=$1; shift; curl -fsS "https://api.telegram.org/bot$token/$m" "$@"; }
+    {% endif %}
+    api getChatMenuButton | grep -qF "\"url\":\"$url\"" && exit 0
+    api setChatMenuButton -H 'content-type: application/json' \
       -d "{\"menu_button\": {\"type\": \"web_app\", \"text\": \"Webapp\", \"web_app\": {\"url\": \"$url\"}}}" >/dev/null
     echo set
   args:
@@ -732,8 +736,11 @@
   ansible.builtin.command: ./drain.sh {{ 'later' if item == hermes_self else 'restart' }} {{ item }}
   args:
     chdir: /opt/platform/hermes
+  # ansible-core templates this loop before the role's `when` (agents on this node): without agents
+  # nothing above registered, so the expression must not be evaluated there.
   loop: >-
-    {{ ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results)
+    {{ [] if hermes_agents | length == 0 else
+    ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results)
     | selectattr('changed') | map(attribute='item.0.name') | list
     + hermes_restart.results | selectattr('changed') | map(attribute='item.agent.name') | select('equalto', hermes_self) | list
     + hermes_drain.results | selectattr('changed') | map(attribute='item.name') | select('equalto', hermes_self) | list) | unique }}

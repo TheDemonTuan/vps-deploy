@@ -9,7 +9,7 @@ http:
           crowdsecLapiHost: 172.31.254.1:8080
           crowdsecLapiKeyFile: /run/secrets/crowdsec-bouncer-key
           forwardedHeadersTrustedIPs:
-            - "172.31.250.2/32"
+            - "172.31.250.2/31"
           forwardedHeadersCustomName: CF-Connecting-IP
           updateIntervalSeconds: 60
           updateMaxFailure: -1

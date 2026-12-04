@@ -35,7 +35,7 @@ entryPoints:
     address: "172.31.250.4:8080"
     forwardedHeaders:
       trustedIPs:
-        - "172.31.250.2/32"
+        - "172.31.250.2/31"
     http:
       middlewares:
         - tunnel-only@file

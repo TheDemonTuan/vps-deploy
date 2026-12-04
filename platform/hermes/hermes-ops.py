@@ -24,6 +24,11 @@ sudo env_keep): another chat, a cron job or a subagent gets no root from someone
                              the GitHub API as the owner while unlocked for this session (his token
                              in /etc/platform/hermes-ops.github, on the boss's node only); prints
                              HTTP <status>, then the body
+  cloudflare <method> </path> [json]
+                             the same for the Cloudflare API (/client/v4; his token in
+                             /etc/platform/hermes-ops.cloudflare, usable from the boss's node only).
+                             A token Cloudflare creates or rolls is never printed: it stays here
+                             (/run) and the next request's {{new_token}} becomes it
   <anything else>            the same as root (ansible, scp and rsync send their own commands)
 
 Every call goes to the journal (identifier hermes-ops, with the caller's address); an unlock and a
@@ -47,6 +52,9 @@ import urllib.request
 
 SECRET = "/etc/platform/hermes-ops.totp"
 GITHUB = "/etc/platform/hermes-ops.github"
+CLOUDFLARE = "/etc/platform/hermes-ops.cloudflare"
+# A token Cloudflare returns on create (POST …/tokens) or roll (PUT …/tokens/<id>/value).
+NEW_TOKEN = re.compile(r"/(user|accounts/[0-9a-f]{32})/tokens(/[0-9a-f]{32}/value)?/?$")
 STATE = "/run/hermes-ops"
 UNLOCK_SECONDS = 3600
 FAILS_ALLOWED, FAILS_WINDOW = 3, 900
@@ -178,28 +186,47 @@ def home(method: str, path: str, body=None) -> dict:
         fail(f"CLIProxyAPI Home unreachable: {e}")
 
 
-def github(args: str) -> None:
-    """The GitHub API as the owner: `<METHOD> </path> [JSON body]`, the body kept as sent (spaces too)."""
+def api(service: str, args: str) -> None:
+    """The GitHub or Cloudflare API as the owner: `<METHOD> </path> [JSON body]`, the body kept as sent
+    (spaces too)."""
     method, _, rest = args.partition(" ")
     path, _, body = rest.strip().partition(" ")
     if method not in ("GET", "POST", "PUT", "PATCH", "DELETE") or not path.startswith("/"):
-        fail("github GET|POST|PUT|PATCH|DELETE /<path> [JSON body]")
+        fail(f"{service} GET|POST|PUT|PATCH|DELETE /<path> [JSON body]")
+    if service == "github":
+        secret, url = GITHUB, "https://api.github.com"
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    else:
+        secret, url, headers = CLOUDFLARE, "https://api.cloudflare.com/client/v4", {}
+        if "{{new_token}}" in body:
+            if not state("new_token"):
+                fail("no new token here: create or roll one with `cloudflare` first")
+            body = body.replace("{{new_token}}", state("new_token"))
     try:
-        with open(GITHUB, encoding="utf-8") as f:
+        with open(secret, encoding="utf-8") as f:
             token = f.read().strip()
     except FileNotFoundError:
-        fail("no owner GitHub token on this node: the boss's node has it")
+        fail(f"no owner {service} token on this node: the boss's node has it")
     req = urllib.request.Request(
-        "https://api.github.com" + path, data=None if method == "GET" else body.strip().encode(), method=method,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-                 "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
+        url + path, data=None if method == "GET" else body.strip().encode(), method=method,
+        headers={**headers, "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             status, text = r.status, r.read()
     except urllib.error.HTTPError as e:
         status, text = e.code, e.read()
     except OSError as e:
-        fail(f"GitHub unreachable: {e}")
+        fail(f"{service} unreachable: {e}")
+    if service == "cloudflare" and status < 400 and NEW_TOKEN.search(path.split("?")[0]):
+        found = json.loads(text)
+        result = found.get("result")
+        if isinstance(result, str):  # roll: the new value is the result
+            save("new_token", result)
+            found["result"] = "{{new_token}}"
+        elif isinstance(result, dict) and result.get("value"):
+            save("new_token", result["value"])
+            result["value"] = "{{new_token}}"
+        text = json.dumps(found).encode()
     print(f"HTTP {status}")
     print(text.decode("utf-8", "replace"))
     sys.exit(0 if status < 400 else 1)
@@ -328,8 +355,8 @@ def main() -> None:
         fail("root is locked: ask the owner for a 6-digit code, then `ops <node> unlock <code>`")
     if not session or state("session") != session:
         fail("root is unlocked for another chat session: ask the owner for a code in this one")
-    if head == "github":
-        github(rest)
+    if head in ("github", "cloudflare"):
+        api(head, rest)
     os.environ.pop("SSH_ORIGINAL_COMMAND", None)
     os.environ["HOME"] = "/root"
     os.chdir("/root")

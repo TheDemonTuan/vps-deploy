@@ -4,9 +4,9 @@
 config-version: 8
 server:
   port: 8317
-  # Traefik (edge-cliproxyapi) and the tunnel connector: the client's address (sign-in bans) is
-  # the X-Forwarded-For entry before them.
-  trusted-proxies: [172.31.246.0/28, 172.31.250.2/32]
+  # Traefik (edge-cliproxyapi) and the two tunnel connectors: the client's address (sign-in bans)
+  # is the X-Forwarded-For entry before them. A seed only: a running Home keeps its panel's value.
+  trusted-proxies: [172.31.246.0/28, 172.31.250.2/31]
   # A stop lets streams in flight finish for up to 30 s (compose stop_grace_period 40 s).
   shutdown-timeout: 30
 # No client key: every request answers 401 until one is added in the panel (Access keys).

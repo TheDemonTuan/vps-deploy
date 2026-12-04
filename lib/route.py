@@ -103,20 +103,74 @@ def edge_node(profile):
     return profile.get('host_registration', {}).get('edge', {}).get('id')
 
 
-def probe(profile):
+def probe(profile, attempts=3):
+    """This node's slot and route generation through the public edge. A failed probe (a dropped DNS
+    lookup: n6's first resolvers lost 1 in 70) is retried 1 s apart before PUBLIC_HEALTH."""
     strategy = profile['registration']['manifest']['strategy']
     require(strategy == 'blue-green', 'STRATEGY_MISMATCH')
+    trust = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C'}
+    if profile.get('fixture_ci'):
+        trust['CURL_CA_BUNDLE'] = profile['ca_bundle']
+    node = edge_node(profile)
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(1)
+        try:
+            line = command('/usr/bin/bash', str(Path(__file__).with_name('traefik.sh')), 'probe', profile['api_host'], profile['registration']['manifest']['health']['path'], profile['registration']['route']['generation_header'], *([node] if node else []), timeout=8, env=trust)
+            slot, generation = line.strip().split()
+            if slot in ('blue', 'green') and re.fullmatch('[0-9a-f]{32}', generation):
+                return slot, generation
+        except (Failure, ValueError, subprocess.TimeoutExpired):
+            pass
+    raise Failure('PUBLIC_HEALTH')
+
+
+METRICS = 'http://127.0.0.1:18082/metrics'
+SAMPLES = 3
+
+
+def metrics():
+    """Traefik's Prometheus text on the node's loopback (platform/edge/traefik.yml)."""
+    import urllib.request
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(METRICS, timeout=2) as response:
+        return response.read(16 << 20).decode('utf-8', 'replace')
+
+
+def verify(profile):
+    """Read-only evidence for the promotion gate: this node's request and 5xx counters for the app's
+    service (None when unreadable), then SAMPLES pinned, uncached GETs per verify path as [code, ms];
+    code 0 is a timeout or a refused connection. Without registry verify paths: the health path."""
+    service = profile['app'] + '-service@file'
     try:
-        trust = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C'}
-        if profile.get('fixture_ci'):
-            trust['CURL_CA_BUNDLE'] = profile['ca_bundle']
-        node = edge_node(profile)
-        line = command('/usr/bin/bash', str(Path(__file__).with_name('traefik.sh')), 'probe', profile['api_host'], profile['registration']['manifest']['health']['path'], profile['registration']['route']['generation_header'], *([node] if node else []), timeout=8, env=trust)
-        slot, generation = line.strip().split()
-        require(slot in ('blue', 'green') and re.fullmatch('[0-9a-f]{32}', generation), 'PUBLIC_HEALTH')
-        return slot, generation
-    except (Failure, ValueError):
-        raise Failure('PUBLIC_HEALTH') from None
+        counters = {'requests': 0, 'errors': 0}
+        for line in metrics().splitlines():
+            found = re.fullmatch(r'traefik_service_requests_total\{([^}]*)\} ([0-9.eE+]+)', line.strip())
+            labels = dict(re.findall(r'(\w+)="([^"]*)"', found.group(1))) if found else {}
+            if labels.get('service') == service:
+                count = int(float(found.group(2)))
+                counters['requests'] += count
+                counters['errors'] += count if re.fullmatch(r'5[0-9][0-9]', labels.get('code', '')) else 0
+    except (OSError, ValueError):
+        counters = None
+    check = profile['registration'].get('verify', {})
+    host = check.get('host', profile['api_host'])
+    trust = {'PATH': '/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C'}
+    if profile.get('fixture_ci'):
+        trust['CURL_CA_BUNDLE'] = profile['ca_bundle']
+    node = edge_node(profile)
+    samples = {}
+    for path in check.get('paths', [profile['registration']['manifest']['health']['path']]):
+        samples[path] = []
+        for _ in range(SAMPLES):
+            try:
+                code, seconds = command('/usr/bin/curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code} %{time_total}',
+                                        '--connect-timeout', '2', '--max-time', '5', '-H', 'Cache-Control: no-cache', '-H', 'Pragma: no-cache',
+                                        *(['-H', 'X-Edge-Node: ' + node] if node else []), 'https://' + host + path,
+                                        env=trust, timeout=8, check=False).split()
+                samples[path].append([int(code), round(float(seconds) * 1000)])
+            except (subprocess.TimeoutExpired, ValueError):
+                samples[path].append([0, 8000])
+    return {'samples': samples, 'counters': counters}
 
 
 def ack(profile, expected, timeout=30):
@@ -124,7 +178,8 @@ def ack(profile, expected, timeout=30):
     consecutive = 0
     while time.monotonic() < deadline:
         try:
-            consecutive = consecutive + 1 if probe(profile) == expected else 0
+            # One attempt per round: this loop is the retry, against its own deadline.
+            consecutive = consecutive + 1 if probe(profile, attempts=1) == expected else 0
             if consecutive == 2:
                 return
         except Failure:

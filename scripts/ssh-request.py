@@ -30,7 +30,7 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--fixture", action="store_true")
     parser.add_argument("--platform-root", type=pathlib.Path)
-    parser.add_argument("--operation", choices=("deploy", "status", "rollback", "reconcile"), required=True)
+    parser.add_argument("--operation", choices=("deploy", "status", "rollback", "reconcile", "verify"), required=True)
     parser.add_argument('--component', choices=('app',), default='app')
     image_options = parser.add_mutually_exclusive_group()
     image_options.add_argument('--image', default='')
@@ -77,7 +77,7 @@ def main():
         raise ValueError('image not accepted for operation')
     if args.operation == "rollback" and args.component != "app":
         raise ValueError("rollback only accepts app")
-    if args.operation != "status":
+    if args.operation not in ("status", "verify"):
         manifest_bytes = pathlib.Path(args.config).read_bytes()
         if len(manifest_bytes) > 65536:
             raise ValueError("oversize manifest")
@@ -88,7 +88,7 @@ def main():
         if args.operation == "deploy":
             payload['image'] = args.image
     else:
-        payload = dict(version=1, op="status", app=args.app, request_id=args.request_id)
+        payload = dict(version=1, op=args.operation, app=args.app, request_id=args.request_id)
 
     identity = host_record["ssh"]
     hostname = os.environ.get("DEPLOY_HOST") or identity.get("address")
@@ -138,10 +138,12 @@ def main():
         return dispatch(args, payload, ssh)
 
 def dispatch(args, payload, ssh):
+    reading = args.operation in ("status", "verify")
 
     def call(request):
+        # verify samples on the node: up to 6 paths x 3 GETs x 5 s.
         result = subprocess.run(ssh, input=json.dumps(request, separators=(",", ":")),
-                                text=True, capture_output=True, timeout=40, check=False)
+                                text=True, capture_output=True, timeout=120 if request.get("op") == "verify" else 40, check=False)
         if result.returncode and not result.stdout.strip():
             raise RuntimeError("SSH request failed (exit %d): %s" % (result.returncode, result.stderr[-500:]))
         response = json.loads(result.stdout)
@@ -164,7 +166,7 @@ def dispatch(args, payload, ssh):
 
     # A lost submit receipt is replayed with exactly the same request ID and payload.
     answer = connected(payload)
-    if args.operation != "status":
+    if not reading:
         print(json.dumps({"receipt": answer}, sort_keys=True), flush=True)
         status_request = dict(version=1, op="status", app=args.app, request_id=args.request_id)
         while answer.get("status") not in ("complete", "failed", "recovery_required"):
@@ -177,15 +179,17 @@ def dispatch(args, payload, ssh):
     print(json.dumps(answer, sort_keys=True))
     if answer.get("status") in ("failed", "recovery_required"):
         raise RuntimeError("host operation " + str(answer.get("error_code") or answer["status"]))
-    if args.operation != "status" and answer.get("status") != "complete":
+    if not reading and answer.get("status") != "complete":
         raise RuntimeError("host operation did not complete")
     if answer.get("healthy") is not True:
         raise RuntimeError("strict route, image, or health proof failed")
     if args.operation == 'deploy':
         if answer.get('image') != args.image:
             raise RuntimeError('deployed image digest mismatch')
-    if args.operation != "status" and answer.get("platform_ref") != args.platform_ref:
+    if not reading and answer.get("platform_ref") != args.platform_ref:
         raise RuntimeError("deployed platform SHA mismatch")
+    if args.operation == "verify":
+        return  # rollout.py reads the printed answer; the gate writes its own summary line
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("\n| Request | Source | Image | Platform | Active | Generation | Draining |\n"
                       "|---|---|---|---|---|---|---|\n"

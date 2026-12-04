@@ -86,6 +86,29 @@ class Registration(unittest.TestCase):
                 with self.assertRaises(Failure):
                     app_registration(directory.parent, 'mc-hub-api')
 
+    def test_registered_verify_paths(self):
+        self.assertEqual(app_registration(ROOT, 'mc-hub')['verify'], {'paths': ['/', '/rss.xml', '/sitemap.xml', '/search.json']})
+        self.assertEqual(app_registration(ROOT, 'mc-hub-api')['verify'], {'host': 'thedemontuan.dev', 'paths': ['/api/settings', '/api/posts']})
+
+    def test_verify_paths_validated(self):
+        raw = ''.join(line for line in (ROOT / 'registry/mc-hub-api.yml').read_text().splitlines(True) if not line.startswith('verify:'))
+        good = ("verify: {paths: ['/', /rss.xml, /sitemap.xml, /search.json]}",
+                "verify: {host: thedemontuan.dev, paths: [/api/settings, /api/posts]}")
+        bad = ("verify: {paths: [/a/../admin]}", "verify: {paths: ['/api/posts?limit=1']}", "verify: {paths: [api/posts]}",
+               "verify: {paths: [/1, /2, /3, /4, /5, /6, /7]}", "verify: {paths: [/a, /a]}", "verify: {paths: /a}",
+               "verify: {paths: []}", "verify: {host: 'bad host', paths: [/a]}", "verify: {host: thedemontuan.dev}",
+               "verify: {paths: [/a], extra: 1}", "verify: [/a]")
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / 'registry').mkdir()
+            target = Path(name) / 'registry/mc-hub-api.yml'
+            for text in good:
+                target.write_text(raw + text + '\n')
+                self.assertEqual(app_registration(Path(name), 'mc-hub-api')['verify'], parse_yaml(text.encode())['verify'])
+            for text in bad:
+                target.write_text(raw + text + '\n')
+                with self.subTest(text=text), self.assertRaises(Failure):
+                    app_registration(Path(name), 'mc-hub-api')
+
     def test_drain_wrapper_namespace(self):
         host = host_registration(ROOT, 'n1-oci-sin1-arm-4c24g')
         host['apps']['drain-mc-hub'] = {

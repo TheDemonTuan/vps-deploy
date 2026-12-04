@@ -7,7 +7,7 @@
     owner: root
     group: root
     mode: u=rwX,g=rX,o=rX
-  notify: Restart Fluent Bit
+  notify: [Restart Fluent Bit, Restart vmagent]
 
 # The hub's env (Analytics token, Access AUD) is not copied: platform/README.md "Fleet monitoring".
 - name: Look for the hub's settings

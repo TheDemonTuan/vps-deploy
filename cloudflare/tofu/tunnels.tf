@@ -22,11 +22,12 @@ locals {
       { hostname = "monitor.thedemontuan.dev", origin_server_name = "monitor.thedemontuan.dev" },
       { hostname = "metrics.thedemontuan.dev", origin_server_name = "metrics.thedemontuan.dev" },
     ],
-    # The coding agent's Webapp (platform/hermes, host_vars web), behind Access app "Hermes Web".
+    # The agents' Webapps (platform/hermes, host_vars web), behind Access app "Hermes Web".
     "n4-rdd-nj-x86-8c16g" = [
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
       { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
       { hostname = "hermes.thedemontuan.dev", origin_server_name = "hermes.thedemontuan.dev" },
+      { hostname = "hermes-video.thedemontuan.dev", origin_server_name = "hermes-video.thedemontuan.dev" },
     ],
   }
 

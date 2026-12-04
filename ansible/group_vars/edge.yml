@@ -12,7 +12,7 @@ initial_writer: n1
 lease_url: https://api.thedemontuan.dev/__edge/lease/mc-hub-api
 
 # dnf-automatic applies security updates daily (no reboot) at this hour UTC plus the node's place
-# in the inventory, so two nodes never update at once.
+# in the inventory (past midnight from the sixth node on), so two nodes never update at once.
 dnf_automatic_first_hour: 19
 
 # Docker networks every edge node has (platform/README.md); edge-management belongs to the edge
@@ -96,15 +96,14 @@ balanced_apps: [mc-hub, mc-hub-api]
 # compress_at: custom compaction cap in tokens with Flash-Lite high (otherwise
 # 200000 with Flash-Lite medium); fallback: false = no automatic fallback; bot_api: a
 # telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
-# set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser, no tool
+# set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser (but with
+# desktop), no tool
 # lines in Telegram, every flagged command waits for its user's yes; render_offload: `render`
 # sends heavy ffmpeg renders to Modal (RENDER_* in its .env); fleet_read: read-only fleet metrics and logs
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
 # App tdt-hermes (`gh-token`, key github-app.pem next to its .env); claude_code: the Claude Code CLI
 # it installs with bun in its volume runs Claude through CLIProxyAPI, its settings pinned
-# (claude-code-settings.json.j2; CPA_CLI_KEY in its .env, platform/README.md); opencode: the
-# OpenCode CLI it installs the same way runs hermes_models through CLIProxyAPI, its settings pinned
-# (opencode.json.j2; CPA_CLI_KEY in its .env); web: {name, bridge (br-hermes*), subnet}: the
+# (claude-code-settings.json.j2; CPA_CLI_KEY in its .env, platform/README.md); web: {name, bridge (br-hermes*), subnet}: the
 # Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
 # (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
@@ -113,14 +112,17 @@ balanced_apps: [mc-hub, mc-hub-api]
 # /etc/platform/<name>-drive/rclone.conf); vast: `vast-lunar` rents a Vast.ai GPU desktop and renders
 # Lunar Rewind recordings on it (platform/vast-lunar; its Vast and SSH keys, vast-api-key and
 # vast-ssh-key, next to its .env); prompt: extra system prompt lines (its job, in Vietnamese);
-# mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2).
+# mcp: remote MCP servers it may use, by name (context7, deepwiki: platform/hermes/config.yaml.j2);
+# desktop: Bot Screen (the -desktop image, compose.yml.j2): each profile's own Xfce screen with a
+# headed Chromium whose cookie jar persists, watched and taken over in the Webapp (needs `web`) so
+# the owner signs in to sites there; the agent then browses them with browser_exec.
+# A new `web` hostname also goes into cloudflare/tofu (Access app "Hermes Web", DNS, the node's
+# tunnel ingress, the free managed WAF exception).
 hermes_agents: []
-# The models every agent's /model lists (platform/hermes/config.yaml.j2) and OpenCode offers
-# (opencode.json.j2), all through CLIProxyAPI by their id there (without the prefix), with each
-# agent's own client key (HERMES_PROVIDER_CPA_API_KEY): Claude (cc/) and GPT (cx/), where /reasoning
-# picks the level and OpenCode also takes each level listed here as an id suffix
-# (cc/claude-opus-5-5-high; the bare id runs medium), and Gemini Flash-Lite (agy/), at high unless a
-# chat picks another; OpenCode takes its levels as suffixes too (agy/gemini-3.5-flash-lite-low).
+# The models every agent's /model lists (platform/hermes/config.yaml.j2), all through CLIProxyAPI by
+# their id there (without the prefix), with each agent's own client key (HERMES_PROVIDER_CPA_API_KEY):
+# Claude (cc/) and GPT (cx/), where /reasoning picks the level among those listed here, and Gemini
+# Flash-Lite (agy/), at high unless a chat picks another.
 hermes_models:
   cc/claude-opus-5-5: [low, high, xhigh, max]
   cc/claude-fable-5-2: [low, high, xhigh, max]
@@ -172,8 +174,9 @@ cliproxyapi: false
 cliproxyapi_homes: "{{ postgres_nodes }}"
 # The standalone panel served beside Home's at https://cpa.thedemontuan.dev/cpamc.html (its
 # quota page resets Codex and Claude limits): a release of router-for-me/Cli-Proxy-API-Management-Center
-# and the SHA-256 of its management.html.
-cliproxyapi_panel_version: v1.29.2
-cliproxyapi_panel_sha256: b1b2785807c91cfea418fb0ae36607405140c639deef993174d62ba6cd6bcd74
+# and the SHA-256 of its management.html, which Renovate updates with the version.
+# renovate: datasource=github-release-attachments depName=router-for-me/Cli-Proxy-API-Management-Center
+cliproxyapi_panel_version: v1.29.3
+cliproxyapi_panel_sha256: 6021c019954d8c6ae8071740f81e9a7591e0cd946ed38f8cc546885e743d4516
 # Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
 cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"

@@ -75,7 +75,7 @@ class HermesOpsGithub(unittest.TestCase):
 
         with mock.patch.object(ops.urllib.request, 'urlopen', urlopen), redirect_stdout(io.StringIO()) as out, \
                 self.assertRaises(SystemExit) as done:
-            ops.github('POST /repos/o/r/pulls/7/reviews {"event": "APPROVE", "body": "plan checked"}')
+            ops.api('github', 'POST /repos/o/r/pulls/7/reviews {"event": "APPROVE", "body": "plan checked"}')
         self.assertEqual(done.exception.code, 0)
         req = sent[0]
         self.assertEqual((req.get_method(), req.full_url), ('POST', 'https://api.github.com/repos/o/r/pulls/7/reviews'))
@@ -87,9 +87,60 @@ class HermesOpsGithub(unittest.TestCase):
         for args in ('get /user', 'GET user', 'SUDO /user'):
             with mock.patch.object(ops.urllib.request, 'urlopen') as urlopen, mock.patch('sys.stderr', io.StringIO()), \
                     self.assertRaises(SystemExit) as done:
-                ops.github(args)
+                ops.api('github', args)
             self.assertEqual(done.exception.code, 2)
             urlopen.assert_not_called()
+
+
+class HermesOpsCloudflare(unittest.TestCase):
+    ACCOUNT = 'a' * 32
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        ops.CLOUDFLARE = f'{self.dir.name}/cloudflare'
+        ops.STATE = f'{self.dir.name}/state'
+        Path(ops.CLOUDFLARE).write_text('cf-owner\n')
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def call(self, args, answer):
+        sent = []
+
+        def urlopen(req, timeout):
+            sent.append(req)
+            return mock.MagicMock(**{'__enter__.return_value': mock.Mock(status=200, read=lambda: answer)})
+
+        with mock.patch.object(ops.urllib.request, 'urlopen', urlopen), redirect_stdout(io.StringIO()) as out, \
+                self.assertRaises(SystemExit) as done:
+            ops.api('cloudflare', args)
+        self.assertEqual(done.exception.code, 0)
+        return sent[0], out.getvalue()
+
+    def test_a_new_token_is_kept_on_the_node_and_only_its_placeholder_printed(self):
+        req, out = self.call(f'POST /accounts/{self.ACCOUNT}/tokens {{"name": "live"}}',
+                             b'{"success": true, "result": {"id": "t1", "value": "cfut_secret"}}')
+        self.assertEqual(req.full_url, f'https://api.cloudflare.com/client/v4/accounts/{self.ACCOUNT}/tokens')
+        self.assertEqual(req.get_header('Authorization'), 'Bearer cf-owner')
+        self.assertNotIn('cfut_secret', out)
+        self.assertIn('{{new_token}}', out)
+        # The next request carries it, still unprinted.
+        req, out = self.call(f'PUT /accounts/{self.ACCOUNT}/workers/scripts/w/secrets '
+                             '{"name": "T", "text": "{{new_token}}", "type": "secret_text"}', b'{"success": true}')
+        self.assertEqual(req.data, b'{"name": "T", "text": "cfut_secret", "type": "secret_text"}')
+        self.assertNotIn('cfut_secret', out)
+
+    def test_a_rolled_token_is_hidden_too(self):
+        _, out = self.call(f'PUT /user/tokens/{"b" * 32}/value {{}}', b'{"success": true, "result": "cfut_rolled"}')
+        self.assertNotIn('cfut_rolled', out)
+        self.assertEqual(ops.state('new_token'), 'cfut_rolled')
+
+    def test_the_placeholder_without_a_new_token_is_refused_before_any_call(self):
+        with mock.patch.object(ops.urllib.request, 'urlopen') as urlopen, mock.patch('sys.stderr', io.StringIO()), \
+                self.assertRaises(SystemExit) as done:
+            ops.api('cloudflare', 'PUT /x {"text": "{{new_token}}"}')
+        self.assertEqual(done.exception.code, 2)
+        urlopen.assert_not_called()
 
 
 if __name__ == '__main__':
