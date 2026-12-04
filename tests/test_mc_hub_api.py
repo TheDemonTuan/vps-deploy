@@ -49,7 +49,8 @@ class McHubApi(unittest.TestCase):
             internal = routers['mc-hub-api-internal']
             self.assertEqual((internal['entryPoints'], internal['middlewares'][0]), (['internal'], 'internal-only'))
             self.assertEqual(set(re.findall(r'Path(?:Prefix)?\(`([^`]*)`\)', internal['rule'])),
-                             {'/api/posts', '/api/posts/', '/api/pages/', '/api/settings', '/api/stats', '/api/auth/me'})
+                             {'/api/posts', '/api/posts/', '/api/pages/', '/api/settings', '/api/stats', '/api/auth/me',
+                              '/api/feedback', '/api/forum/threads', '/api/forum/threads/'})
             self.assertNotIn('Host(', internal['rule'])
             reads, writes = routers['mc-hub-api-site-router'], routers['mc-hub-api-site-write']
             self.assertIn('mc-hub-api-rate-limit', reads['middlewares'])
@@ -57,8 +58,13 @@ class McHubApi(unittest.TestCase):
             self.assertGreater(writes['priority'], reads['priority'])
             self.assertEqual(writes['middlewares'][:3], ['mc-hub-api-route-generation', 'tunnel-only', 'mc-hub-api-write-rate-limit'])
             self.assertIn('mc-hub-api-write-body-limit', writes['middlewares'])
+            upload = routers['mc-hub-api-site-upload']
+            self.assertEqual(upload['rule'], sites + ' && Method(`POST`) && Path(`/api/forum/images`)')
+            self.assertGreater(upload['priority'], writes['priority'])
+            self.assertEqual(upload['middlewares'][:3], ['mc-hub-api-route-generation', 'tunnel-only', 'mc-hub-api-upload-rate-limit'])
+            self.assertEqual(parse_yaml(raw)['http']['middlewares']['mc-hub-api-upload-body-limit']['buffering']['maxRequestBodyBytes'], 11 << 20)
             limiters = parse_yaml(raw)['http']['middlewares']
-            for name in ('mc-hub-api-rate-limit', 'mc-hub-api-write-rate-limit', 'mc-hub-api-inflight'):
+            for name in ('mc-hub-api-rate-limit', 'mc-hub-api-write-rate-limit', 'mc-hub-api-upload-rate-limit', 'mc-hub-api-inflight'):
                 key = next(iter(limiters[name].values()))['sourceCriterion']
                 self.assertEqual(key, {'requestHeaderName': 'CF-Connecting-IP'})
 
