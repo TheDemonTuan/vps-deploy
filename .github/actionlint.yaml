@@ -1,0 +1,5 @@
+# GitHub-hosted labels newer than the pinned actionlint (ci.yml) knows; drop each once it does.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm
