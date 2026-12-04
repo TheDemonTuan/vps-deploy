@@ -450,6 +450,15 @@
     mode: "0755"
   register: hermes_vast
 
+- name: MC Hub command for mchub agents (the owner's packs, beta included)
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/hermes/mchub.py"
+    dest: /opt/platform/hermes/mchub.py
+    owner: root
+    group: root
+    mode: "0755"
+  register: hermes_mchub
+
 - name: Boss and ops commands for the boss agent (boss, ops)
   ansible.builtin.copy:
     src: "{{ platform_src }}/hermes/{{ item }}"
@@ -512,6 +521,7 @@
       or (hermes_boss_cmd.changed and item.agent.boss | default(false))
       or (hermes_drive.changed and item.agent.drive is defined)
       or (hermes_vast.changed and item.agent.vast | default(false))
+      or (hermes_mchub.changed and item.agent.mchub | default(false))
       or (hermes_claude_settings.changed and item.agent.claude_code | default(false)) }}
   ansible.builtin.shell: |
     {% if item.agent.name == hermes_self %}

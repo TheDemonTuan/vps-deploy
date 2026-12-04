@@ -39,7 +39,7 @@ hermes_agents:
   # The owner's video edit/render agent, @tdt_hermes_video_bot. Drive: the owner's
   # (nguyenviettuanbp@gmail.com) "Hermes/hermes-video". vast: Lunar Rewind renders on Vast.ai.
   # web and desktop: its own Webapp (https://hermes-video.thedemontuan.dev) and browser, signed in
-  # by the owner on its Screen there.
-  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.5-flash-lite, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF, vast: true, web: {name: hermes-video-web, bridge: br-hermes-vw, subnet: 172.31.248.56/29}, desktop: true}
+  # by the owner on its Screen there. mchub: the owner's MC Hub packs (thedemontuan.dev), beta included.
+  - {name: hermes-video, volume: video, bridge: br-hermes-vid, subnet: 172.31.248.16/28, provider: cpa-gemini, model: gemini-3.5-flash-lite, bot_api: true, bare: true, render_offload: true, drive: 12XRhqgZnKbNLOHwkfzHmHy9bPOtfU9oF, vast: true, mchub: true, web: {name: hermes-video-web, bridge: br-hermes-vw, subnet: 172.31.248.56/29}, desktop: true}
 # CLIProxyAPI (group_vars/edge.yml): the client API for this node's agents, and a copy of Home's database.
 cliproxyapi: true
