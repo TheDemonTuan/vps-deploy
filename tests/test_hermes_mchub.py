@@ -1,7 +1,15 @@
+import hashlib
 import importlib.machinery
 import importlib.util
+import io
+import json
+import os
+import tempfile
 import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 loader = importlib.machinery.SourceFileLoader('mchub', str(ROOT / 'platform/hermes/mchub.py'))
@@ -76,6 +84,182 @@ class Pick(unittest.TestCase):
         with self.assertRaises(ValueError):
             mchub.wanted('skin')
         self.assertEqual(mchub.wanted('Java-Pack'), mchub.wanted('java'))
+
+
+def zipped(entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def media(body, name):
+    return f'/media/{hashlib.sha256(body).hexdigest()[:32]}/{name}'
+
+
+DATAPACK = zipped({'pack.mcmeta': json.dumps({'pack': {'pack_format': 88}}), 'data/s/function/a.mcfunction': 'say hi'})
+
+
+class Response:
+    """http.client.HTTPResponse as mchub reads it."""
+
+    def __init__(self, body, status=200, length=-1):
+        self.status, self.body = status, io.BytesIO(body)
+        self.headers = {} if length is None else {'Content-Length': str(len(body) if length == -1 else length)}
+
+    def getheader(self, name, default=None):
+        return self.headers.get(name, default)
+
+    def read(self, n=-1):
+        return self.body.read(n)
+
+
+class Workspace(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.addCleanup(setattr, mchub, 'WORKSPACE', mchub.WORKSPACE)
+        mchub.WORKSPACE = self.dir.name
+        self.out = os.path.join(self.dir.name, 'out')
+
+    def serve(self, response):
+        return mock.patch.object(mchub, 'request', return_value=response)
+
+
+class Download(Workspace):
+    def test_a_verified_file_is_saved_once_and_never_overwritten(self):
+        path = media(DATAPACK, 'pack.zip')
+        with self.serve(Response(DATAPACK)):
+            report = mchub.download(path, self.out)
+        self.assertEqual((report['bytes'], report['sha256'], report['size_checked']),
+                         (len(DATAPACK), hashlib.sha256(DATAPACK).hexdigest(), True))
+        self.assertEqual((report['zip_ok'], report['kind'], report['pack']), (True, 'datapack', {'pack_format': 88}))
+        self.assertEqual(Path(report['path']).read_bytes(), DATAPACK)
+        with self.serve(Response(b'other')) as request, self.assertRaises(SystemExit):
+            mchub.download(path, self.out)
+        request.assert_not_called()
+        self.assertEqual(Path(report['path']).read_bytes(), DATAPACK)
+
+    def test_a_hash_or_size_mismatch_keeps_nothing(self):
+        with self.serve(Response(DATAPACK)), self.assertRaises(SystemExit):
+            mchub.download(media(b'other bytes', 'pack.zip'), self.out)
+        self.assertEqual(os.listdir(self.out), [])
+        with self.serve(Response(DATAPACK, length=len(DATAPACK) + 1)), self.assertRaises(SystemExit):
+            mchub.download(media(DATAPACK, 'pack.zip'), self.out)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_paths_outside_the_media_pattern_are_refused_before_any_request(self):
+        a = '/media/' + 'a' * 32
+        for path in (a + '/../x.zip', a + '/a/b.zip', '/media/x/y.zip', a + '/.hidden', 'https://modrinth.com/x'):
+            with self.subTest(path=path), self.serve(Response(DATAPACK)) as request, self.assertRaises(SystemExit):
+                mchub.download(path, self.out)
+            request.assert_not_called()
+
+    def test_the_output_stays_in_the_workspace(self):
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        link = os.path.join(self.dir.name, 'link')
+        os.symlink(elsewhere.name, link)
+        for out in (elsewhere.name, link):
+            with self.subTest(out=out), self.serve(Response(DATAPACK)) as request, self.assertRaises(SystemExit):
+                mchub.download(media(DATAPACK, 'pack.zip'), out)
+            request.assert_not_called()
+        self.assertEqual(os.listdir(elsewhere.name), [])
+
+    def test_pack_kind_from_contents(self):
+        cases = {
+            DATAPACK: ('datapack', {'pack_format': 88}),
+            zipped({'pack.mcmeta': '{"pack": {"min_format": 88, "max_format": 94}}', 'data/a': '', 'assets/b': ''}):
+                ('datapack+resourcepack', {'min_format': 88, 'max_format': 94}),
+            zipped({'BP/manifest.json': '{}', 'RP/manifest.json': '{}'}): ('bedrock', {}),
+            zipped({'fabric.mod.json': '{}'}): ('fabric', {}),
+            zipped({'Saitama/pack.mcmeta': '{}', 'Saitama/data/a': ''}): ('unknown', {}),
+        }
+        for i, (body, (kind, pack)) in enumerate(cases.items()):
+            file = Path(self.dir.name, f'{i}.zip')
+            file.write_bytes(body)
+            with self.subTest(kind=kind):
+                self.assertEqual(mchub.pack_info(str(file)), {'zip': True, 'zip_ok': True, 'kind': kind, 'pack': pack})
+        file = Path(self.dir.name, 'pack.rar')
+        file.write_bytes(b'not a zip')
+        self.assertEqual(mchub.pack_info(str(file))['zip'], False)
+
+    def test_kind_matches_target(self):
+        for target, kind in (('datapack', 'datapack+resourcepack'), ('addon', 'bedrock'), ('mod', 'fabric'), ('map', 'unknown')):
+            self.assertTrue(mchub.kind_matches(target, kind), (target, kind))
+        for target, kind in (('resourcepack', 'datapack'), ('datapack', 'unknown'), ('forge', 'fabric')):
+            self.assertFalse(mchub.kind_matches(target, kind), (target, kind))
+
+
+class Cli(Workspace):
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = mchub.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_key_goes_only_into_the_authorization_header(self):
+        sent = []
+
+        class Connection:
+            def __init__(self, host, timeout=None):
+                self.host = host
+
+            def request(self, method, path, headers=None):
+                sent.append((self.host, method, path, headers))
+
+            def getresponse(self):
+                return Response(b'{"error": {"code": "UNAUTHENTICATED"}}', status=401)
+
+        with mock.patch.dict(os.environ, {'MCHUB_KEY': 's3cr3t'}), \
+                mock.patch.object(mchub.http.client, 'HTTPSConnection', Connection), \
+                self.assertRaises(SystemExit) as done:
+            self.run_main('show', 'saitama')
+        host, method, path, headers = sent[0]
+        self.assertEqual((host, method, path), ('thedemontuan.dev', 'GET', '/api/bot/posts/saitama'))
+        self.assertEqual(headers['Authorization'], 'Bearer s3cr3t')
+        self.assertTrue(headers['User-Agent'].startswith('mchub/'))
+        self.assertIn('401', str(done.exception.code))
+        self.assertNotIn('s3cr3t', str(done.exception.code))
+
+    def test_an_ambiguous_get_exits_3_with_candidates(self):
+        with mock.patch.object(mchub, 'api', return_value=POST):
+            code, out, err = self.run_main('get', 'saitama', '--target', 'datapack')
+        self.assertEqual(code, 3)
+        self.assertIn('Datapack 1.21', out)
+        self.assertIn('--all', err)
+
+    def test_two_search_hits_are_listed_not_guessed(self):
+        hits = {'items': [{'slug': 'saitama', 'title': 'Saitama', 'locale': 'en'}, {'slug': 'saitama-vi', 'title': 'Saitama', 'locale': 'vi'}]}
+        with mock.patch.object(mchub, 'api', side_effect=lambda path: hits if '?' in path else None):
+            code, out, _ = self.run_main('show', 'saitam')
+        self.assertEqual(code, 3)
+        self.assertIn('saitama-vi', out)
+
+    def test_one_search_hit_is_used_and_named(self):
+        hits = {'items': [{'slug': 'saitama', 'title': 'Saitama'}]}
+        answers = {'/api/bot/posts/saitama': POST}
+        with mock.patch.object(mchub, 'api', side_effect=lambda path: hits if '?' in path else answers.get(path)):
+            code, out, err = self.run_main('show', 'saitam')
+        self.assertEqual(code, 0)
+        self.assertIn('saitama', err)
+        self.assertIn('Datapack 1.21', out)
+
+    def test_get_saves_into_the_default_dir_and_flags_a_kind_mismatch(self):
+        release = {'version': '3.2.0', 'beta': True, 'downloads': [
+            {'label': 'Datapack', 'target': 'datapack', 'mcVersion': '26.3', 'url': media(DATAPACK, 'saitama-dp.zip')},
+            {'label': 'Resource pack', 'target': 'resourcepack', 'mcVersion': '26.3', 'url': media(DATAPACK, 'saitama-rp.zip')}]}
+        post = {**POST, 'releases': [release]}
+        with mock.patch.object(mchub, 'api', return_value=post), \
+                mock.patch.object(mchub, 'request', side_effect=lambda path: Response(DATAPACK)):
+            code, out, err = self.run_main('get', 'saitama', '--mc', '26.3', '--target', 'datapack')
+            self.assertEqual(code, 0, err)
+            self.assertTrue(Path(self.dir.name, 'mchub/saitama-3.2.0/saitama-dp.zip').is_file())
+            code, out, err = self.run_main('get', 'saitama', '--target', 'resourcepack', '--json')
+        self.assertEqual(code, 5)
+        self.assertIn('WARNING', err)
+        self.assertEqual(json.loads(out)[0]['kind'], 'datapack')
 
 
 if __name__ == '__main__':

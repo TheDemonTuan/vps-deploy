@@ -22,7 +22,22 @@ Examples:
 Reads the site's bot API (mc-hub-api `admin bot-key`) with MCHUB_KEY from the agent's .env, never the
 public download pages: no captcha, nothing counted. Mounted at /usr/local/bin/mchub in `mchub` agents.
 """
+import argparse
+import hashlib
+import http.client
+import json
+import os
 import re
+import sys
+import tempfile
+import urllib.parse
+import zipfile
+import zlib
+
+WORKSPACE = "/opt/data/workspace"
+BASE = os.environ.get("MCHUB_URL", "https://thedemontuan.dev")
+# Cloudflare refuses Python's default "Python-urllib" agent with 403.
+USER_AGENT = "mchub/1"
 
 # mc-hub-api model/validate.go: mediaPathRe (uploaded files), mcVersionRe, mcRangeSepRe.
 MEDIA = re.compile(r"^/media/([0-9a-f]{32})/([A-Za-z0-9_][A-Za-z0-9._-]{0,99})$")
@@ -114,3 +129,241 @@ def pick(post, version=None, mc=None, targets=(), label=None, everything=False):
     if external:
         raise NoMatch("not a file on MC Hub (an external link, not downloaded): " + ", ".join(external), candidates)
     return release, chosen
+
+
+def die(msg):
+    sys.exit(f"mchub: {msg}")
+
+
+def request(path):
+    """GET BASE + path with the bot key. http.client follows no redirect, so the key never leaves BASE."""
+    key = os.environ.get("MCHUB_KEY", "")
+    if not key:
+        die("this bot has no MC Hub key (MCHUB_KEY is not set)")
+    url = urllib.parse.urlsplit(BASE)
+    connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = connection(url.netloc, timeout=120)
+    conn.request("GET", url.path.rstrip("/") + path, headers={"Authorization": f"Bearer {key}", "User-Agent": USER_AGENT})
+    return conn.getresponse()
+
+
+def api(path):
+    """The JSON the bot API answers at path; None for 404 (no such post)."""
+    resp = request(path)
+    body = resp.read()
+    if resp.status == 404:
+        return None
+    try:
+        data = json.loads(body)
+    except ValueError:
+        die(f"{path}: HTTP {resp.status}, not JSON")
+    if resp.status != 200:
+        code = data.get("error", {}).get("code", "") if isinstance(data, dict) else ""
+        die(f"{path}: HTTP {resp.status} {code}".rstrip())
+    return data
+
+
+POST_COLS = ("slug", "title", "locale", "category", "version", "hasBeta")
+FILE_COLS = ("version", "date", "beta", "label", "type", "target", "mcVersion", "size", "languages", "url")
+
+
+def resolve(name):
+    """The published post `name` (slug or alias), else the one post whose title or slug contains it."""
+    post = api("/api/bot/posts/" + urllib.parse.quote(name.strip().lower(), safe=""))
+    if post is not None:
+        return post
+    found = api("/api/bot/posts?limit=50&q=" + urllib.parse.quote(name.strip(), safe=""))
+    if found is None:
+        die("the site has no bot API (an mc-hub-api without `admin bot-key`)")
+    hits = found.get("items") or []
+    if len(hits) != 1:
+        raise NoMatch(f"{len(hits)} published posts match {name!r}" + ("; rerun with one slug" if hits else ""),
+                      [{c: h.get(c) for c in POST_COLS} for h in hits])
+    print(f"mchub: {name!r} is the post {hits[0]['slug']} ({hits[0].get('title', '')})", file=sys.stderr)
+    return api("/api/bot/posts/" + urllib.parse.quote(hits[0]["slug"], safe="")) or die(f"{hits[0]['slug']} is gone")
+
+
+def download(path, out_dir):
+    """Save the MC Hub file at `path` into out_dir: byte count and SHA-256 checked, nothing overwritten."""
+    m = MEDIA.match(path)
+    if not m:
+        die(f"{path!r} is not an MC Hub file path")
+    file_id, name = m.groups()
+    out, root = os.path.realpath(out_dir), os.path.realpath(WORKSPACE)
+    if os.path.commonpath([out, root]) != root:
+        die(f"{out_dir} is outside {WORKSPACE}")
+    os.makedirs(out, exist_ok=True)
+    dest = os.path.join(out, name)
+    if os.path.lexists(dest):
+        die(f"{dest} already exists: pick another --out")
+    resp = request(path)
+    if resp.status != 200:
+        die(f"{path}: HTTP {resp.status}")
+    length = resp.getheader("Content-Length")
+    digest, n = hashlib.sha256(), 0
+    tmp = tempfile.NamedTemporaryFile(dir=out, prefix=f".{name}.", suffix=".part", delete=False)
+    try:
+        with tmp:
+            while chunk := resp.read(1 << 20):
+                tmp.write(chunk)
+                digest.update(chunk)
+                n += len(chunk)
+        sha = digest.hexdigest()
+        if length is not None and length.strip() != str(n):
+            die(f"{name}: received {n} bytes, the site's file has {length}")
+        # The media id is the first 128 bits of the file's SHA-256 (mc-hub-api media.Ingest).
+        if sha[:32] != file_id:
+            die(f"{name}: SHA-256 {sha} does not match the file's id {file_id}")
+        os.chmod(tmp.name, 0o644)
+        os.link(tmp.name, dest)  # refuses a dest that appeared meanwhile: never overwrite
+    finally:
+        os.unlink(tmp.name)
+    return {"path": dest, "bytes": n, "sha256": sha, "size_checked": length is not None, **pack_info(dest)}
+
+
+LOADER_FILES = (("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"),
+                ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge"))
+
+
+def pack_info(file):
+    """What a file holds, from its ZIP entries only (nothing is extracted): kind and pack.mcmeta formats."""
+    if not zipfile.is_zipfile(file):
+        return {"zip": False, "zip_ok": None, "kind": None, "pack": {}}
+    try:
+        with zipfile.ZipFile(file) as z:
+            # shortcut: testzip inflates every entry (CPU, no disk); fine for the owner's own uploads of
+            # at most 95 MiB, revisit if mchub ever reads files from elsewhere.
+            ok = z.testzip() is None
+            names = z.namelist()
+            top = {n.split("/", 1)[0] for n in names if "/" in n}
+            pack = {}
+            if "pack.mcmeta" in names:
+                try:
+                    meta = json.loads(z.read("pack.mcmeta").decode("utf-8-sig")).get("pack", {})
+                    pack = {k: meta[k] for k in ("pack_format", "min_format", "max_format", "supported_formats") if k in meta}
+                except (ValueError, AttributeError, TypeError):
+                    pass
+                kind = "+".join(k for k, d in (("datapack", "data"), ("resourcepack", "assets")) if d in top) or "unknown"
+            elif any(n.count("/") <= 1 and n.rsplit("/", 1)[-1] == "manifest.json" for n in names) \
+                    or any(n.endswith((".mcpack", ".mcaddon")) for n in names):
+                kind = "bedrock"
+            else:
+                kind = next((k for f, k in LOADER_FILES if f in names), "unknown")
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
+        return {"zip": True, "zip_ok": False, "kind": "unknown", "pack": {}}
+    return {"zip": True, "zip_ok": ok, "kind": kind, "pack": pack}
+
+
+def kind_matches(target, kind):
+    """Whether a file's contents fit the target the site gives it; contents that cannot be read (not a
+    ZIP) or targets without a checkable layout (modpack, shader, map) are not judged."""
+    if kind is None:
+        return True
+    if target in ("datapack", "resourcepack"):
+        return target in kind.split("+")
+    if target == "addon":
+        return kind == "bedrock"
+    if target == "mod":
+        return kind in LOADERS
+    if target in LOADERS:
+        return kind == target
+    return True
+
+
+def text(v):
+    if isinstance(v, list):
+        return ",".join(map(str, v))
+    if v is True:
+        return "yes"
+    return "" if v is None or v is False else str(v)
+
+
+def table(items, cols):
+    cells = [list(cols)] + [[text(it.get(c)) for c in cols] for it in items]
+    widths = [max(len(row[i]) for row in cells) for i in range(len(cols))]
+    for row in cells:
+        print("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
+
+
+def show_rows(items, as_json):
+    if as_json:
+        print(json.dumps(items, ensure_ascii=False, indent=1))
+    elif items:
+        table(items, FILE_COLS if "url" in items[0] else POST_COLS)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="mchub", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    search = sub.add_parser("search", help="posts whose title or slug contains the words")
+    search.add_argument("words", nargs="+")
+    show = sub.add_parser("show", help="every release and file of a post")
+    show.add_argument("name")
+    get = sub.add_parser("get", help="download the files the filters select, verified")
+    get.add_argument("name")
+    get.add_argument("--version", help="release version (default: the newest, beta included)")
+    get.add_argument("--mc", help="Minecraft version the file must support, e.g. 26.3")
+    get.add_argument("--target", action="append", default=[], help="file kind, repeatable: datapack, resourcepack, bedrock, java, mod...")
+    get.add_argument("--label", help="text the file's label must contain")
+    get.add_argument("--all", action="store_true", help="take every file that matches, not exactly one per target")
+    get.add_argument("--out", help=f"directory inside {WORKSPACE} (default: {WORKSPACE}/mchub/<slug>-<version>)")
+    for p in (search, show, get):
+        p.add_argument("--json", action="store_true", help="print JSON")
+    a = ap.parse_args(argv)
+    for word in getattr(a, "target", []):
+        try:
+            wanted(word)
+        except ValueError as e:
+            ap.error(str(e))
+    try:
+        if a.cmd == "search":
+            found = api("/api/bot/posts?limit=50&q=" + urllib.parse.quote(" ".join(a.words), safe=""))
+            if found is None:
+                die("the site has no bot API (an mc-hub-api without `admin bot-key`)")
+            items = [{c: h.get(c) for c in POST_COLS} for h in found.get("items") or []]
+            show_rows(items, a.json)
+            return 0 if items else 3
+        post = resolve(a.name)
+        if a.cmd == "show":
+            if a.json:
+                print(json.dumps({"slug": post.get("slug"), "title": post.get("title"), "category": post.get("category"),
+                                  "beta": bool(post.get("beta")), "files": rows(post)}, ensure_ascii=False, indent=1))
+            else:
+                print(f"{post.get('slug')}: {post.get('title')} ({post.get('category')})")
+                table(rows(post), FILE_COLS)
+            return 0
+        release, files = pick(post, a.version, a.mc, a.target, a.label, a.all)
+        version = release.get("version", "")
+        out = a.out or os.path.join(WORKSPACE, "mchub", f"{post['slug']}-{re.sub(r'[^A-Za-z0-9._-]', '-', version) or 'release'}")
+        beta = bool(post.get("beta") or release.get("beta"))
+        reports = []
+        for d in files:
+            report = download(d["url"], out)
+            report.update(label=d.get("label", ""), target=target_of(post, d), mcVersion=d.get("mcVersion", ""),
+                          languages=d.get("languages") or [], version=version, beta=beta)
+            reports.append(report)
+    except NoMatch as e:
+        print(f"mchub: {e}", file=sys.stderr)
+        show_rows(e.rows, a.json)
+        return 3
+    except (OSError, http.client.HTTPException) as e:
+        die(f"{type(e).__name__}: {e}")
+    if a.json:
+        print(json.dumps(reports, ensure_ascii=False, indent=1))
+    for r in reports:
+        if not a.json:
+            pack = " ".join(f"{k} {text(v)}" for k, v in r["pack"].items())
+            print(f"saved {r['path']}  {r['bytes']} bytes  sha256 ok  size {'ok' if r['size_checked'] else 'not sent, sha256 only'}"
+                  f"  zip {'ok' if r['zip_ok'] else 'n/a' if not r['zip'] else 'DAMAGED'}  contents {r['kind'] or 'n/a'} {pack}".rstrip()
+                  + f"  (site: {r['target']}, MC {r['mcVersion'] or '?'}, {r['label']}, {version}{' beta' if beta else ''})")
+    damaged = [r for r in reports if r["zip"] and not r["zip_ok"]]
+    odd = [r for r in reports if not kind_matches(r["target"], r["kind"])]
+    for r in damaged:
+        print(f"mchub: ERROR {r['path']}: the ZIP is damaged (the site's own file is)", file=sys.stderr)
+    for r in odd:
+        print(f"mchub: WARNING {r['path']}: the site says {r['target']}, its contents are {r['kind']}", file=sys.stderr)
+    return 1 if damaged else 5 if odd else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
