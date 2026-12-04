@@ -648,7 +648,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `pack_format` are reported. mc-hub-api stores only the key's SHA-256 (`admin bot-key`, in the
   database, so every replica knows it). The key is set or rotated with two root commands: on n4,
   this writes the key into the `.env` without printing it and prints only its SHA-256:
-  `umask 077; f=/etc/platform/hermes-video/.env; k=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); { grep -v "^MCHUB_KEY=" "$f" || true; printf "MCHUB_KEY=%s\n" "$k"; } > "$f.new"; chown root:10000 "$f.new"; chmod 0640 "$f.new"; mv "$f.new" "$f"; printf %s "$k" | sha256sum | cut -d" " -f1`.
+  `set -euo pipefail; umask 077; f=/etc/platform/hermes-video/.env; k=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); { grep -v "^MCHUB_KEY=" "$f" || true; printf "MCHUB_KEY=%s\n" "$k"; } > "$f.new"; chown root:10000 "$f.new"; chmod 0640 "$f.new"; mv "$f.new" "$f"; printf %s "$k" | sha256sum | cut -d" " -f1`.
   Then on n1 (the writer) store it with
   `docker exec mc-hub-api-<slot> /app/mc-hub-api admin bot-key <sha256>`, and recreate the agent
   (`--tags hermes`, or `boss hermes-video restart`). `admin bot-key off` revokes it.

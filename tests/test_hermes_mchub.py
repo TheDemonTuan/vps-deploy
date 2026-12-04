@@ -17,7 +17,7 @@ mchub = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.n
 loader.exec_module(mchub)
 
 A, B, C, D, E = ('/media/' + c * 32 for c in 'abcde')
-POST = {'slug': 'saitama', 'title': 'Saitama', 'category': 'datapack', 'beta': False, 'releases': [
+POST = {'slug': 'saitama', 'title': 'Saitama', 'category': 'datapack', 'locale': 'en', 'beta': False, 'releases': [
     {'version': '3.2.0', 'date': '2026-12-04', 'beta': True, 'downloads': [
         {'label': 'Datapack', 'type': 'direct', 'target': 'datapack', 'mcVersion': '26.1 – 26.4', 'url': A + '/saitama-dp.zip', 'size': '1 MB', 'languages': ['en', 'vi']},
         {'label': 'Resource pack', 'type': 'direct', 'target': 'resourcepack', 'mcVersion': '26.1 – 26.4', 'url': B + '/saitama-rp.zip', 'size': '8 MB'},
@@ -41,6 +41,20 @@ class Pick(unittest.TestCase):
     def test_newest_release_is_the_default_even_in_beta(self):
         release, files = mchub.pick(POST, mc='26.3', targets=['bedrock'])
         self.assertEqual((release['version'], labels(files)), ('3.2.0', ['Bedrock']))
+
+    def test_newest_is_by_date_not_list_order(self):
+        # Admins order releases by hand; the site picks the newest by date (mc-hub-api handlers_retention.go).
+        post = {**POST, 'releases': POST['releases'][::-1]}
+        release, files = mchub.pick(post, mc='26.3', targets=['bedrock'])
+        self.assertEqual((release['version'], labels(files)), ('3.2.0', ['Bedrock']))
+        self.assertEqual(mchub.rows(post)[0]['version'], '3.2.0')
+
+    def test_versions_equal_after_normalising_are_ambiguous_unless_exact(self):
+        post = {**POST, 'releases': [{**POST['releases'][0], 'version': 'v3.2.0'}, {**POST['releases'][1], 'version': '3.2.0'}]}
+        with self.assertRaises(mchub.NoMatch) as caught:
+            mchub.pick(post, 'V3.2.0')
+        self.assertIn('v3.2.0', str(caught.exception))
+        self.assertEqual(mchub.pick(post, '3.2.0', targets=['datapack'], label='old')[0]['date'], '2026-11-01')
 
     def test_minecraft_ranges_compare_numerically(self):
         for version, spec in (('1.21.9', '1.21.2 – 1.21.10'), ('26.3.0', '26.3'), ('26.3', '26.1-26.4')):
@@ -86,9 +100,9 @@ class Pick(unittest.TestCase):
         self.assertEqual(mchub.wanted('Java-Pack'), mchub.wanted('java'))
 
 
-def zipped(entries):
+def zipped(entries, compression=zipfile.ZIP_DEFLATED):
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(buf, 'w', compression) as z:
         for name, data in entries.items():
             z.writestr(name, data)
     return buf.getvalue()
@@ -148,6 +162,17 @@ class Download(Workspace):
         with self.serve(Response(DATAPACK, length=len(DATAPACK) + 1)), self.assertRaises(SystemExit):
             mchub.download(media(DATAPACK, 'pack.zip'), self.out)
         self.assertEqual(os.listdir(self.out), [])
+
+    def test_without_content_length_the_hash_alone_verifies(self):
+        with self.serve(Response(DATAPACK, length=None)):
+            report = mchub.download(media(DATAPACK, 'pack.zip'), self.out)
+        self.assertEqual((report['bytes'], report['size_checked']), (len(DATAPACK), False))
+        self.assertEqual(Path(report['path']).read_bytes(), DATAPACK)
+
+    def test_a_zip_name_that_holds_no_zip_is_damaged(self):
+        file = Path(self.dir.name, 'pack.zip')
+        file.write_bytes(b'PK\x03\x04trunc')
+        self.assertEqual(mchub.pack_info(str(file)), {'zip': True, 'zip_ok': False, 'kind': None, 'pack': {}})
 
     def test_paths_outside_the_media_pattern_are_refused_before_any_request(self):
         a = '/media/' + 'a' * 32
@@ -223,6 +248,38 @@ class Cli(Workspace):
         self.assertIn('401', str(done.exception.code))
         self.assertNotIn('s3cr3t', str(done.exception.code))
 
+    def test_a_missing_key_stops_before_any_request(self):
+        with mock.patch.dict(os.environ), mock.patch.object(mchub.http.client, 'HTTPSConnection') as connection, \
+                self.assertRaises(SystemExit) as done:
+            os.environ.pop('MCHUB_KEY', None)
+            self.run_main('show', 'saitama')
+        self.assertIn('MCHUB_KEY is not set', str(done.exception.code))
+        connection.assert_not_called()
+
+    def get_one(self, body, name='saitama-dp.zip'):
+        post = {**POST, 'releases': [{'version': '3.2.0', 'date': '2026-12-04', 'downloads': [
+            {'label': 'Datapack', 'target': 'datapack', 'mcVersion': '26.3', 'url': media(body, name)}]}]}
+        with mock.patch.object(mchub, 'api', return_value=post), \
+                mock.patch.object(mchub, 'request', side_effect=lambda path: Response(body)):
+            return self.run_main('get', 'saitama', '--target', 'datapack')
+
+    def test_a_zip_that_holds_no_zip_exits_1(self):
+        code, out, err = self.get_one(b'PK\x03\x04trunc')
+        self.assertEqual(code, 1)
+        self.assertIn('DAMAGED', out)
+
+    def test_a_bad_crc_is_damaged_and_exits_1(self):
+        body = zipped({'pack.mcmeta': '{"pack": {"pack_format": 88}}', 'data/s/function/a.mcfunction': 'say hi'}, zipfile.ZIP_STORED)
+        code, out, err = self.get_one(body.replace(b'say hi', b'say ho', 1))
+        self.assertEqual(code, 1)
+        self.assertIn('damaged', err)
+
+    def test_show_names_the_posts_locale(self):
+        with mock.patch.object(mchub, 'api', return_value={**POST, 'slug': 'saitama-vi', 'locale': 'vi'}):
+            code, out, _ = self.run_main('show', 'saitama-vi')
+        self.assertEqual(code, 0)
+        self.assertIn('saitama-vi: Saitama (datapack, vi)', out)
+
     def test_an_ambiguous_get_exits_3_with_candidates(self):
         with mock.patch.object(mchub, 'api', return_value=POST):
             code, out, err = self.run_main('get', 'saitama', '--target', 'datapack')
@@ -259,7 +316,7 @@ class Cli(Workspace):
             code, out, err = self.run_main('get', 'saitama', '--target', 'resourcepack', '--json')
         self.assertEqual(code, 5)
         self.assertIn('WARNING', err)
-        self.assertEqual(json.loads(out)[0]['kind'], 'datapack')
+        self.assertEqual((json.loads(out)[0]['kind'], json.loads(out)[0]['locale']), ('datapack', 'en'))
 
 
 if __name__ == '__main__':

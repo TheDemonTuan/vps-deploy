@@ -88,9 +88,15 @@ def wanted(word):
     return WORDS[key]
 
 
+def newest_first(post):
+    """The post's releases by date (YYYY-MM-DD), newest first, ties in list order: admins order them by
+    hand, so the site picks the newest by date too (mc-hub-api handlers_retention.go)."""
+    return sorted(post.get("releases") or [], key=lambda r: r.get("date", ""), reverse=True)
+
+
 def rows(post, releases=None):
     """One row per file, newest release first: what `show` prints and an ambiguous pick lists."""
-    releases = (post.get("releases") or []) if releases is None else releases
+    releases = newest_first(post) if releases is None else releases
     return [{"version": r.get("version", ""), "date": r.get("date", ""), "beta": bool(post.get("beta") or r.get("beta")),
              "label": d.get("label", ""), "type": d.get("type", ""), "target": target_of(post, d),
              "mcVersion": d.get("mcVersion", ""), "size": d.get("size", ""), "languages": d.get("languages") or [],
@@ -101,13 +107,17 @@ def rows(post, releases=None):
 def pick(post, version=None, mc=None, targets=(), label=None, everything=False):
     """The release (`version`, else the newest, beta included) and the files the filters select: exactly
     one per requested target, or one in all without targets, unless `everything`. Never a guess."""
-    releases = post.get("releases") or []
+    releases = newest_first(post)
     if version:
-        want = version.strip().lower().removeprefix("v")
-        found = [r for r in releases if r.get("version", "").strip().lower().removeprefix("v") == want]
-        if not found:
-            raise NoMatch(f"{post['slug']} has no release {version!r}; its releases: "
-                          + ", ".join(r.get("version", "") for r in releases), rows(post))
+        # The exact name first, so "3.2.0" still picks one when "v3.2.0" exists too.
+        found = [r for r in releases if r.get("version", "").strip() == version.strip()]
+        if len(found) != 1:
+            want = version.strip().lower().removeprefix("v")
+            found = [r for r in releases if r.get("version", "").strip().lower().removeprefix("v") == want]
+        if len(found) != 1:
+            names = ", ".join(r.get("version", "") for r in (found or releases))
+            raise NoMatch(f"{post['slug']} has no release {version!r}; its releases: {names}" if not found else
+                          f"{len(found)} releases of {post['slug']} match {version!r} ({names}): give the exact one", rows(post))
         release = found[0]
     elif releases:
         release = releases[0]
@@ -221,6 +231,7 @@ def download(path, out_dir):
     return {"path": dest, "bytes": n, "sha256": sha, "size_checked": length is not None, **pack_info(dest)}
 
 
+ZIP_NAMES = (".zip", ".mcpack", ".mcaddon", ".mcworld", ".jar", ".mrpack")
 LOADER_FILES = (("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"),
                 ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge"))
 
@@ -228,7 +239,8 @@ LOADER_FILES = (("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"),
 def pack_info(file):
     """What a file holds, from its ZIP entries only (nothing is extracted): kind and pack.mcmeta formats."""
     if not zipfile.is_zipfile(file):
-        return {"zip": False, "zip_ok": None, "kind": None, "pack": {}}
+        named_zip = file.lower().endswith(ZIP_NAMES)  # a ZIP by name that is none is damaged
+        return {"zip": named_zip, "zip_ok": False if named_zip else None, "kind": None, "pack": {}}
     try:
         with zipfile.ZipFile(file) as z:
             # shortcut: testzip inflates every entry (CPU, no disk); fine for the owner's own uploads of
@@ -327,9 +339,11 @@ def main(argv=None):
         if a.cmd == "show":
             if a.json:
                 print(json.dumps({"slug": post.get("slug"), "title": post.get("title"), "category": post.get("category"),
-                                  "beta": bool(post.get("beta")), "files": rows(post)}, ensure_ascii=False, indent=1))
+                                  "locale": post.get("locale", ""), "beta": bool(post.get("beta")), "files": rows(post)},
+                                 ensure_ascii=False, indent=1))
             else:
-                print(f"{post.get('slug')}: {post.get('title')} ({post.get('category')})")
+                # A translation's releases can lag its en original (mc-hub-api retention.go), so name the locale.
+                print(f"{post.get('slug')}: {post.get('title')} ({post.get('category')}, {post.get('locale', '')})")
                 table(rows(post), FILE_COLS)
             return 0
         release, files = pick(post, a.version, a.mc, a.target, a.label, a.all)
@@ -340,7 +354,7 @@ def main(argv=None):
         for d in files:
             report = download(d["url"], out)
             report.update(label=d.get("label", ""), target=target_of(post, d), mcVersion=d.get("mcVersion", ""),
-                          languages=d.get("languages") or [], version=version, beta=beta)
+                          languages=d.get("languages") or [], version=version, beta=beta, locale=post.get("locale", ""))
             reports.append(report)
     except NoMatch as e:
         print(f"mchub: {e}", file=sys.stderr)
@@ -355,7 +369,7 @@ def main(argv=None):
             pack = " ".join(f"{k} {text(v)}" for k, v in r["pack"].items())
             print(f"saved {r['path']}  {r['bytes']} bytes  sha256 ok  size {'ok' if r['size_checked'] else 'not sent, sha256 only'}"
                   f"  zip {'ok' if r['zip_ok'] else 'n/a' if not r['zip'] else 'DAMAGED'}  contents {r['kind'] or 'n/a'} {pack}".rstrip()
-                  + f"  (site: {r['target']}, MC {r['mcVersion'] or '?'}, {r['label']}, {version}{' beta' if beta else ''})")
+                  + f"  (site: {r['target']}, MC {r['mcVersion'] or '?'}, {r['label']}, {version}{' beta' if beta else ''}, {r['locale']})")
     damaged = [r for r in reports if r["zip"] and not r["zip_ok"]]
     odd = [r for r in reports if not kind_matches(r["target"], r["kind"])]
     for r in damaged:
