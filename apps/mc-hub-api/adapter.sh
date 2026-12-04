@@ -57,6 +57,18 @@ http:
     mc-hub-api-write-body-limit:
       buffering:
         maxRequestBodyBytes: 65536
+    # Reader pictures for showcase threads: the API caps them at 10 MiB, asks for Turnstile and
+    # re-encodes them; here a few per minute per visitor.
+    mc-hub-api-upload-rate-limit:
+      rateLimit:
+        average: 6
+        period: 1m
+        burst: 3
+        sourceCriterion:
+          requestHeaderName: CF-Connecting-IP
+    mc-hub-api-upload-body-limit:
+      buffering:
+        maxRequestBodyBytes: 11534336
   routers:
     mc-hub-api-deny-internal:
       rule: "($api_hosts) && PathPrefix(\`/internal\`)"
@@ -87,6 +99,12 @@ http:
       entryPoints: [web]
       priority: 300
       middlewares: [mc-hub-api-route-generation, tunnel-only, mc-hub-api-write-rate-limit, mc-hub-api-inflight, mc-hub-api-write-body-limit, mc-hub-api-security-headers]
+      service: mc-hub-api-service
+    mc-hub-api-site-upload:
+      rule: "($site_hosts) && Method(\`POST\`) && Path(\`/api/forum/images\`)"
+      entryPoints: [web]
+      priority: 350
+      middlewares: [mc-hub-api-route-generation, tunnel-only, mc-hub-api-upload-rate-limit, mc-hub-api-inflight, mc-hub-api-upload-body-limit, mc-hub-api-security-headers]
       service: mc-hub-api-service
     mc-hub-api-internal:
       rule: "Path(\`/api/posts\`) || PathPrefix(\`/api/posts/\`) || PathPrefix(\`/api/pages/\`) || Path(\`/api/settings\`) || Path(\`/api/stats\`) || Path(\`/api/auth/me\`) || Path(\`/api/feedback\`) || Path(\`/api/forum/threads\`) || PathPrefix(\`/api/forum/threads/\`)"
