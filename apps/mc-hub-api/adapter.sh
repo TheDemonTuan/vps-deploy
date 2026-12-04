@@ -89,7 +89,7 @@ http:
       middlewares: [mc-hub-api-route-generation, tunnel-only, mc-hub-api-write-rate-limit, mc-hub-api-inflight, mc-hub-api-write-body-limit, mc-hub-api-security-headers]
       service: mc-hub-api-service
     mc-hub-api-internal:
-      rule: "Path(\`/api/posts\`) || PathPrefix(\`/api/posts/\`) || PathPrefix(\`/api/pages/\`) || Path(\`/api/settings\`) || Path(\`/api/stats\`) || Path(\`/api/auth/me\`)"
+      rule: "Path(\`/api/posts\`) || PathPrefix(\`/api/posts/\`) || PathPrefix(\`/api/pages/\`) || Path(\`/api/settings\`) || Path(\`/api/stats\`) || Path(\`/api/auth/me\`) || Path(\`/api/feedback\`) || Path(\`/api/forum/threads\`) || PathPrefix(\`/api/forum/threads/\`)"
       entryPoints: [internal]
       priority: 500
       middlewares: [internal-only, mc-hub-api-security-headers]

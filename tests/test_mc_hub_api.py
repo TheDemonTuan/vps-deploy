@@ -49,7 +49,8 @@ class McHubApi(unittest.TestCase):
             internal = routers['mc-hub-api-internal']
             self.assertEqual((internal['entryPoints'], internal['middlewares'][0]), (['internal'], 'internal-only'))
             self.assertEqual(set(re.findall(r'Path(?:Prefix)?\(`([^`]*)`\)', internal['rule'])),
-                             {'/api/posts', '/api/posts/', '/api/pages/', '/api/settings', '/api/stats', '/api/auth/me'})
+                             {'/api/posts', '/api/posts/', '/api/pages/', '/api/settings', '/api/stats', '/api/auth/me',
+                              '/api/feedback', '/api/forum/threads', '/api/forum/threads/'})
             self.assertNotIn('Host(', internal['rule'])
             reads, writes = routers['mc-hub-api-site-router'], routers['mc-hub-api-site-write']
             self.assertIn('mc-hub-api-rate-limit', reads['middlewares'])
