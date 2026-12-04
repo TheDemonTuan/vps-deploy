@@ -176,7 +176,7 @@ cliproxyapi_homes: "{{ postgres_nodes }}"
 # quota page resets Codex and Claude limits): a release of router-for-me/Cli-Proxy-API-Management-Center
 # and the SHA-256 of its management.html, which Renovate updates with the version.
 # renovate: datasource=github-release-attachments depName=router-for-me/Cli-Proxy-API-Management-Center
-cliproxyapi_panel_version: v1.29.3
-cliproxyapi_panel_sha256: 6021c019954d8c6ae8071740f81e9a7591e0cd946ed38f8cc546885e743d4516
+cliproxyapi_panel_version: v1.29.5
+cliproxyapi_panel_sha256: d072c8de222dae4e3d4d0469d91e432e51574ee292e6e128df23f196d39da94a
 # Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
 cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"
