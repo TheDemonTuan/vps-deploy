@@ -555,10 +555,11 @@ runs it (fields: `ansible/group_vars/edge.yml`):
 |---|---|---|---|---|---|
 | `hermes`, profile `default` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
 | `hermes`, profile `daily` (daily assistant) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.5-flash-lite` | `hermes` |
+| `hermes`, profile `minecraft-pack` (Minecraft packs, repo mc-packs) | n4 | `@tdt_hermes_minecraft_pack_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
 | `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.5-flash-lite` | `hermes-anhthu` |
 
-`hermes` (both profiles) and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
+`hermes` (every profile) and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash-Lite (Gemini 3.8
 Flash left Antigravity on 2026-11-30). `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
@@ -578,14 +579,19 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
-- Profiles (`profiles:` in `hermes_agents`, only `hermes`): `default` (coding, `/opt/data`) and
-  `daily` (`/opt/data/profiles/daily`) share one container, one gateway (Hermes serves every
+- Profiles (`profiles:` in `hermes_agents`, only `hermes`): `default` (coding, `/opt/data`),
+  `daily` (`/opt/data/profiles/daily`) and `minecraft-pack` (`/opt/data/profiles/minecraft-pack`)
+  share one container, one gateway (Hermes serves every
   profile from it) and one managed scope: the same tools, rights, approvals, `boss`, `ops` and
   Webapp. Each has its own bot, sessions, memory, skills, cron jobs, workspace, default model and
   role (`prompt`, kept in a vps-deploy block of its `SOUL.md`; the managed system prompt is
   shared). `hermes -p daily …` (or `-p default`) works in the other one: `hermes -p daily -z
   "<task>"` hands it a task, `hermes -p daily cron list` lists its jobs. A new profile in host_vars
-  is created by the role (`hermes profile create`, with Hermes' bundled skills).
+  is created by the role (`hermes profile create`, with Hermes' bundled skills); its bot's token goes
+  in `/etc/platform/hermes/<profile>.env` first (root:10000 0640, `TELEGRAM_BOT_TOKEN=`; BotFather:
+  Threaded Mode on, groups off, like `@tdt_hermes_n3_bot`). `minecraft-pack` works in its clone of
+  the private repo `TheDemonTuan/mc-packs` (its `terminal.cwd`, its skills through
+  `skills.external_dirs`, its JDKs, Xvfb and venvs under its own home: that repo's README).
 - Web (`web:` in `hermes_agents`, `hermes` and `hermes-video`): the Webapp (Hermes' Desktop
   workspace in a browser: chats, sessions, files, models, skills, cron, the Screen) at
   `https://hermes.thedemontuan.dev` and `https://hermes-video.thedemontuan.dev`.
@@ -625,7 +631,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   lines (`tool_progress: off`): their prompt has them say in plain words what they are doing, their
   progress (parts done, render percentage, time left) and what came out, and the "still working"
   notice gives the minutes. Telegram's own defaults show
-  nothing but "typing". Files go to a chat only from `/opt/data/workspace`, Hermes' cache or
+  nothing but "typing". Files go to a chat only from the workspaces (`/opt/data/workspace` and each
+  profile's `/opt/data/profiles/<profile>/workspace`), Hermes' cache or
   files written in the last 10 minutes (`gateway.strict`). A file, photo, video or link sent without
   a request is only acknowledged: every agent's prompt waits for what to do with it.
 - Google Drive (`drive: <folder id>`, both video agents): `drive ls|get|put|mkdir`
