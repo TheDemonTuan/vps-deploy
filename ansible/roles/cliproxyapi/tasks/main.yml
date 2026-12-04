@@ -317,6 +317,66 @@
     chdir: /opt/platform/cliproxyapi
   register: cliproxyapi_up
   changed_when: cliproxyapi_up.stderr is search('Creat|Recreat|Start')
+  # Home fences a node's fingerprint for a few minutes after a restart ("fingerprint is fenced"):
+  # the container exits until then and --wait fails at once; a second wait sees it healthy.
+  until: cliproxyapi_up.rc == 0
+  retries: 2
+  delay: 60
+
+# platform/cliproxyapi/plugins/antigravity-system-relocate, tested and built here for this node's
+# architecture into /var/lib/cliproxyapi/plugins (~/plugins in the container: Home's plugins.dir);
+# Home's plugins.configs turns it on. `--tags cliproxyapi-plugins` runs these alone.
+# CLIProxyAPI's own: it loads a plugin from a copy it makes in .shadow beside it (its /tmp is noexec).
+- name: CLIProxyAPI plugins directory
+  ansible.builtin.file:
+    path: /var/lib/cliproxyapi/plugins
+    state: directory
+    owner: "10010"
+    group: "10010"
+    mode: "0755"
+  register: cliproxyapi_plugins_dir
+  tags: cliproxyapi-plugins
+
+- name: CLIProxyAPI plugin source
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/cliproxyapi/plugins/antigravity-system-relocate/"
+    dest: /opt/platform/cliproxyapi/plugins/antigravity-system-relocate/
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  register: cliproxyapi_plugin_source
+  tags: cliproxyapi-plugins
+
+- name: CLIProxyAPI plugin built
+  ansible.builtin.stat:
+    path: /var/lib/cliproxyapi/plugins/antigravity-system-relocate.so
+  register: cliproxyapi_plugin
+  tags: cliproxyapi-plugins
+
+# A loaded library is never written over: the new one takes the name by rename.
+- name: Build the CLIProxyAPI plugin
+  when: (cliproxyapi_plugin_source.changed or not cliproxyapi_plugin.stat.exists) and not ansible_check_mode
+  ansible.builtin.shell: |
+    set -eu
+    out=$(mktemp -d /var/lib/cliproxyapi/.plugin-build.XXXXXX)
+    trap 'rm -rf "$out"' EXIT
+    docker build --quiet --output type=local,dest="$out" /opt/platform/cliproxyapi/plugins/antigravity-system-relocate
+    chmod 0644 "$out/antigravity-system-relocate.so"
+    mv -f "$out/antigravity-system-relocate.so" /var/lib/cliproxyapi/plugins/
+  register: cliproxyapi_plugin_build
+  changed_when: true
+  tags: cliproxyapi-plugins
+
+# CLIProxyAPI reads its plugin files at start and on a change of Home's settings only. Same wait as
+# its container: healthy once Home took the node, about 2 min after a restart.
+- name: CLIProxyAPI loads the plugin
+  when: (cliproxyapi_plugins_dir.changed or cliproxyapi_plugin_build.changed) and not ansible_check_mode
+  ansible.builtin.command: docker compose up -d --wait --wait-timeout 300 --force-recreate cliproxyapi
+  args:
+    chdir: /opt/platform/cliproxyapi
+  changed_when: true
+  tags: cliproxyapi-plugins
 
 # Traefik (the edge role's, watching dynamic/): the API and panel hosts.
 - name: CLIProxyAPI routes
