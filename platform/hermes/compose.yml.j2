@@ -129,6 +129,11 @@ services:
       # SSH key, vast-api-key and vast-ssh-key, in the policy directory).
       - ./vast-lunar.py:/usr/local/bin/vast-lunar:ro,z
 {% endif %}
+{% if agent.mchub | default(false) %}
+      # `mchub`: the owner's MC Hub packs, beta included, by the site's own release metadata (mchub.py;
+      # MCHUB_KEY in its .env, a read-only key mc-hub-api knows only by its SHA-256).
+      - ./mchub.py:/usr/local/bin/mchub:ro,z
+{% endif %}
 {% if agent.claude_code | default(false) %}
       # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
       - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z

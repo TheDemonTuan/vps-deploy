@@ -638,6 +638,20 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   days). Their prompt: up or down when the user asks, never delete or overwrite. Files from
   elsewhere in the Drive: move them, or add a shortcut, into the folder. Anh Thu sees her
   agent's folder once the owner shares it with her.
+- MC Hub packs (`mchub: true`, only `hermes-video`): `mchub search|show|get`
+  (`platform/hermes/mchub.py`, mounted at `/usr/local/bin/mchub`) reads the site's bot API on
+  `https://thedemontuan.dev/api/bot/` with `MCHUB_KEY` from the agent's `.env`. It sees every
+  published post, beta releases included, and picks files by the site's own release metadata
+  (version, Minecraft version or range, target). It stops with exit 3 and the candidates rather
+  than guess, and downloads through `/media/` uncounted, with no captcha and no ad proof. Each file
+  is checked (bytes, the SHA-256 its media id is cut from, ZIP), and its contents' kind and
+  `pack_format` are reported. mc-hub-api stores only the key's SHA-256 (`admin bot-key`, in the
+  database, so every replica knows it). The key is set or rotated with two root commands: on n4,
+  this writes the key into the `.env` without printing it and prints only its SHA-256:
+  `umask 077; f=/etc/platform/hermes-video/.env; k=$(od -An -N32 -tx1 /dev/urandom | tr -d " \n"); { grep -v "^MCHUB_KEY=" "$f" || true; printf "MCHUB_KEY=%s\n" "$k"; } > "$f.new"; chown root:10000 "$f.new"; chmod 0640 "$f.new"; mv "$f.new" "$f"; printf %s "$k" | sha256sum | cut -d" " -f1`.
+  Then on n1 (the writer) store it with
+  `docker exec mc-hub-api-<slot> /app/mc-hub-api admin bot-key <sha256>`, and recreate the agent
+  (`--tags hermes`, or `boss hermes-video restart`). `admin bot-key off` revokes it.
 - Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n4): it manages every other agent
   (`hermes_boss_nodes`: n3's `hermes-anhthu`, n4's `hermes-video`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
@@ -845,7 +859,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
   proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
-  token `hermes-render-n3-n4`: bucket `hermes-render`, n3's and n4's IPs). An agent can still read its own
+  token `hermes-render-n3-n4`: bucket `hermes-render`, n3's and n4's IPs), `hermes-video`
+  `MCHUB_KEY` (its read-only MC Hub bot key; mc-hub-api keeps only its SHA-256, see "MC Hub packs"). An agent can still read its own
   file: rotate its bot token and keys if it is ever suspected. A Drive agent's token:
   `/etc/platform/<agent>-drive/rclone.conf` (10001:10001 0600, never in the agent): a `[drive]`
   remote, `type = drive`, `scope = drive`, the `client_id` and `client_secret` of the owner's
