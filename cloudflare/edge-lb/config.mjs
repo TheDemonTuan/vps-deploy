@@ -68,7 +68,7 @@ export default {
         6.06
       ],
       "name": "n7-nxs-nl-x86-6c16g",
-      "weight": 0
+      "weight": 30
     }
   },
   "rules": {
