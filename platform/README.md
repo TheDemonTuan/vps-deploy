@@ -380,7 +380,9 @@ the nodes' `opc` keys); CI only lints it.
    A provider image with a root password (n5, NexoSystems' AlmaLinux 9.9, SELinux enforcing): the
    n3 steps over that password once, then `00-hardening.conf` and `passwd -l root` at once. Its
    sshd refuses an address for minutes after a few `ssh-keyscan` runs (`PerSourcePenalties`): one
-   connection per vantage point (n5: through n3 with `-J`, the others' later agreeing).
+   connection per vantage point (n5: through n3 with `-J`, the others' later agreeing). Its panel
+   reinstalls another image in a few minutes (n7 came as Rocky Linux 9: reinstalled as AlmaLinux 9,
+   the fleet's EL); that image has no firewalld and ships kdump enabled.
    No IPv6 on a node (n5's came with one: `nmcli con mod "System eth0" ipv6.method disabled`):
    the fleet knows nodes by their IPv4 (`ssh.address` in the WAF's lease rule, the Worker, the R2
    token filters), and curl preferred IPv6, so the edge refused n5's lease renewals (403).
@@ -979,10 +981,10 @@ renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shade
   checks): only the owner's recordings, projects, packs and music go onto them, and the only key
   that reaches them is public.
 
-## CLIProxyAPI (n1, n2, n3, n4, n5, n6)
+## CLIProxyAPI (n1, n2, n3, n4, n5, n6, n7)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all six. All are nodes of
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all seven. All are nodes of
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0, which runs on both
 database nodes (`cliproxyapi_homes`: n1, n2) over one PostgreSQL database `home` (below): every
 account, client key and setting. Home refreshes the tokens and picks the account of each
