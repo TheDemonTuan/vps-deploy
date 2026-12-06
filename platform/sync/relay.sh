@@ -9,7 +9,7 @@
 # Level 0 (each new transaction, kept there at least 5 minutes) every second, the other levels (a
 # restore's base, the follower's gap fill) every minute. /relay/at: when a pass last reached the
 # writer (unix seconds), first written after a complete copy; the follower starts on it and
-# peer.sh checks its age. role.sh empties /relay on every switch.
+# peer.sh checks its age. role.sh empties /relay when it follows another source (a retry resumes it).
 # Env: PRIMARY_SSH (<ip>:22), PRIMARY_HOST_KEY (pinned) and LTX_SUFFIX, from role.sh's
 # litestream-primary.env.
 set -eu

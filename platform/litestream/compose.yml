@@ -18,7 +18,7 @@
 # /etc/platform/litestream-primary.env: PRIMARY_SSH (<ip>:22) and PRIMARY_HOST_KEY (the writer's
 # "ecdsa-sha2-nistp256 AAAA…" host key).
 # /etc/platform/sync_key: this node's SFTP client key (owner 1000, 0600), see platform/README.md.
-# /var/lib/platform-relay/mc-hub-api: owner 1000 (ansible), emptied by role.sh on every switch.
+# /var/lib/platform-relay/mc-hub-api: owner 1000 (ansible), emptied by role.sh when it follows another source.
 name: litestream
 x-hardening: &hardening
   restart: unless-stopped

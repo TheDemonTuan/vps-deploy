@@ -108,8 +108,12 @@ become() {
         { echo 'local database does not cover the durable floor' >&2; return 1; }
     fi
     rm -rf "$base" "$volume/.mc-hub.db-litestream"
-    # The relay's mirror of the writer followed until now (platform/sync/relay.sh).
-    [ ! -d "$relay" ] || find "$relay" -mindepth 1 -delete
+    # The relay's mirror of the writer followed until now (platform/sync/relay.sh). A retry of the
+    # same switch keeps it: from a far writer (n7 from n1: 71 MB of LTX at ~180 KB/s, 14 minutes)
+    # the first copy outlasts the restore's wait below, and wiping it made every retry start over.
+    if [ "$want" != replica ] || [ "$(cat "$follows" 2>/dev/null)" != "$follow" ]; then
+      [ ! -d "$relay" ] || find "$relay" -mindepth 1 -delete
+    fi
     if [ "$want" = primary ]; then
       printf '%s\n' $apps >>"$stopped"
       # From here on retries must preserve the new LTX files and the validated database.
