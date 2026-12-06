@@ -60,6 +60,15 @@ export default {
       ],
       "name": "n6-hdz-bom-x86-12c24g",
       "weight": 30
+    },
+    "n7": {
+      "ip": "5.175.245.64",
+      "location": [
+        50.89,
+        6.06
+      ],
+      "name": "n7-nxs-nl-x86-6c16g",
+      "weight": 0
     }
   },
   "rules": {
@@ -144,7 +153,8 @@ export default {
         "n3",
         "n4",
         "n5",
-        "n6"
+        "n6",
+        "n7"
       ],
       "primary": "n1",
       "rules": "mc-hub-api",
@@ -158,7 +168,8 @@ export default {
         "n3",
         "n4",
         "n5",
-        "n6"
+        "n6",
+        "n7"
       ],
       "primary": "n1",
       "rules": "cliproxyapi",
@@ -172,7 +183,8 @@ export default {
         "n3",
         "n4",
         "n5",
-        "n6"
+        "n6",
+        "n7"
       ],
       "primary": "n1",
       "rules": "cliproxyapi",
@@ -186,7 +198,8 @@ export default {
         "n3",
         "n4",
         "n5",
-        "n6"
+        "n6",
+        "n7"
       ],
       "primary": "n1",
       "rules": "mc-hub",

@@ -1,0 +1,3 @@
+# CLIProxyAPI (group_vars/edge.yml): the client API nearest Europe's clients, with n5. No Hermes agent yet
+# (n4's move here: hermes_agents from n4's host_vars, hermes_boss_host, its volumes and /etc/platform/hermes*).
+cliproxyapi: true
