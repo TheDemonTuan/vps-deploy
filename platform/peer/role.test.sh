@@ -59,6 +59,8 @@ check "a writer missing from the nodes file is refused" '[ "$rc" = 1 ] && [ "$(f
 
 touch "$t/stuck"; rc=$(run n1)
 check "an unfinished restore keeps the apps stopped and fails" '[ "$rc" = 1 ] && grep -qx mc-hub-api-blue "$t/peer/stopped-apps"'
+mkdir -p "$t/relay/mc-hub-api/copy"; echo partial >"$t/relay/mc-hub-api/copy/part"; rc=$(run n1)
+check "a retry of it resumes the relay's copy" '[ "$rc" = 1 ] && [ "$(cat "$t/relay/mc-hub-api/copy/part" 2>/dev/null)" = partial ]'
 rm "$t/stuck"; rc=$(run n1)
 check "the next run finishes it" '[ "$rc" = 0 ] && grep -qx "docker start mc-hub-api-blue" "$t/log" && [ ! -e "$t/peer/stopped-apps" ]'
 
