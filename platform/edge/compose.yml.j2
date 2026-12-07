@@ -3,7 +3,7 @@ services:
   # Two replicas of this node's tunnel (one token): a crashed, hung or OOM-killed connector, or one
   # whose QUIC stalls, leaves the other. Metrics on host loopback for vmagent (18083, 18084).
   cloudflared: &cloudflared
-    image: cloudflare/cloudflared:2026.11.2
+    image: cloudflare/cloudflared:2026.12.0
     container_name: edge-cloudflared
     restart: unless-stopped
     user: 1000:1000
