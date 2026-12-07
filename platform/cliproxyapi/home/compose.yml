@@ -7,7 +7,7 @@
 name: cliproxyapi-home
 services:
   home:
-    image: eceasy/cli-proxy-api-home:v1.3.0@sha256:f1ca8e930be763d25488fc98c2ab02c6f63d8bad69bfac0acaf1746331d7fc33
+    image: eceasy/cli-proxy-api-home:v1.3.1@sha256:5d2d0e9a9c2d6f7c941084244525d9b63c5960cd39e2cd2e231abde2c2a9f49c
     container_name: cliproxyapi-home
     restart: unless-stopped
     # On the edge-cliproxyapi bridge's gateway only: this node's CLIProxyAPI and Traefik reach it

@@ -6,7 +6,7 @@
 name: cliproxyapi
 services:
   cliproxyapi:
-    image: eceasy/cli-proxy-api:v8.1.14@sha256:45f5b4c230f05634ff96f6cf59dfd30b12a4d01254256339dbafeb64a35ae453
+    image: eceasy/cli-proxy-api:v8.1.17@sha256:e82783f73cfa5032d0b8f6c028117574b2d1c2ddca22b3f00aff41708d3e03ac
     container_name: cliproxyapi
     restart: unless-stopped
     # No -config: the settings come from Home, which it dials at 172.31.246.1:8327 (HOME_JWT).
