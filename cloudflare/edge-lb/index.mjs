@@ -8,7 +8,8 @@
 //
 // Sites with a `lease` (one Durable Object per lease name) send writes to the lease's writer,
 // queue the `queue_paths` writes while it is down, are health-checked with Telegram alerts, and
-// keep `edge_cache` reads in the Cache API (stale when every node fails). Four voters check every
+// keep `edge_cache` reads in the Cache API (renewed in the background within a page's
+// stale-while-revalidate, stale when every node fails). Four voters check every
 // node: the cron (every minute, wherever Cloudflare runs it) and one object per region in VANTAGES
 // (every 30 s, from where it was created). The votes steer reads: a node most voters saw fail
 // twice in a row, or a replica whose follower stopped confirming it is current, is tried last; a
@@ -71,6 +72,10 @@ const REPLAYED_HEADERS = ["content-type", "user-agent", "accept-language"];
 // Cache API copies carry the origin's Cache-Control and their store time in these headers.
 const ORIGIN_CC = "x-edge-origin-cache-control";
 const STORED = "x-edge-stored";
+// A copy served past its freshness (within the page's stale-while-revalidate) is renewed by one
+// node in the background, once at a time per copy in an isolate; the node gets this long for headers.
+const REFRESH_MS = 10_000;
+const refreshing = new Set();
 // Load-aware weights: each check's highest "busy" per node (its /healthz: the larger of load per
 // CPU and in-flight requests over their cap) feeds an EWMA; above LOAD_HOT the node's weight
 // factor steps down by a quarter (to 0.25 at least), below LOAD_COOL it climbs back an eighth per
@@ -308,12 +313,14 @@ async function route(request, url, site, env, ctx, meta) {
   const cf = immutable ? { cacheTtlByStatus: { "200-299": 31536000, "300-599": -1 } } : {};
   const cache = rules.edge_cache;
   const cached = !primary && cache && request.method === "GET" && !request.headers.has("authorization") && cache.paths.some((p) => new RegExp(p).test(url.pathname));
-  let key, hit;
+  // Past Cloudflare's own cache: this Worker's copy is the only one, so a purge (the version below) is exact.
+  const outgoing = cached ? new Request(request, { cache: "no-store" }) : request;
+  let key, hit, renew = false;
   if (cached) {
     // The key keeps only the query parameters the path's handler reads (edge_cache.query): any
     // other parameter would mint a fresh entry per value and send a flood straight to the nodes.
     // The request itself still goes out unchanged. The lease's version is bumped after each
-    // fanout (the admin's cache purge) reached every node.
+    // fanout (the admin's cache purge) reached every node, and by a node's purge (mchub-import.sh).
     const keyUrl = new URL(url);
     const read = Object.entries(cache.query ?? {}).find(([p]) => new RegExp(p).test(url.pathname))?.[1] ?? [];
     keyUrl.search = "";
@@ -323,9 +330,14 @@ async function route(request, url, site, env, ctx, meta) {
     keyUrl.searchParams.set("__edge_v", String(state.version));
     key = new Request(keyUrl, { method: "GET" });
     hit = await caches.default.match(key);
-    if (hit && Date.now() - Number(hit.headers.get(STORED)) < cache.ttl_seconds * 1000) {
-      meta.outcome = "hit";
-      return fromCache(hit, "HIT");
+    if (hit) {
+      const age = Date.now() - Number(hit.headers.get(STORED));
+      const { fresh, renewable } = lifetime(hit, cache);
+      if (age < fresh) {
+        meta.outcome = "hit";
+        return fromCache(hit, "HIT");
+      }
+      renew = age < renewable;
     }
   }
 
@@ -340,6 +352,16 @@ async function route(request, url, site, env, ctx, meta) {
   const patient = primary && rules.primary_paths.some((p) => new RegExp(p).test(url.pathname));
   if (primary && !state.down?.includes(state.writer) && (patient || !(downUntil.get(state.writer) > Date.now()))) {
     order = [state.writer, ...order.filter((n) => n !== state.writer)];
+  }
+  // Past its freshness but within the page's stale-while-revalidate: this copy at once, while the
+  // reader's first node renews it in the background.
+  if (renew) {
+    if (!refreshing.has(key.url)) {
+      refreshing.add(key.url);
+      ctx.waitUntil(refresh(outgoing, order[0], site, key, cache.stale_seconds));
+    }
+    meta.outcome = "updating";
+    return fromCache(hit, "UPDATING");
   }
   // The read races: the first node, then the next each time timing.ttfbMs passes without its
   // headers (the slow one keeps running) or at once when one fails, up to TRIES nodes while this
@@ -356,7 +378,7 @@ async function route(request, url, site, env, ctx, meta) {
   const start = () => {
     const node = order[started++];
     const attempt = { node, controller: new AbortController() };
-    attempt.result = send(request, node, site, 0, cf, attempt.controller.signal).then((response) => ({ attempt, response }), (error) => ({ attempt, error }));
+    attempt.result = send(outgoing, node, site, 0, cf, attempt.controller.signal).then((response) => ({ attempt, response }), (error) => ({ attempt, error }));
     running.add(attempt);
     clearTimeout(timer);
     // A patient read on the writer waits for its headers; past ttfbMs any other is raced by the
@@ -390,7 +412,7 @@ async function route(request, url, site, env, ctx, meta) {
       if (response && usable(response)) {
         abandon();
         budget.tokens = Math.min(10, budget.tokens + 0.2);
-        if (cached && storable(response)) store(ctx, key, response, cache.stale_seconds);
+        if (cached && storable(response)) ctx.waitUntil(store(key, response, cache.stale_seconds));
         return response;
       }
       drop(last);
@@ -508,8 +530,9 @@ function covers(position, floor) {
   return validPosition(position) && position.epoch === floor.epoch && position.txid >= floor.txid;
 }
 
-// POST /__edge/lease/<name> {"op": "beat" | "promote", "force"?: true, "synced"?: <unix seconds>, "txid"?: <16 hex>},
+// POST /__edge/lease/<name> {"op": "beat" | "promote" | "purge", "force"?: true, "synced"?: <unix seconds>, "txid"?: <16 hex>},
 // only from a node's own address with "Authorization: Bearer <NODE_KEY>"; the node is the one the address belongs to.
+// purge moves the edge cache version, as the admin's fanout does (mchub-import.sh after an import).
 async function nodeLease(request, name, client, env) {
   const node = NODE_BY_IP.get(client);
   const site = Object.values(config.sites).find((s) => s.lease === name && s.nodes.includes(node));
@@ -538,7 +561,7 @@ async function nodeLease(request, name, client, env) {
     }
     return new Response(null, { status: 503 });
   }
-  if (scoped || (op !== "beat" && op !== "promote")) return new Response("Bad Request", { status: 400 });
+  if (scoped || (op !== "beat" && op !== "promote" && op !== "purge")) return new Response("Bad Request", { status: 400 });
   leases.delete(name);
   return lease(env, site, { op, node, force: force === true, synced: Number(synced) || 0, txid: TXID.test(txid) ? txid : "", position: validPosition(position) ? position : null });
 }
@@ -566,8 +589,8 @@ async function pinKey(env) {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`pin:${env.NODE_KEY}`)));
 }
 
-// Only what the origin lets a shared cache store: public or no-cache (stored, revalidated after
-// ttl_seconds), never private, no-store, a Set-Cookie or a Vary beyond Accept-Encoding.
+// Only what the origin lets a shared cache store: public or no-cache (stored, fresh as lifetime
+// says), never private, no-store, a Set-Cookie or a Vary beyond Accept-Encoding.
 function storable(response) {
   const control = response.headers.get("cache-control") || "";
   const vary = (response.headers.get("vary") || "").toLowerCase().replace(/\s/g, "");
@@ -575,13 +598,38 @@ function storable(response) {
     (vary === "" || vary === "accept-encoding");
 }
 
-// The copy stays for stale_seconds (served fresh for ttl_seconds, then only when every node fails).
-function store(ctx, key, response, seconds) {
+// How long after it was stored a copy is fresh, and until when it is served at once while one node
+// renews it (ms): the origin's X-Edge-Cache-Control max-age and stale-while-revalidate (mc-hub sets them
+// per page), else ttl_seconds and no renewal; never past stale_seconds.
+function lifetime(response, cache) {
+  const control = response.headers.get("x-edge-cache-control") || "";
+  const seconds = (name) => Number(new RegExp(`(?:^|[\\s,])${name}=(\\d+)`, "i").exec(control)?.[1]);
+  const maxAge = seconds("max-age");
+  const swr = seconds("stale-while-revalidate");
+  const fresh = Math.min(Number.isFinite(maxAge) ? maxAge : cache.ttl_seconds, cache.stale_seconds);
+  return { fresh: fresh * 1000, renewable: Math.min(fresh + (Number.isFinite(swr) ? swr : 0), cache.stale_seconds) * 1000 };
+}
+
+// One node renews a copy served past its freshness. A failure leaves the copy for the next reader to try again.
+async function refresh(request, node, site, key, seconds) {
+  try {
+    const response = await send(request, node, site, REFRESH_MS);
+    if (storable(response)) await store(key, response, seconds);
+    await response.body?.cancel();
+  } catch {
+    // the copy stays
+  } finally {
+    refreshing.delete(key.url);
+  }
+}
+
+// The copy stays for stale_seconds (fresh as lifetime says, then served while renewed or when every node fails).
+function store(key, response, seconds) {
   const copy = new Response(response.clone().body, response);
   copy.headers.set(ORIGIN_CC, response.headers.get("cache-control") || "");
   copy.headers.set(STORED, String(Date.now()));
   copy.headers.set("Cache-Control", `public, max-age=${seconds}`);
-  ctx.waitUntil(caches.default.put(key, copy));
+  return caches.default.put(key, copy);
 }
 
 function fromCache(hit, outcome) {
@@ -886,4 +934,4 @@ function loadFactors(s, now) {
   return Object.fromEntries(Object.entries(s.load ?? {}).filter(([, l]) => l.factor < 1 && now - l.at < LOAD_MS).map(([n, l]) => [n, l.factor]));
 }
 
-export const _test = { downUntil, leases, timing, checks, budget };
+export const _test = { downUntil, leases, timing, checks, budget, refreshing };

@@ -4,7 +4,8 @@
 # The other nodes need nothing: Litestream copies the database to them within about a second and
 # the files go to R2, which they read; the script waits until every replica has the import.
 # Then it clears each node's page cache (mc-hub's POST /internal/revalidate, from inside the
-# container), so pages show the import at once and Cloudflare's edge copy within about 2 minutes.
+# container) and moves the edge's cache version (edge-lb's lease purge, from the writer's own
+# address with its NODE_KEY), so pages show the import at once and every edge copy within about 30 s.
 # MCHUB_NODES: ssh aliases of every node (default: the host ids, hosts/*.yml).
 set -euo pipefail
 bundle=${1:?usage: mchub-import.sh BUNDLE_DIR}
@@ -60,3 +61,11 @@ for host in $reachable; do
     else echo "$host: $c page cache NOT cleared; POST /admin/revalidate from a signed-in admin tab" >&2; fi
   done
 done
+# The key goes through curl's config on stdin, never on a command line (as peer.sh renews the lease).
+if ssh "$target" 'sudo bash -s' <<'EOF'
+. /etc/platform/peer.env
+printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/platform/edge-node-key)" |
+  curl -fsS -m 20 -o /dev/null -K - -H 'content-type: application/json' -d '{"op":"purge"}' "$LEASE_URL"
+EOF
+then echo "$target: edge cache purged"
+else echo "$target: edge cache NOT purged; edge copies show the import as they expire (pages: up to 12 min). POST /admin/revalidate from a signed-in admin tab" >&2; fi

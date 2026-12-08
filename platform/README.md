@@ -71,11 +71,17 @@ flowchart LR
     `X-Edge-Replay` (Worker `REPLAY_KEY` = `edge-replay-key` in the mc-hub-api volume). Comments
     and feedback are not queued: their Turnstile token lasts 5 minutes and a copy would post twice.
   - `edge_cache`: GETs of the listed paths without the session cookie stay in the Cache API
-    for `ttl_seconds` and are served stale for `stale_seconds` when every node fails; only
-    responses marked `public` or `no-cache`. The key carries the lease's version, bumped after
-    each `fanout` reached every node, so an admin's purge reaches every colo, and only the query
-    parameters `edge_cache.query` lists for the path (pages: none), so random parameters cannot
-    turn the cache off; the node still gets the query as sent.
+    for `ttl_seconds`, or for a page's own `X-Edge-Cache-Control` `max-age` (mc-hub sends it); past
+    that, within the page's `stale-while-revalidate`, the copy answers at once (`X-Edge-Cache:
+    UPDATING`) while the reader's first node renews it in the background, once at a time per copy
+    and isolate; later still, the nodes answer first and the copy only when every node fails
+    (`stale_seconds`). Only responses marked `public` or `no-cache`; their node fetches skip
+    Cloudflare's own cache, so the Worker's copy is the only one. The key carries the lease's
+    version, bumped after each `fanout` reached every node and by a node's `purge` (lease call
+    from its own address with `NODE_KEY`; `mchub-import.sh` after an import), so a purge reaches
+    every colo within `leaseMs` (30 s), and only the query parameters `edge_cache.query` lists for
+    the path (pages: none), so random parameters cannot turn the cache off; the node still gets the
+    query as sent.
   - `immutable_paths` (`/_astro/`): served by the edge cache; a miss that a node answers 404
     (a deploy reaches the nodes one after another) is tried on the next node, and only 2xx
     is cached.
@@ -95,7 +101,7 @@ flowchart LR
     peaked at 28). Node addresses are not limited; the API's per-endpoint throttles stay the
     real limits. Approximate, and addresses behind one carrier NAT share it.
   - Workers Analytics Engine dataset `edge_lb`, a point per request: node, method, outcome
-    (origin, hit, stale, queued, unavailable, bucket, limited, pinned: a probe), status, milliseconds.
+    (origin, hit, updating, stale, queued, unavailable, bucket, limited, pinned: a probe), status, milliseconds.
     `edge_lb.py --operation stats` sums the last hour (token: Account Analytics Read).
 - **Edge WAF & Rulesets** (`cloudflare/tofu/rulesets.tf`, OpenTofu; Free plan: 5 custom rules and
   1 rate limiting rule per zone, no regex): what an origin refuses anyway stops at Cloudflare,
