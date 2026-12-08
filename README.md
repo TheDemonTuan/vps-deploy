@@ -265,11 +265,14 @@ UID 1000 with a read-only root, and deploy independently.
   allow policy "MC Hub admins" (exact emails,
   edited only in the dashboard). The API host routes only `/healthz` (deploy probes, the
   edge's checks); everything else there hits `deny-internal`, and Cloudflare blocks it first.
-- Edge cache: `mc-hub-cache.yml` (survey, then apply) keeps one rule
-  (`mc-hub-public-edge-cache`) on the cache-settings entrypoint of the site domain's zone.
-  It covers the site host except `/api/`, `/admin` and requests with `__Host-mch_session`;
-  edge TTL follows origin and bypasses when absent, so only pages the frontend marks
-  (`Cloudflare-CDN-Cache-Control`) and the immutable `/media` and `/_astro` files are cached.
+- Edge cache: edge-lb keeps mc-hub's pages (their `X-Edge-Cache-Control`) and post reads in its
+  Cache API and fetches them past Cloudflare's cache (platform/README.md, `edge_cache`); an admin
+  save or `mchub-import.sh` purges every copy. `mc-hub-cache.yml` (survey, then apply) keeps one rule
+  (`mc-hub-public-edge-cache`) on the cache-settings entrypoint of the site domain's zone, which
+  matters for pages only while edge-lb is unrouted. It covers the site host except `/api/`,
+  `/admin` and requests with `__Host-mch_session`; edge TTL follows origin and bypasses when
+  absent, so only pages the frontend marks (`Cloudflare-CDN-Cache-Control`) and the immutable `/media` and
+  `/_astro` files are cached.
 - Changing `apps/mc-hub-api/adapter.sh` means the live route no longer matches the next
   release: before installing it, re-render the route with that release's adapter at the
   current slot and generation (`deployctl status`) and replace the route file atomically.

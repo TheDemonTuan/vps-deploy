@@ -91,6 +91,7 @@ beforeEach(() => {
   Object.assign(_test.budget ?? {}, { tokens: 10 });
   _test.downUntil.clear();
   _test.leases.clear();
+  _test.refreshing.clear();
   _test.timing.ttfbMs = 3_000;
   _test.timing.holdMs = 50;
   _test.timing.holdStepMs = 5;
@@ -255,8 +256,9 @@ test('only a node (or the cron, with the derived pin key) may pin a read; a pinn
   await call('/healthz', { headers: { 'X-Edge-Node': 'n2', 'X-Edge-Pin': 'node-key' } }, clientOn('n1'));
   assert.deepEqual(calls.map((c) => c.node), ['n2', 'n1', 'n1', 'n2', 'n1']);
   assert.equal(calls[3].headers.has('x-edge-pin'), false);
-  // A pinned read skips Cloudflare's cache; reads balanced to a node do not.
-  assert.deepEqual(calls.map((c) => c.cache), ['no-store', 'default', 'default', 'no-store', 'default']);
+  // A pinned read skips Cloudflare's cache, and so does a read the edge cache keeps (/healthz is
+  // under its pages: the Worker's copy is the only one); a write does not.
+  assert.deepEqual(calls.map((c) => c.cache), ['no-store', 'default', 'no-store', 'no-store', 'no-store']);
   // Its answer names the Cloudflare location that sent it (a check reports where it saw a node),
   // and analytics keep probes apart from readers.
   const probe = new Request('https://api.thedemontuan.dev/healthz', { headers: { 'cf-connecting-ip': clientOn('n1'), 'X-Edge-Node': 'n2', 'X-Edge-Pin': pin } });
@@ -606,6 +608,66 @@ test('cacheable reads are served from the edge for ttl_seconds, stale when every
   await call('/datapack/y/', {}, clientOn('n2'));
   await settle();
   assert.deepEqual([...cached.keys()].map((k) => new URL(k).pathname).filter((p) => !p.startsWith('/__edge/')), ['/api/posts', '/api/posts']);
+});
+
+test("a page's X-Edge-Cache-Control sets its freshness; past it the copy answers at once while one node renews it past Cloudflare's cache", async () => {
+  let body = 'v1';
+  const page = () => new Response(body, { headers: { 'cache-control': 'public, max-age=0, must-revalidate', 'x-edge-cache-control': 'max-age=120, stale-while-revalidate=600, stale-if-error=86400' } });
+  const age = (seconds) => {
+    for (const [k, r] of cached) if (!new URL(k).pathname.startsWith('/__edge/')) r.headers.set('x-edge-stored', String(Date.now() - seconds * 1000));
+  };
+  replies = { n1: page, n2: page };
+  assert.equal(await (await call('/datapack/')).text(), 'v1');
+  await settle();
+  assert.equal(calls[0].cache, 'no-store');
+  // Fresh for its max-age (120 s), not ttl_seconds (30 s).
+  age(60);
+  calls = [];
+  assert.equal((await call('/datapack/')).headers.get('x-edge-cache'), 'HIT');
+  assert.equal(calls.length, 0);
+  // Within stale-while-revalidate: the old copy at once, and one renewal for the readers that
+  // come while it runs.
+  age(121);
+  body = 'v2';
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  replies = { n1: () => gate.then(page), n2: () => gate.then(page) };
+  const first = await call('/datapack/');
+  const second = await call('/datapack/');
+  assert.deepEqual([first.headers.get('x-edge-cache'), await first.text(), await second.text()], ['UPDATING', 'v1', 'v1']);
+  assert.equal(points.at(-1).blobs[3], 'updating');
+  assert.deepEqual(calls.map((c) => c.cache), ['no-store']);
+  release();
+  await settle();
+  const renewed = await call('/datapack/');
+  assert.deepEqual([renewed.headers.get('x-edge-cache'), renewed.headers.get('cache-control'), await renewed.text()], ['HIT', 'public, max-age=0, must-revalidate', 'v2']);
+  // A failed renewal keeps the copy, and the next reader tries again.
+  age(121);
+  replies = { n1: 503, n2: 503 };
+  calls = [];
+  assert.equal(await (await call('/datapack/')).text(), 'v2');
+  await settle();
+  assert.equal(await (await call('/datapack/')).text(), 'v2');
+  assert.equal(calls.length, 2);
+  // Past both: the nodes answer before the reader does.
+  age(721);
+  body = 'v3';
+  replies = { n1: page, n2: page };
+  calls = [];
+  const fetched = await call('/datapack/');
+  assert.deepEqual([fetched.headers.get('x-edge-cache'), await fetched.text(), calls.length], [null, 'v3', 1]);
+});
+
+test('a node purges the edge cache from its own address with its key, as mchub-import.sh does after an import', async () => {
+  replies = { n1: publicJson('v1'), n2: publicJson('v1') };
+  await call('/api/posts?limit=1');
+  await settle();
+  replies = { n1: publicJson('v2'), n2: publicJson('v2') };
+  assert.equal((await leaseCall('n2', { op: 'purge' }, 'wrong-key')).status, 404);
+  assert.equal(await (await call('/api/posts?limit=1')).text(), 'v1');
+  assert.equal((await leaseCall('n2', { op: 'purge' })).status, 200);
+  const fresh = await call('/api/posts?limit=1');
+  assert.deepEqual([fresh.headers.get('x-edge-cache'), await fresh.text()], [null, 'v2']);
 });
 
 test('hashed assets try the next node on 404 without marking it down, and only successes are cached', async () => {
