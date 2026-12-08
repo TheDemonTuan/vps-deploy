@@ -197,6 +197,10 @@ flowchart LR
   `acquis.d/appsec.yaml`) drops the hub's out-of-band `crowdsecurity/experimental-no-user-agent`:
   six header-less API reads banned the owner's network for 16 h. That network leaves through
   three ISPs, each address banned on its own, so the site failed for some connections only.
+- **No ban for upstream 401s on cpa-api**: `crowdsec/config/postoverflows/s01-whitelist/cpa-api-upstream-401.yaml`
+  drops `LePresidente/http-generic-401-bf` when every event is on `cpa-api.thedemontuan.dev`.
+  CLIProxyAPI answers 401 when an upstream account's OAuth token is invalidated, and a client's
+  retries banned the owner's network (2026-12-08). 403-bf and AppSec still cover cpa-api.
 - **Controller** (`/opt/crowdsec-telegram-controller` on all nodes, no source repository: its releases
   are the source; change one with `deploy/install.py --check/--install --source <copy>`): it
   tracks LAPI decisions by id, so it pulls the stream with `dedup=false` (release

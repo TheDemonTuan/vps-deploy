@@ -1,0 +1,14 @@
+name: local/cpa-api-upstream-401
+# CLIProxyAPI answers 401 when an upstream account's OAuth token is invalidated ("auth_unavailable"):
+# a client's retries then look like a credential brute force and ban its whole network for hours.
+# Client keys are long random secrets, so a 401 burst on cpa-api is not a guessing attack.
+# Only this scenario: 403-bf, AppSec and every other scenario still apply to cpa-api.
+filter: "evt.Overflow.Alert.GetScenario() == 'LePresidente/http-generic-401-bf'"
+whitelist:
+  reason: "cpa-api 401s come from upstream auth failures, not key guessing"
+  expression:
+    - >-
+      len(evt.Overflow.Alert.Events) > 0 &&
+      all(evt.Overflow.Alert.Events, {
+        any(#.Meta, {#.Key == 'target_fqdn' && Lower(Split(#.Value, ':')[0]) == 'cpa-api.thedemontuan.dev'})
+      })
