@@ -140,9 +140,23 @@
 # its `boss` command (boss.sh) there, user hermes-boss with ForceCommand hermes-boss.py here. The same
 # key reaches every node as hermes-ops (`ops`, ops.sh; roles/ops), so it knows them all.
 - name: Boss agent's SSH key, host keys and agents
-  when: inventory_hostname == hermes_boss_host and hermes_boss_agent | length > 0
+  when: inventory_hostname in [hermes_boss_host] + hermes_boss_also and hermes_boss_agent | length > 0
   block:
+    # The node it moves to (hermes_boss_also) gets a copy of this key by hand, never a new one.
+    - name: Boss key on the node it moves to, copied from its node
+      when: inventory_hostname != hermes_boss_host
+      ansible.builtin.stat:
+        path: /etc/platform/{{ hermes_boss_agent }}/boss-key
+      register: hermes_boss_key_copy
+
+    - name: The node it moves to needs the boss key first
+      when: inventory_hostname != hermes_boss_host
+      ansible.builtin.assert:
+        that: hermes_boss_key_copy.stat.exists
+        fail_msg: "copy /etc/platform/{{ hermes_boss_agent }}/boss-key* from {{ hermes_boss_host }} to {{ inventory_hostname }} first"
+
     - name: Boss key (the managed nodes let it run hermes-boss only)
+      when: inventory_hostname == hermes_boss_host
       ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C hermes-boss@{{ edge_id }} -f /etc/platform/{{ hermes_boss_agent }}/boss-key
       args:
         creates: /etc/platform/{{ hermes_boss_agent }}/boss-key
@@ -173,19 +187,19 @@
         - file: boss-known-hosts
           content: |
             {% for r in hermes_boss_host_keys.results if r.content is defined %}
-            {{ hermes_boss_gateway if r.item == hermes_boss_host else hostvars[r.item].edge_ip }} {{ r.content | b64decode | trim }}
+            {{ hermes_boss_gateway if r.item == inventory_hostname else hostvars[r.item].edge_ip }} {{ r.content | b64decode | trim }}
             {% endfor %}
         - file: boss-agents
           content: |
             {% for node in hermes_boss_nodes %}
-            {% for a in hostvars[node].hermes_agents if a.name != hermes_boss_agent %}
-            {{ a.name }} {{ hermes_boss_gateway if node == hermes_boss_host else hostvars[node].edge_ip }}
+            {% for a in hostvars[node].hermes_agents if a.name != hermes_boss_agent and a.hold is not defined %}
+            {{ a.name }} {{ hermes_boss_gateway if node == inventory_hostname else hostvars[node].edge_ip }}
             {% endfor %}
             {% endfor %}
         - file: ops-nodes
           content: |
             {% for node in groups['edge'] %}
-            {{ node }} {{ hermes_boss_gateway if node == hermes_boss_host else hostvars[node].edge_ip }}
+            {{ node }} {{ hermes_boss_gateway if node == inventory_hostname else hostvars[node].edge_ip }}
             {% endfor %}
       loop_control:
         label: "{{ item.file }}"
@@ -229,7 +243,7 @@
         dest: /etc/ssh/hermes-boss.keys
         content: |
           # ansible/roles/hermes: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
-          restrict,command="/usr/local/sbin/hermes-boss",from="{{ hermes_boss_subnet if inventory_hostname == hermes_boss_host else hostvars[hermes_boss_host].edge_ip }}" {{ hermes_boss_pubkey.content | default('') | b64decode | trim }}
+          restrict,command="/usr/local/sbin/hermes-boss",from="{{ hermes_boss_from }}" {{ hermes_boss_pubkey.content | default('') | b64decode | trim }}
         owner: root
         group: root
         mode: "0644"
@@ -528,7 +542,7 @@
   loop: "{{ hermes_settings.results }}"
   loop_control:
     label: "{{ item.agent.name }}"
-  when: item.changed or hermes_recreate | bool
+  when: item.agent.hold is not defined and (item.changed or hermes_recreate | bool)
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr
@@ -565,7 +579,7 @@
     'f=/opt/data/.no-bundled-skills; [ -e "$f" ] || { touch "$f" && chown 10000:10000 "$f" && echo created; }'
   args:
     chdir: /opt/platform/hermes
-  loop: "{{ hermes_agents | selectattr('bare', 'defined') | selectattr('bare') }}"
+  loop: "{{ hermes_live_agents | selectattr('bare', 'defined') | selectattr('bare') }}"
   loop_control:
     label: "{{ item.name }}"
   register: hermes_bare
@@ -585,7 +599,7 @@
     {% endif %}
   args:
     chdir: /opt/platform/hermes
-  loop: "{{ hermes_agents }}"
+  loop: "{{ hermes_live_agents }}"
   loop_control:
     label: "{{ item.name }}"
   register: hermes_drain
@@ -594,10 +608,15 @@
 # An agent moved to another node is removed here; its volume stays until removed by hand. Every
 # service but the agent running this deploy (Compose keeps an unselected service, not an orphan).
 - name: Hermes containers
+  vars:
+    hermes_not_up: >-
+      {{ ([hermes_self] if hermes_self else [])
+      + (hermes_agents | selectattr('hold', 'defined') | map(attribute='name') | product(['', '-bot-api', '-drive']) | map('join') | list) }}
   ansible.builtin.shell: |
     set -euo pipefail
-    services={% if hermes_self %}$(docker compose config --services | grep -vxF {{ hermes_self }}){% endif %}
-
+    # Held agents (`hold`, moving here) and their sidecars stay down until their data is in place.
+    services=$(docker compose config --services | grep -vxF -e '' {% for n in hermes_not_up %} -e {{ n }}{% endfor %} || true)
+    [ -n "$services" ] || exit 0
     docker compose up -d --remove-orphans $services
   args:
     chdir: /opt/platform/hermes
@@ -611,7 +630,7 @@
   ansible.builtin.command: >-
     docker exec -u hermes {{ item.0.name }} sh -c
     '[ -e /opt/data/profiles/{{ item.1.name }}/config.yaml ] || { hermes profile create {{ item.1.name }} --no-alias >/dev/null && echo created; }'
-  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') | rejectattr('1.name', 'equalto', 'default') }}"
+  loop: "{{ hermes_live_agents | selectattr('profiles', 'defined') | subelements('profiles') | rejectattr('1.name', 'equalto', 'default') }}"
   loop_control:
     label: "{{ item.0.name }}/{{ item.1.name }}"
   register: hermes_profile_new
@@ -634,7 +653,7 @@
     done </etc/platform/{{ item.0.name }}/{{ item.1.name }}.env
   args:
     executable: /bin/bash
-  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') }}"
+  loop: "{{ hermes_live_agents | selectattr('profiles', 'defined') | subelements('profiles') }}"
   loop_control:
     label: "{{ item.0.name }}/{{ item.1.name }}"
   register: hermes_profile_env
@@ -652,7 +671,7 @@
     owner: "10000"
     group: "10000"
     mode: "0644"
-  loop: "{{ hermes_agents | selectattr('profiles', 'defined') | subelements('profiles') | selectattr('1.prompt', 'defined') }}"
+  loop: "{{ hermes_live_agents | selectattr('profiles', 'defined') | subelements('profiles') | selectattr('1.prompt', 'defined') }}"
   loop_control:
     label: "{{ item.0.name }}/{{ item.1.name }}"
   register: hermes_profile_soul
@@ -724,7 +743,7 @@
     echo set
   args:
     executable: /bin/bash
-  loop: "{{ hermes_agents | selectattr('web', 'defined') | list }}"
+  loop: "{{ hermes_live_agents | selectattr('web', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
   register: hermes_menu_button

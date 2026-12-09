@@ -34,7 +34,7 @@ import urllib.request
 
 LABEL = "lunar-rewind"
 POLICY = "/etc/hermes-policy"  # hermes-video's policy directory: vast-api-key, vast-ssh-key
-N4 = os.environ.get("VAST_LUNAR_NODE", "n4-rdd-nj-x86-8c16g")
+N4 = os.environ.get("VAST_LUNAR_NODE", "n7-nxs-nl-x86-6c16g")  # the node running hermes-video
 AGENT = "hermes-video"
 SKILL = "/opt/data/skills/media/lunar-rewind-edit"  # in AGENT, from platform/vast-lunar/skill
 BOT_KEYS = f"/etc/platform/{AGENT}"  # on n4: the bot's policy directory
