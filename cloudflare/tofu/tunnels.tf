@@ -27,6 +27,10 @@ locals {
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
       { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
       { hostname = "hermes.thedemontuan.dev", origin_server_name = "hermes.thedemontuan.dev" },
+    ],
+    "n7-nxs-nl-x86-6c16g" = [
+      { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
+      { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
       { hostname = "hermes-video.thedemontuan.dev", origin_server_name = "hermes-video.thedemontuan.dev" },
     ],
   }
