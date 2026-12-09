@@ -1,5 +1,7 @@
 name: Cloudflare Infrastructure
 on:
+  # The owner applies main by hand (e.g. after a fix to this workflow, which a push does not apply).
+  workflow_dispatch:
   pull_request:
     paths:
       - 'cloudflare/tofu/**'
@@ -34,7 +36,7 @@ jobs:
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
-          tofu-version: 1.13.10
+          tofu_version: 1.13.10
 
       - name: Check HCL formatting
         run: tofu fmt -check
@@ -102,7 +104,9 @@ jobs:
         if: steps.check_secrets.outputs.has_secrets == 'true'
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
-          tofu-version: 1.13.10
+          tofu_version: 1.13.10
+          # The wrapper exits 0 for `plan -detailed-exitcode` with changes (opentofu/setup-opentofu#42), so main never applied.
+          tofu_wrapper: false
 
       - name: Initialize OpenTofu with remote S3 backend
         if: steps.check_secrets.outputs.has_secrets == 'true'
