@@ -139,10 +139,10 @@ hermes_models:
 # keeps each agent on one node, its nearest, and moves it while that node fails); it passes /v1/ only.
 hermes_cpa_api: "https://cpa-api.thedemontuan.dev"
 # The boss agent's node; the nodes with agents it manages; its name ("" without one).
-hermes_boss_host: n4-rdd-nj-x86-8c16g
+hermes_boss_host: n6-hdz-bom-x86-12c24g
 # While the boss moves to another node: the other node too (its address and the boss's subnet may
 # use the boss key everywhere), so neither copy locks itself out mid-move. [] otherwise.
-hermes_boss_also: [n6-hdz-bom-x86-12c24g]
+hermes_boss_also: []
 # The node holding the owner's GitHub and Cloudflare tokens (`ops <node> github|cloudflare`; the
 # Cloudflare token's IP filter allows that node only). It stays there when the boss moves.
 hermes_owner_api_node: n4-rdd-nj-x86-8c16g
