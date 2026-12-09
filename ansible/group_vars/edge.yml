@@ -81,7 +81,7 @@ cloudflare_workers_ip: "2a06:98c0:3600::103"
 balanced_apps: [mc-hub, mc-hub-api]
 
 # Hermes agents (platform/hermes), in the host_vars of the node that runs them (n3 and n4: the
-# video agents, n4: the owner's agent, coding, daily and minecraft-pack). One Telegram bot each, or one per profile. name:
+# video agents, n4: the owner's agent, coding, daily and minecraft). One Telegram bot each, or one per profile. name:
 # container and /etc/platform/<name>/ (policy, secrets); volume: Docker volume hermes_<volume>; bridge (at most 15 characters,
 # br-hermes*) and subnet: its own network; provider/model: default model (providers in
 # platform/hermes/config.yaml.j2); reasoning: its default level for Claude and GPT, written once into
@@ -101,9 +101,7 @@ balanced_apps: [mc-hub, mc-hub-api]
 # lines in Telegram, every flagged command waits for its user's yes; render_offload: `render`
 # sends heavy ffmpeg renders to Modal (RENDER_* in its .env); fleet_read: read-only fleet metrics and logs
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
-# App tdt-hermes (`gh-token`, key github-app.pem next to its .env); claude_code: the Claude Code CLI
-# it installs with bun in its volume runs Claude through CLIProxyAPI, its settings pinned
-# (claude-code-settings.json.j2; CPA_CLI_KEY in its .env, platform/README.md); web: {name, bridge (br-hermes*), subnet}: the
+# App tdt-hermes (`gh-token`, key github-app.pem next to its .env); web: {name, bridge (br-hermes*), subnet}: the
 # Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
 # (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
