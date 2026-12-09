@@ -1,6 +1,6 @@
 module github.com/TheDemonTuan/vps-deploy/platform/cliproxyapi/plugins/antigravity-system-relocate
 
-go 1.26.11
+go 1.27.4
 
 require (
 	github.com/MoeForge/moego v0.1.0-alpha.5
