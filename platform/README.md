@@ -819,7 +819,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   only, no IP filter: Modal's addresses change).
 - Video agents (`bot_api: true`) have a `telegram-bot-api --local` sidecar (`<agent>-bot-api`)
   on their own bridge. Telegram files go up to 2 GB both ways (the public Bot API stops at 20 MB
-  in, 50 MB out). The sidecar runs as uid 10000 like its agent and keeps its data in
+  in, 50 MB out); their `gateway.max_inbound_media_bytes` is 2 GiB too (Hermes' default, 128 MiB,
+  refused bigger files with `invalid_params`), and a file that big holds about twice its size of
+  `hermes.slice` while it lands. The Webapp's own upload stays at 16 MiB (fixed in Hermes). The
+  sidecar runs as uid 10000 like its agent and keeps its data in
   `/var/lib/hermes/<agent>-bot-api`, which the agent mounts read-only. The sidecars use the
   owner's my.telegram.org app "TDT Hermes Bot Server" (`/etc/platform/telegram-bot-api.env`:
   `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, root 0600). Moving a bot to a sidecar: call `logOut`

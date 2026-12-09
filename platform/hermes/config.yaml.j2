@@ -185,6 +185,11 @@ gateway:
   strict: true
 {# Each profile's own workspace too (host_vars `profiles`). #}
   media_delivery_allow_dirs: [/opt/data/workspace{% for p in agent.profiles | default([]) if p.name != 'default' %}, /opt/data/profiles/{{ p.name }}/workspace{% endfor %}]
+{% if agent.bot_api | default(false) %}
+  # The sidecar's 2 GB, not Hermes' 128 MiB (bigger files failed with invalid_params): a file is held
+  # whole in memory and copied once while it lands, so up to about 4 GiB of hermes.slice for that moment.
+  max_inbound_media_bytes: 2147483648
+{% endif %}
 # The image is pinned (compose.yml.j2): no update checks.
 updates:
   check: false
