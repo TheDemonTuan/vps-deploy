@@ -391,9 +391,9 @@
   failed_when: >-
     hermes_upstream.rc != 0 or hermes_upstream.stdout_lines | map('split') | map('first') | list
     != ['e66889426d150161190dc83a2f25ee556f8ff5bbe22386cd5a487f6789405bd7',
-        '5059f291f5b1525c456f0f924ad3b8204b2d277abe304cba6d1d833960dfd395',
+        '4d28d9cf6707d808c6ef585701ff5ca840fcfaa7377a7da52de043ba35b366ac',
         'bf5314c64bf25f01ff47e5d9f06b40e52fbfab2abb6b8faa43dea5db2b56092c',
-        '5f6592ae45333e21e8295f72034f0e8db51c1afa7eb3f91cc9ed1c9be833ed10']
+        'f75927e9dd27978c7d7e25a807a80405f4d689449ee284aedd0b0b2264210bf7']
 
 - name: Hermes patches
   ansible.builtin.copy:

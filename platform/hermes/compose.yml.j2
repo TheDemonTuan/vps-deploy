@@ -13,7 +13,7 @@
 # sidecar downloaded from /var/lib/hermes/<agent>-bot-api, mounted read-only.
 name: hermes
 x-agent: &agent
-  image: nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+  image: nousresearch/hermes-agent:v1.0.0@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8
   command: [gateway, run]
   restart: unless-stopped
   # s6-overlay starts as root (volume ownership), then runs everything as hermes (uid 10000).
@@ -58,7 +58,7 @@ services:
 {% if agent.desktop | default(false) %}
     # Bot Screen (host_vars `desktop`): the same release built with TigerVNC, Xfce and a distro
     # Chromium (its -desktop tag). Bump it together with x-agent's image.
-    image: nousresearch/hermes-agent:v0.23.6-desktop@sha256:458f6f0e3f78fb304d26045f8aada75044ccb7475c0245444bfae59b2a1102f9
+    image: nousresearch/hermes-agent:v1.0.0-desktop@sha256:abc668a013934b679b1306f955ea3f069920a34d419b5252244bc07e8aba6b98
     # Stable across recreations: Chromium's profile lock names its host, and Hermes refuses a profile
     # locked from another host (the old container's id) instead of clearing the stale lock.
     hostname: {{ agent.name }}
