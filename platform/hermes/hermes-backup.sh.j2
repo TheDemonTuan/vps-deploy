@@ -8,7 +8,7 @@ set -uo pipefail
 cd /opt/platform/hermes
 out=/var/lib/hermes/backups
 failed=()
-for agent in {{ hermes_agents | map(attribute='name') | join(' ') }}; do
+for agent in {{ hermes_live_agents | map(attribute='name') | join(' ') }}; do
   f=hermes-backup-$(date -u +%Y%m%dT%H%M%SZ).zip
   # rclone runs as the agents' uid 10000 without capabilities: its directories, root's files 0644.
   install -d -o 10000 -g 10000 -m 0700 "$out/$agent"

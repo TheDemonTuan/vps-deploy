@@ -116,6 +116,8 @@ balanced_apps: [mc-hub, mc-hub-api]
 # desktop: Bot Screen (the -desktop image, compose.yml.j2): each profile's own Xfce screen with a
 # headed Chromium whose cookie jar persists, watched and taken over in the Webapp (needs `web`) so
 # the owner signs in to sites there; the agent then browses them with browser_exec.
+# hold: true while an agent moves here: its policy, secrets, network, Webapp route and Compose
+# service are set up, but its container is neither started nor configured (its data comes next).
 # A new `web` hostname also goes into cloudflare/tofu (Access app "Hermes Web", DNS, the node's
 # tunnel ingress, the free managed WAF exception).
 hermes_agents: []
@@ -138,16 +140,31 @@ hermes_models:
 hermes_cpa_api: "https://cpa-api.thedemontuan.dev"
 # The boss agent's node; the nodes with agents it manages; its name ("" without one).
 hermes_boss_host: n4-rdd-nj-x86-8c16g
+# While the boss moves to another node: the other node too (its address and the boss's subnet may
+# use the boss key everywhere), so neither copy locks itself out mid-move. [] otherwise.
+hermes_boss_also: [n6-hdz-bom-x86-12c24g]
+# The node holding the owner's GitHub and Cloudflare tokens (`ops <node> github|cloudflare`; the
+# Cloudflare token's IP filter allows that node only). It stays there when the boss moves.
+hermes_ops_token_host: n4-rdd-nj-x86-8c16g
 hermes_boss_nodes: "{{ groups['edge'] | map('extract', hostvars) | selectattr('hermes_agents') | map(attribute='inventory_hostname') | list }}"
 hermes_boss_agent: "{{ (hostvars[hermes_boss_host].hermes_agents | default([]) | selectattr('boss', 'defined') | selectattr('boss') | map(attribute='name') | list + [''])[0] }}"
 # On its own node the boss reaches sshd at its bridge's gateway (OCI keeps the public address off
 # the host), from its subnet.
 hermes_boss_subnet: "{{ (hostvars[hermes_boss_host].hermes_agents | default([]) | selectattr('name', 'equalto', hermes_boss_agent) | map(attribute='subnet') | list + [''])[0] }}"
 hermes_boss_gateway: "{{ (hermes_boss_subnet.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ (hermes_boss_subnet.split('/')[0].split('.')[3] | int + 1)) if hermes_boss_subnet else '' }}"
+# Where the boss key may log in from (sshd `from=`, roles hermes and ops): its own subnet on its node,
+# its node's address elsewhere, and during a move (hermes_boss_also) the other node's address and the
+# subnet everywhere.
+hermes_boss_from: >-
+  {{ ([hermes_boss_subnet if inventory_hostname == hermes_boss_host else hostvars[hermes_boss_host].edge_ip]
+  + (hermes_boss_also | map('extract', hostvars, 'edge_ip') | list)
+  + ([hermes_boss_subnet] if hermes_boss_also else [])) | unique | join(',') }}
 # Created by the docker role like edge_platform_networks; Traefik and that one agent join each.
 hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attribute='web') | map('combine', {'internal': true}) | list }}"
-# hermes_agents, each with its profiles ([{name: default}] unless host_vars lists them).
-hermes_agent_profiles: "{{ hermes_agents | rejectattr('profiles', 'defined') | map('combine', {'profiles': [{'name': 'default'}]}) | list + hermes_agents | selectattr('profiles', 'defined') | list }}"
+# hermes_agents, each with its profiles ([{name: default}] unless host_vars lists them); held ones
+# (`hold: true`) left out: they are not started or configured in their container.
+hermes_live_agents: "{{ hermes_agents | rejectattr('hold', 'defined') | list }}"
+hermes_agent_profiles: "{{ hermes_live_agents | rejectattr('profiles', 'defined') | map('combine', {'profiles': [{'name': 'default'}]}) | list + hermes_live_agents | selectattr('profiles', 'defined') | list }}"
 # GiB that hermes.slice (every agent of the node) may hold, throttled 1 GiB below; the edge's
 # containers are capped at about 4 GB in total.
 hermes_memory_max: 10

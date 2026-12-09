@@ -915,16 +915,18 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 - Another agent: a BotFather bot, a CLIProxyAPI client key, its `.env`, then an entry in `hermes_agents`
   with its own bridge name (at most 15 characters, `br-hermes*`) and a free `/28` in
   172.31.248.0/24.
-- Moving an agent to another node (`hermes` went from n3 to n2, then to n4 with `hermes-video`): its `.env` and a
-  `hermes-backup.env` (an R2 token for that node's IP) on the new node, its entry in the new
-  node's `host_vars`; `docker stop <agent>` on the old
-  node, `--tags hermes` on the new one (starts it on an empty volume), `docker stop <agent>` there,
-  copy the volume through the workstation (`docker run --rm --log-driver none -v
-  hermes_<volume>:/opt/data:ro --entrypoint tar <image> -C /opt/data -cz .` into an emptied `… -xz`
-  on the new node, as root; without `--log-driver none` Docker logs the whole archive and Fluent
-  Bit ships it),
-  `docker start <agent>`, then `--tags hermes` on the old node (it removes the container) and
-  remove the old volume and `/etc/platform/<agent>`. Native packages built for the other CPU in
+- Moving an agent to another node (`hermes` went from n3 to n2, then to n4 with `hermes-video`; on
+  2026-12-09 `hermes` to n6 and `hermes-video` to n7): its entry in the new node's `host_vars` with
+  `hold: true` (set up there, not started; the old node keeps running it), its `/etc/platform/<agent>*`
+  and `hermes-backup.env` (an R2 token allowing that node's IP) on the new node, `--tags
+  docker,edge,hermes` there; then `drain.sh stop <agent>` and `docker stop <agent>` on the old node,
+  copy the volume (and `/var/lib/hermes/<agent>-bot-api`) into the new node's, as root, `docker
+  compose up -d <agent>` there; then drop `hold` and the old entry, and run `--tags hermes` on both
+  (the old node removes the container). Moving the boss: list the new node in `hermes_boss_also`
+  first (`--tags hermes,ops` everywhere, with its `boss-key*` copied there), so the boss key works
+  from both nodes while it moves; then `hermes_boss_host` to the new node and `hermes_boss_also: []`.
+  The owner's GitHub and Cloudflare tokens stay on `hermes_ops_token_host`. Old volumes and
+  `/etc/platform/<agent>` go by hand once the new node runs. Native packages built for the other CPU in
   its workspace need a reinstall.
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.

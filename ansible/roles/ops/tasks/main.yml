@@ -21,8 +21,8 @@
   vars:
     secret: {dest: /etc/platform/hermes-ops.totp, sync: true}
 
-- name: The owner's GitHub and Cloudflare tokens, on the boss's node only (`ops <node> github|cloudflare`)
-  when: inventory_hostname == hermes_boss_host
+- name: The owner's GitHub and Cloudflare tokens, on their node only (`ops <node> github|cloudflare`)
+  when: inventory_hostname == hermes_ops_token_host
   ansible.builtin.include_role:
     name: shared_secret
   loop: [/etc/platform/hermes-ops.github, /etc/platform/hermes-ops.cloudflare]
@@ -72,7 +72,7 @@
     dest: /etc/ssh/hermes-ops.keys
     content: |
       # ansible/roles/ops: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
-      restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ hermes_boss_subnet if inventory_hostname == hermes_boss_host else hostvars[hermes_boss_host].edge_ip }}" {{ ops_pubkey.content | default('') | b64decode | trim }}
+      restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ hermes_boss_from }}" {{ ops_pubkey.content | default('') | b64decode | trim }}
     owner: root
     group: root
     mode: "0644"
