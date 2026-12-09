@@ -925,7 +925,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   (the old node removes the container). Moving the boss: list the new node in `hermes_boss_also`
   first (`--tags hermes,ops` everywhere, with its `boss-key*` copied there), so the boss key works
   from both nodes while it moves; then `hermes_boss_host` to the new node and `hermes_boss_also: []`.
-  The owner's GitHub and Cloudflare tokens stay on `hermes_ops_token_host`. Old volumes and
+  The owner's GitHub and Cloudflare tokens stay on `hermes_owner_api_node`. Old volumes and
   `/etc/platform/<agent>` go by hand once the new node runs. Native packages built for the other CPU in
   its workspace need a reinstall.
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and

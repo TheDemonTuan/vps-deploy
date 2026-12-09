@@ -22,7 +22,7 @@
     secret: {dest: /etc/platform/hermes-ops.totp, sync: true}
 
 - name: The owner's GitHub and Cloudflare tokens, on their node only (`ops <node> github|cloudflare`)
-  when: inventory_hostname == hermes_ops_token_host
+  when: inventory_hostname == hermes_owner_api_node
   ansible.builtin.include_role:
     name: shared_secret
   loop: [/etc/platform/hermes-ops.github, /etc/platform/hermes-ops.cloudflare]
