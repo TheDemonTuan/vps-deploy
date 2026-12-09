@@ -10,8 +10,6 @@ hermes_agents:
   # the profile was minecraft-pack until 2026-12-09, the bot keeps its name).
   # desktop: each profile's own browser, signed in by the owner on its Screen in the Webapp.
   - name: hermes
-    # Moving here from n4 (2026-12-09): set up, not started until its data is copied.
-    hold: true
     volume: data
     bridge: br-hermes
     subnet: 172.31.248.0/28

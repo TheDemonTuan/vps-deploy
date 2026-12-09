@@ -39,19 +39,19 @@ locals {
       id       = "b889bccc01f63b64b6b2149d84a38ab5"
       name     = "hermes.thedemontuan.dev"
       type     = "CNAME"
-      content  = "4cf5a269-246c-4012-8317-fa364ebd20a9.cfargotunnel.com"
+      content  = "746ff094-f52e-4d5e-b813-f66a3d5ead71.cfargotunnel.com"
       proxied  = true
       ttl      = 1
       comment  = null
       priority = null
     }
-    # The video agent's Webapp (platform/hermes, host_vars web): n4's tunnel, like hermes.
+    # The video agent's Webapp (platform/hermes, host_vars web): n7's tunnel.
     "tdt_cname_hermes_video" = {
       zone_id  = var.zones["thedemontuan.dev"]
       id       = null
       name     = "hermes-video.thedemontuan.dev"
       type     = "CNAME"
-      content  = "4cf5a269-246c-4012-8317-fa364ebd20a9.cfargotunnel.com"
+      content  = "f3ecd61d-35f5-4870-a15c-1761548c37b4.cfargotunnel.com"
       proxied  = true
       ttl      = 1
       comment  = null
