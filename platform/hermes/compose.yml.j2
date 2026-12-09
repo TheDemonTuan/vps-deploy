@@ -1,5 +1,5 @@
 # Hermes Agent (Nous Research): one container per agent, one Telegram bot per agent or profile, each agent with
-# its own state, policy, secrets and network, listed in host_vars `hermes_agents` (n3: video, n4: the owner's coding and daily profiles, and video). Rendered by
+# its own state, policy, secrets and network, listed in host_vars `hermes_agents` (n3: video, n4: the owner's coding, daily and minecraft profiles, and video). Rendered by
 # the hermes role to /opt/platform/hermes/compose.yml; from there:   docker compose up -d
 # Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
 # code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
@@ -133,10 +133,6 @@ services:
       # `mchub`: the owner's MC Hub packs, beta included, by the site's own release metadata (mchub.py;
       # MCHUB_KEY in its .env, a read-only key mc-hub-api knows only by its SHA-256).
       - ./mchub.py:/usr/local/bin/mchub:ro,z
-{% endif %}
-{% if agent.claude_code | default(false) %}
-      # Claude Code's settings, over any of the agent's own (claude-code-settings.json).
-      - ./claude-code-settings.json:/etc/claude-code/managed-settings.json:ro,z
 {% endif %}
 {% if agent.web is defined %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).

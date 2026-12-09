@@ -559,15 +559,15 @@ uploads edge-lb-live alone; the CrowdSec side with `ansible-playbook site.yml --
 
 ## Hermes agents (n3, n4)
 
-[Hermes Agent](https://hermes-agent.nousresearch.com) v0.23.4, one container per agent and one
+[Hermes Agent](https://hermes-agent.nousresearch.com) v1.0.0, one container per agent and one
 Telegram bot per agent or profile, listed in `hermes_agents` in the `host_vars` of the node that
 runs it (fields: `ansible/group_vars/edge.yml`):
 
 | Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
 |---|---|---|---|---|---|
-| `hermes`, profile `default` (coding) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes`, profile `daily` (daily assistant) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.5-flash-lite` | `hermes` |
-| `hermes`, profile `minecraft-pack` (Minecraft packs, repo mc-packs) | n4 | `@tdt_hermes_minecraft_pack_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
+| `hermes`, profile `default` (shown as Coding: code, infrastructure) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
+| `hermes`, profile `daily` (search, reminders, reports) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.5-flash-lite` | `hermes` |
+| `hermes`, profile `minecraft` (Minecraft packs, repo mc-packs) | n4 | `@tdt_hermes_minecraft_pack_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
 | `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.5-flash-lite` | `hermes-anhthu` |
 
@@ -584,15 +584,16 @@ picks the level for the chat, `/reasoning <level> --global` for the agent (CLIPr
 writes the coding profile's default once into its own `config.yaml` (a managed value would win over
 `--global`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
 (the managed scope pins no model for an agent with profiles). Gemini Flash-Lite runs at `high`
-(`agent.reasoning_overrides`) unless a chat picks another. Claude Code takes the level as `--effort` (default `high`). A bot ignores everyone not
+(`agent.reasoning_overrides`) unless a chat picks another. A bot ignores everyone not
 in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 
 - Everything of an agent (gateway, shell, code, skills, browser) runs in its own container as
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
-- Profiles (`profiles:` in `hermes_agents`, only `hermes`): `default` (coding, `/opt/data`),
-  `daily` (`/opt/data/profiles/daily`) and `minecraft-pack` (`/opt/data/profiles/minecraft-pack`)
+- Profiles (`profiles:` in `hermes_agents`, only `hermes`): `default` (Coding, `/opt/data`; the id
+  `default` cannot change, its display name is `Coding`), `daily` (`/opt/data/profiles/daily`) and
+  `minecraft` (`/opt/data/profiles/minecraft`)
   share one container, one gateway (Hermes serves every
   profile from it) and one managed scope: the same tools, rights, approvals, `boss`, `ops` and
   Webapp. Each has its own bot, sessions, memory, skills, cron jobs, workspace, default model and
@@ -601,7 +602,11 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   "<task>"` hands it a task, `hermes -p daily cron list` lists its jobs. A new profile in host_vars
   is created by the role (`hermes profile create`, with Hermes' bundled skills); its bot's token goes
   in `/etc/platform/hermes/<profile>.env` first (root:10000 0640, `TELEGRAM_BOT_TOKEN=`; BotFather:
-  Threaded Mode on, groups off, like `@tdt_hermes_n3_bot`). `minecraft-pack` works in its clone of
+  Threaded Mode on, groups off, like `@tdt_hermes_n3_bot`). Renaming a profile (`minecraft-pack`
+  became `minecraft` on 2026-12-09): `hermes profile rename <old> <new>` in the container (it moves
+  the directory and migrates sessions and routing), then its entry and
+  `/etc/platform/hermes/<new>.env` here, and whatever recorded the old path (venvs, wrappers,
+  `terminal.cwd`). `minecraft` works in its clone of
   the private repo `TheDemonTuan/mc-packs` (its `terminal.cwd`, its skills through
   `skills.external_dirs`, its JDKs, Xvfb and venvs under its own home: that repo's README).
 - Web (`web:` in `hermes_agents`, `hermes` and `hermes-video`): the Webapp (Hermes' Desktop
@@ -752,24 +757,18 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
   generation, computer use; `hermes-video`, with `desktop`, has its browser). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
-  editing files in the workspace and searching the web. `hermes` (both profiles) has all but
+  editing files in the workspace and searching the web. `hermes` (every profile) has all but
   computer use, connections, image generation and speech; its subagents run
   `gemini-3.5-flash-lite` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
   them to research, checked rather than trusted: code, edits, reviews and deploys stay with the
   agent itself. The profiles' roles (`prompt` in
-  host_vars) split the work: `default` codes and keeps no daily cron jobs or notices, `daily`
-  takes reminders, watches, deals, reports and CLIProxyAPI quotas (`ops <node> quota`), and each
-  points the user to the other. Both query
+  host_vars) split the work: `default` (Coding) codes and runs the infrastructure and keeps no
+  daily cron jobs or notices, `daily` searches and takes reminders, watches, deals, reports and
+  CLIProxyAPI quotas (`ops <node> quota`) and edits no code, `minecraft` builds the packs in
+  mc-packs; each points the user to the others. All query
   the fleet's metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH).
-  With `claude_code: true`, `hermes` runs the Claude Code CLI it installed
-  with bun in its volume, with its settings pinned (`platform/hermes/claude-code-settings.json.j2`,
-  mounted at `/etc/claude-code/managed-settings.json`, over the agent's own): its node's CLIProxyAPI,
-  the Claude models by their id there (default `claude-opus-5-5` at `effortLevel: high`,
-  `--effort` per run), every subagent (Explore, Plan, …) on `claude-haiku-5-5`
-  (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), the key (`CPA_CLI_KEY`) through `apiKeyHelper`, reads of
-  `/etc/hermes-policy` denied. What Claude Code
-  runs skips Hermes' approvals; the prompt asks for `--max-turns` and a narrow `--allowedTools`
-  (none in `--permission-mode plan`, which edits nothing).
+  `hermes` codes itself, under its own approvals: no Claude Code, Codex or other agent CLI (Claude
+  Code and its `CPA_CLI_KEY` were removed on 2026-12-09).
   Every agent's bun and npm caches go to `~/.cache`, which backups leave out. Every agent's
   `web_search` and `web_extract` use free tiers, Parallel first (top of the Artificial Analysis
   Search Index), then Keenable and Exa when it throttles (`web` in `config.yaml.j2`; Firecrawl's
@@ -871,10 +870,9 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `TELEGRAM_ALLOWED_USERS` (comma-separated ids), `TELEGRAM_HOME_CHANNEL` (the main user's id) and
   `GATEWAY_ALLOW_ALL_USERS=false`. An agent with profiles has no `TELEGRAM_BOT_TOKEN` there (that
   file reaches every profile, last; the role stops otherwise): each profile's is in
-  `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`; root, group 10000,
+  `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`, `minecraft.env`; root, group 10000,
   0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
-  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` (`claude_code`)
-  `CPA_CLI_KEY` (another client key there, for Claude Code), `hermes` and `hermes-video`
+  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` and `hermes-video`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
@@ -1076,8 +1074,8 @@ request. Each node serves the client API itself, with every account; nothing is 
   `/var/lib/cliproxyapi/imported-to-home/`.
 - **Client keys**: the panel's Access keys page (a name each; scope per key: Users & Access,
   credential and model groups). Without any key every request answers 401. Every key works on
-  every node. Each Hermes agent has its own (`HERMES_PROVIDER_CPA_API_KEY`), and `hermes`' CLIs
-  another (`CPA_CLI_KEY`); deleting one cuts that agent off.
+  every node. Each Hermes agent has its own (`HERMES_PROVIDER_CPA_API_KEY`); deleting one cuts that
+  agent off.
 - **Retries**: Home's `routing.retry` (upstream's defaults, also in `config.yaml.j2`): once every
   account answered 429 or 5xx, up to three more rounds, each after waiting (at most 30 s) for the
   first account out of its cooldown, before the client sees the error.
