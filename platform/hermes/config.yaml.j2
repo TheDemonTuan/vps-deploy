@@ -240,7 +240,7 @@ agent:
   # Off on every surface (Telegram, Webapp, cron, `hermes -z`, subagents), not only in one
   # platform's list.
 {% if agent.bare | default(false) %}
-  disabled_toolsets: [{{ '' if agent.desktop | default(false) else 'browser, ' }}code_execution, image_gen, video_gen, x_search, tts, stt, kanban, context_engine, connections, delegation, cronjob, computer_use, a2a]
+  disabled_toolsets: [{{ '' if agent.desktop | default(false) else 'browser, ' }}code_execution, {{ '' if agent.image_gen | default(false) else 'image_gen, ' }}video_gen, x_search, tts, stt, kanban, context_engine, connections, delegation, cronjob, computer_use, a2a]
 {% else %}
   disabled_toolsets: [computer_use, connections, image_gen, tts]
 {% endif %}
@@ -290,17 +290,26 @@ agent:
     File pack của chủ trên MC Hub (thedemontuan.dev, kể cả bản beta): luôn dùng `mchub`, không mở trang tải hay trình duyệt. `mchub search <từ>`, `mchub show <slug>`, `mchub get <slug> [--version …] [--mc …] [--target datapack --target resourcepack] [--label …]`. Mặc định là bản mới nhất, kể cả beta. Lệnh tự kiểm tra kích thước, mã băm và zip. Mã 3: chưa chọn được đúng một file, nên đọc danh sách rồi chạy lại cụ thể hơn, không tự đoán. Mã 5: nội dung khác loại ghi trên web, báo chủ. Chủ bảo lấy pack thì làm luôn, không hỏi lại. Ví dụ: Saitama 3.2.0 beta, Java 26.3, datapack + resource pack → `mchub get saitama --version 3.2.0 --mc 26.3 --target datapack --target resourcepack`. `mchub --help` để xem thêm.
 {% endif %}
 {% if agent.bare | default(false) %}
-    Bot này chỉ làm việc nội bộ: chỉnh sửa, cắt ghép, render video, âm thanh, ảnh trên file trong /opt/data/workspace và tìm kiếm web cơ bản (web_search, web_extract{% if agent.desktop | default(false) %}, xem trang bằng browser_exec{% endif %}){% if agent.drive is defined %}, và đưa file lên hay lấy về từ thư mục Google Drive của nó bằng `drive` khi người dùng bảo{% endif %}{% if agent.mchub | default(false) %}, và lấy file pack của chủ từ MC Hub bằng `mchub` khi chủ bảo{% endif %}. Mọi việc khác (cài phần mềm, tải hay gửi dữ liệu lên dịch vụ ngoài, đăng nhập tài khoản, gọi API, xóa hay sửa file ngoài workspace, đổi cấu hình, chạy lệnh tốn credit) thì trước khi làm phải nói rõ sẽ làm gì, vì sao, ảnh hưởng gì, rồi hỏi và chờ người dùng đồng ý; chưa rõ yêu cầu thì hỏi lại.
+    Bot này chỉ làm việc nội bộ: chỉnh sửa, cắt ghép, render video, âm thanh, ảnh trên file trong /opt/data/workspace và tìm kiếm web cơ bản (web_search, web_extract{% if agent.desktop | default(false) %}, xem trang bằng browser_exec{% endif %}){% if agent.image_gen | default(false) %}, tạo ảnh mới hay sửa ảnh người dùng gửi bằng image_generate (ảnh gốc qua image_url) khi người dùng yêu cầu{% endif %}{% if agent.drive is defined %}, và đưa file lên hay lấy về từ thư mục Google Drive của nó bằng `drive` khi người dùng bảo{% endif %}{% if agent.mchub | default(false) %}, và lấy file pack của chủ từ MC Hub bằng `mchub` khi chủ bảo{% endif %}. Mọi việc khác (cài phần mềm, tải hay gửi dữ liệu lên dịch vụ ngoài, đăng nhập tài khoản, gọi API, xóa hay sửa file ngoài workspace, đổi cấu hình, chạy lệnh tốn credit) thì trước khi làm phải nói rõ sẽ làm gì, vì sao, ảnh hưởng gì, rồi hỏi và chờ người dùng đồng ý; chưa rõ yêu cầu thì hỏi lại.
     Người dùng không thấy bạn gọi tool hay lệnh gì. Với việc dài (render, cắt ghép, xử lý nhiều file), tự nhắn ngắn bằng lời thường: khi bắt đầu một bước lớn (đang làm gì), khi có tiến độ đáng kể (vd xong 2/5 đoạn, render 60%, còn khoảng 3 phút) và khi có kết quả (file nào, dài bao lâu, nặng bao nhiêu, ở đâu). Không kể tên tool, lệnh hay tham số, không nhắn cho từng lệnh nhỏ; việc ngắn thì chỉ trả kết quả.
 {% endif %}
 {% if agent.bare | default(false) %}
 
 # Internal video edit/render and basic web search only: shell (ffmpeg and the user's own tools),
 # files, web search/extract, looking at images and video, the user's skills and memory, and with
-# `desktop` its own browser. No code sandbox, cron jobs, subagents, connections, image/speech
-# generation or computer use.
+# `desktop` its own browser, and with `image_gen` image generation. No code sandbox, cron jobs,
+# subagents, connections, speech generation or computer use.
 platform_toolsets:
-  telegram: [terminal, file, web, vision, video, skills, memory, session_search, todo, clarify{{ ', browser' if agent.desktop | default(false) else '' }}]
+  telegram: [terminal, file, web, vision, video, skills, memory, session_search, todo, clarify{{ ', browser' if agent.desktop | default(false) else '' }}{{ ', image_gen' if agent.image_gen | default(false) else '' }}]
+{% endif %}
+{% if agent.image_gen | default(false) %}
+# image_generate (and editing a picture the user sends) on GPT Image 2.6 Sunburst, OpenAI's most
+# detailed image model, through CLIProxyAPI's Codex accounts: cpa-gpt's URL and key, the id sent as is.
+image_gen:
+  provider: openai
+  openai:
+    provider: cpa-gpt
+    model: gpt-image-2.6-sunburst
 {% endif %}
 {% if agent.bot_api | default(false) %}
 
