@@ -755,7 +755,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
-  generation, computer use; `hermes-video`, with `desktop`, has its browser). Every command Hermes flags waits for their user (`approvals.mode:
+  generation, computer use; `hermes-video`, with `desktop`, has its browser, and with `image_gen` makes and edits pictures with
+  GPT Image 2.6 Sunburst through `cpa-gpt`). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` (every profile) has all but
   computer use, connections, image generation and speech; its subagents run

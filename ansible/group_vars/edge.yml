@@ -97,7 +97,7 @@ balanced_apps: [mc-hub, mc-hub-api]
 # 200000 with Flash-Lite medium); fallback: false = no automatic fallback; bot_api: a
 # telegram-bot-api sidecar for 2 GB files; bare: internal video work and basic web search only,
 # set up by its user from scratch: no Hermes bundled skills (only hermes-agent), no browser (but with
-# desktop), no tool
+# desktop), no image generation (but with image_gen: GPT Image through cpa-gpt), no tool
 # lines in Telegram, every flagged command waits for its user's yes; render_offload: `render`
 # sends heavy ffmpeg renders to Modal (RENDER_* in its .env); fleet_read: read-only fleet metrics and logs
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
