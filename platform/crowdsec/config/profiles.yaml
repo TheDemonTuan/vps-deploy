@@ -13,6 +13,12 @@ notifications:
   - http_livemap
 on_success: break
 ---
+# Repeated out-of-band matches (e.g. normal API methods) are not grounds for a fleet-wide IP ban.
+name: appsec_outofband_no_global_ban
+filters:
+ - Alert.GetScenario() == "crowdsecurity/crowdsec-appsec-outofband"
+on_success: break
+---
 name: default_ip_remediation
 #debug: true
 filters:
