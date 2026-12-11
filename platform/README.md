@@ -955,11 +955,21 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   orca-ide pair --mobile --relay`. `orca-ide pair devices` / `pair revoke <id>` list and remove
   clients. `--refuse-public`: a public peer is refused even with the hostname pairing address;
   Traefik's is private.
+- **Screen and browser**: `https://orca-screen.thedemontuan.dev/` (same Access app; noVNC → the
+  container's Xvnc on loopback) shows the server's screen, phone browsers included, with Google Chrome
+  whose profile (`~/.browser`, the owner's sign-ins and cookies) survives recreation. The owner signs
+  in there once (Google/YouTube, TikTok…) and takes over whenever a site asks for 2FA or a captcha.
+  Claude Code drives that same Chrome with Orca's bundled `agent-browser` over DevTools on
+  loopback :9222 (`AGENT_BROWSER_CDP`), taught by the managed skill `browser`
+  (`platform/orca/skills`, mounted as `/etc/claude-code/.claude/skills`). `orca` browser commands
+  drive Orca's own browser instead, which shows on a paired Orca desktop or runs `--headless`.
 - **Isolation**: uid 10100, no capabilities, `no-new-privileges`, `mem_limit` (`memory`),
   `oom_score_adj` 500, `orca.slice` (a fifth of the CPU when the edge is busy);
   `orca-egress-guard.nft` keeps the `br-orca*` bridges off this host, private networks, the fleet
   and SMTP (the same rules as Hermes'). The server sees only its home and `/etc/platform/orca/`
-  (read-only).
+  (read-only). `seccomp.json` is Docker's default profile plus `chroot`, `clone` and `unshare`, so
+  Chromium and Orca's Electron keep their user-namespace sandbox (re-derive it from the running
+  Docker's `profiles/seccomp/default.json` when Docker moves a major version).
 - **Claude Code**: `/etc/claude-code/managed-settings.json` (`platform/orca/managed-settings.json`)
   pins CLIProxyAPI as the API, the owner's model mapping, no telemetry or OpenTelemetry export, no
   auto-update (the image pins the release) and bypassed permission prompts (the container is the
@@ -969,10 +979,13 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   client key of its own (display name `orca`, Home's `access/api-keys`); deleting it cuts the server
   off. With `github: true`, `github-app.pem` next to it (a copy of Hermes', root, group 10100,
   0640): git over HTTPS as tdt-hermes[bot] (`gh-token`), so work goes to branches and pull requests.
+  `machine-id` (made once by the role; the image links `/etc/machine-id` to it) keys Orca's sealed
+  Orca Cloud sign-in: a new one signs the server out (`orca-ide auth login` again).
 - **Changes**: `--tags orca` builds the image when a build file changed (the tag is their hash) and
   recreates the server, which ends its running terminals and agents (files and sessions stay in the
   volume). Another workspace: an entry in `projects`, then `--tags orca`. Bump Orca and Claude Code
-  in `platform/orca/Dockerfile` with their checksums.
+  in `platform/orca/Dockerfile` with their checksums, Chrome (`CHROME_VERSION`)
+  with each Google release.
 
 ## Vast.ai: Lunar Rewind renders (hermes-video)
 

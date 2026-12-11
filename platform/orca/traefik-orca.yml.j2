@@ -1,7 +1,8 @@
 # Rendered by the orca role to /opt/platform/edge/dynamic/orca.yml: each Orca server (browser
-# client and its WebSocket, one port). Cloudflare Access app "Orca Web" (the owner) guards the
-# hostname; Traefik reaches the server on its own internal network, then Orca asks for a pairing
-# (a link only the node's root can print).
+# client and its WebSocket, one port) and its screen (noVNC, entrypoint.sh). Cloudflare Access app
+# "Orca Web" (the owner) guards both hostnames; Traefik reaches the server on its own internal
+# network. Orca then asks for a pairing (a link only the node's root can print); the screen has
+# no login of its own beyond Access.
 http:
   routers:
 {% for s in orca_servers %}
@@ -10,10 +11,18 @@ http:
       entryPoints: [web]
       middlewares: [tunnel-only]
       service: {{ s.name }}
+    {{ s.name }}-screen:
+      rule: "Host(`{{ s.name }}-screen.thedemontuan.dev`)"
+      entryPoints: [web]
+      middlewares: [tunnel-only]
+      service: {{ s.name }}-screen
 {% endfor %}
   services:
 {% for s in orca_servers %}
     {{ s.name }}:
       loadBalancer:
         servers: [{url: "http://{{ s.name }}:6768"}]
+    {{ s.name }}-screen:
+      loadBalancer:
+        servers: [{url: "http://{{ s.name }}:6080"}]
 {% endfor %}

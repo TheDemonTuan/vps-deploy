@@ -212,7 +212,7 @@ resource "cloudflare_ruleset" "thedemontuan_dev_managed_waf" {
       # Not on the Access-gated hosts (Grafana's SQL, the Webapp's, the CLIProxyAPI panels' settings, Orca's).
       description = "edge-free-managed"
       enabled     = true
-      expression  = "not http.host in {${join(" ", [for h in concat(["monitor.thedemontuan.dev", "metrics.thedemontuan.dev", "hermes.thedemontuan.dev", "hermes-video.thedemontuan.dev", "orca.thedemontuan.dev"], local.cliproxyapi_panels) : "\"${h}\""])}}"
+      expression  = "not http.host in {${join(" ", [for h in concat(["monitor.thedemontuan.dev", "metrics.thedemontuan.dev", "hermes.thedemontuan.dev", "hermes-video.thedemontuan.dev", "orca.thedemontuan.dev", "orca-screen.thedemontuan.dev"], local.cliproxyapi_panels) : "\"${h}\""])}}"
       ref         = "30562db188ce44ebb5bd3d94eba6acaa"
     }
   ]

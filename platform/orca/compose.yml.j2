@@ -23,7 +23,12 @@ services:
     restart: unless-stopped
     user: "10100:10100"
     cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    # seccomp.json: Docker's default profile plus chroot/clone/unshare, so Chromium (Orca's browser)
+    # keeps its user-namespace sandbox; no-new-privileges leaves the setuid sandbox no way in. Compose
+    # sends the file's content at creation: its hash below recreates the server when it changes.
+    security_opt: [no-new-privileges:true, "seccomp=/opt/platform/orca/seccomp.json"]
+    labels:
+      platform.seccomp-sha256: "{{ lookup('ansible.builtin.file', platform_src ~ '/orca/seccomp.json') | hash('sha256') }}"
     pids_limit: 4096
     # orca.slice yields the CPU to the edge when both are busy; under memory pressure the kernel
     # kills a process here, never the edge's.
@@ -40,6 +45,10 @@ services:
     env_file: /etc/platform/{{ s.name }}/.env
     environment:
       TZ: Asia/Ho_Chi_Minh
+      # The screen (entrypoint.sh): Orca, its agents and docker exec all draw there; agent-browser
+      # drives the screen's Chromium (skills/browser).
+      DISPLAY: ":1"
+      AGENT_BROWSER_CDP: "9222"
 {% if s.github | default(false) %}
       # git over HTTPS as the GitHub App tdt-hermes (gh-token, the key in the policy directory),
       # never in a URL or .git/config; work goes to branches and pull requests.
@@ -61,6 +70,8 @@ services:
       - {{ s.name }}:/home/orca
       - /etc/platform/{{ s.name }}:/etc/orca-policy:ro,z
       - ./managed-settings.json:/etc/claude-code/managed-settings.json:ro,z
+      # Claude Code's managed skills: every session has them.
+      - ./skills:/etc/claude-code/.claude/skills:ro,z
 {% if s.github | default(false) %}
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}

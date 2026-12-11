@@ -160,6 +160,10 @@ resource "cloudflare_zero_trust_access_application" "orca_web" {
     {
       type = "public"
       uri  = "orca.thedemontuan.dev"
+    },
+    {
+      type = "public"
+      uri  = "orca-screen.thedemontuan.dev"
     }
   ]
 
