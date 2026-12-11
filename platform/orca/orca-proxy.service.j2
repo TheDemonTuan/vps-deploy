@@ -1,0 +1,21 @@
+{% set s = item %}
+{% set net = s.subnet.split('/')[0] %}
+# /etc/systemd/system/orca-proxy-{{ s.name }}.service (ansible/roles/orca): Orca server {{ s.name }}'s
+# SOCKS proxy on its bridge gateway, leaving from {{ s.proxy.via }} as orca-proxy (platform/README.md
+# "Orca", Proxy); Chrome sends it the sites in host_vars `proxy` (chrome-policy.json.j2).
+[Unit]
+Description=Orca {{ s.name }}'s proxy out of {{ s.proxy.via }}
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+# Through sh: SELinux does not let systemd exec ssh directly. The key on {{ s.proxy.via }} only
+# forwards to web ports (62-orca-proxy.conf); the host key is pinned (ansible/, hosts/*.yml).
+ExecStart=/bin/sh -c 'exec /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/{{ s.name }}-proxy/key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -D {{ net.rsplit('.', 1)[0] }}.{{ net.split('.')[3] | int + 1 }}:1080 orca-proxy@{{ hostvars[s.proxy.via].edge_ip }}'
+# Also until Docker made the server's network, whose gateway it listens on.
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

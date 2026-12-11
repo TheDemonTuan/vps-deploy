@@ -996,6 +996,15 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   server (pinned at 172.31.242.2), which sees the bridge gateway, a LAN client. Pair once: `docker
   exec orca orca-ide pair --mobile --address 10.77.0.1`. A new phone: add it to `peers` (the order
   gives the addresses), `--tags orca`; a lost one: remove it there and `pair revoke` it.
+- **Proxy**: India blocks TikTok, so its domains (host_vars `proxy`: `via`, `domains`) leave from
+  n1 (Singapore). Chrome's managed policy (`chrome-policy.json.j2`, a PAC script, mounted at
+  `/etc/opt/chrome/policies/managed`; Chrome reloads it when it changes) sends them to SOCKS
+  172.31.242.1:1080, `orca-proxy-orca.service`: `ssh -D` with the key
+  `/etc/platform/orca-proxy/key` (made once by the role) to `orca-proxy@` the `via` node. There
+  (role `orca_proxy`, tag `orca`) sshd lets that key in from n6 only, to forward to ports 80 and
+  443 (`62-orca-proxy.conf`), and `orca-proxy-guard.nft.j2` keeps what it opens off that host,
+  private networks (cloud metadata) and the fleet. Another blocked site: add its domain, `--tags orca`
+  on n6. Another exit node: change `via`, `--tags orca` on n6 then on that node.
 - **Screen and browser**: `https://orca-screen.thedemontuan.dev/` (same Access app; noVNC → the
   container's Xvnc on loopback) shows the server's screen, phone browsers included, with Google Chrome
   whose profile (`~/.browser`, the owner's sign-ins and cookies) survives recreation. The owner signs
@@ -1020,7 +1029,7 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
 - **Isolation**: uid 10100, no capabilities, `no-new-privileges`, `mem_limit` (`memory`),
   `oom_score_adj` 500, `orca.slice` (a fifth of the CPU when the edge is busy);
   `orca-egress-guard.nft` keeps the `br-orca*` bridges off this host, private networks, the fleet
-  (but sshd: Fleet above) and SMTP (the same rules as Hermes'). The server sees only its home and
+  (but sshd: Fleet above; and the proxy, Proxy above) and SMTP (the same rules as Hermes'). The server sees only its home and
   `/etc/platform/orca/` (read-only). `seccomp.json` is Docker's default profile plus `chroot`, `clone` and `unshare`, so
   Chromium and Orca's Electron keep their user-namespace sandbox (re-derive it from the running
   Docker's `profiles/seccomp/default.json` when Docker moves a major version).

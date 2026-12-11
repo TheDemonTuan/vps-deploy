@@ -254,6 +254,61 @@
     mode: "0755"
   loop: [/opt/platform/orca, /opt/platform/orca/seed, /opt/platform/orca/skills, /opt/platform/orca/skills/browser, /opt/platform/orca/skills/fleet]
 
+# Sites this node's country blocks (host_vars `proxy`, platform/README.md "Orca", Proxy): Chrome's
+# managed policy sends them to a SOCKS proxy on the server's bridge gateway, ssh leaving from
+# proxy.via as orca-proxy (role orca_proxy there). Chrome reloads a changed policy by itself.
+- name: Each proxy's key, made once
+  ansible.builtin.shell: install -d -m 0700 /etc/platform/{{ item.name }}-proxy && ssh-keygen -q -t ed25519 -N '' -C orca-proxy@{{ item.name }} -f /etc/platform/{{ item.name }}-proxy/key
+  args:
+    creates: /etc/platform/{{ item.name }}-proxy/key
+  loop: "{{ orca_proxy_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Proxy units
+  ansible.builtin.template:
+    src: "{{ platform_src }}/orca/orca-proxy.service.j2"
+    dest: /etc/systemd/system/orca-proxy-{{ item.name }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ orca_proxy_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_proxy_unit
+
+- name: Proxies up
+  ansible.builtin.systemd_service:
+    name: orca-proxy-{{ item.item.name }}.service
+    enabled: true
+    daemon_reload: "{{ item.changed }}"
+    state: "{{ 'restarted' if item.changed else 'started' }}"
+  loop: "{{ orca_proxy_unit.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Chrome's policy directory of each proxied server
+  ansible.builtin.file:
+    path: /opt/platform/orca/chrome-policies/{{ item.name }}
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ orca_proxy_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Chrome's proxy policy
+  ansible.builtin.template:
+    src: "{{ platform_src }}/orca/chrome-policy.json.j2"
+    dest: /opt/platform/orca/chrome-policies/{{ item.name }}/proxy.json
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ orca_proxy_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: Image build files, Claude Code's managed settings, gh-token and ops
   ansible.builtin.copy:
     src: "{{ platform_src }}/{{ item.src }}"

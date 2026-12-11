@@ -1,0 +1,69 @@
+# The exit of the Orca servers' proxies (host_vars `proxy.via`; platform/README.md "Orca", Proxy):
+# user orca-proxy, whose keys (made by the orca role on orca_host) may only open web ports from the
+# Orca node, to the public internet (orca-proxy-guard.nft.j2).
+- name: User orca-proxy (forwarding only)
+  ansible.builtin.user:
+    name: orca-proxy
+    system: true
+    create_home: false
+    home: /
+    shell: /sbin/nologin
+
+- name: Proxy guard rules and unit
+  ansible.builtin.template:
+    src: "{{ platform_src }}/orca/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ item.validate | default(omit) }}"
+  loop:
+    - {src: orca-proxy-guard.nft.j2, dest: /etc/nftables/orca-proxy-guard.nft, validate: nft -c -f %s}
+    - {src: orca-proxy-guard.service, dest: /etc/systemd/system/orca-proxy-guard.service}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: orca_proxy_guard
+
+- name: Proxy guard loaded, before the keys are let in
+  ansible.builtin.systemd_service:
+    name: orca-proxy-guard.service
+    enabled: true
+    daemon_reload: "{{ orca_proxy_guard.changed }}"
+    state: "{{ 'restarted' if orca_proxy_guard.changed else 'started' }}"
+
+- name: The proxy keys of the Orca servers leaving here
+  ansible.builtin.slurp:
+    src: /etc/platform/{{ item.name }}-proxy/key.pub
+  delegate_to: "{{ orca_host }}"
+  loop: "{{ hostvars[orca_host].orca_proxy_servers | selectattr('proxy.via', 'equalto', inventory_hostname) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_proxy_keys
+  failed_when: not ansible_check_mode and orca_proxy_keys.content is not defined
+
+- name: They may log in from the Orca node only, to forward
+  ansible.builtin.copy:
+    dest: /etc/ssh/orca-proxy.keys
+    content: |
+      # ansible/roles/orca_proxy: the Orca servers' proxy keys ({{ orca_host }}).
+      {% for k in orca_proxy_keys.results if k.content is defined %}
+      restrict,port-forwarding,from="{{ hostvars[orca_host].edge_ip }}" {{ k.content | b64decode | trim }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+  register: orca_proxy_authorized
+
+- name: "Sshd: orca-proxy forwards to web ports and nothing else"
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/orca/62-orca-proxy.conf"
+    dest: /etc/ssh/sshd_config.d/62-orca-proxy.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: orca_proxy_sshd
+
+- name: Reload sshd for it
+  when: orca_proxy_authorized.changed or orca_proxy_sshd.changed
+  ansible.builtin.shell: restorecon /etc/ssh/orca-proxy.keys /etc/ssh/sshd_config.d/62-orca-proxy.conf && /usr/sbin/sshd -t && systemctl reload sshd
+  changed_when: true

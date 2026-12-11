@@ -8,6 +8,7 @@
 # monitor before edge: the hub's Compose project creates edge-monitor, which Traefik joins.
 # Run without --limit when a node joins or leaves: every node's fleet files list all of them.
 # ops after hermes: the boss agent's key (made by hermes on hermes_boss_host) opens hermes-ops everywhere.
+# orca_proxy after orca: each proxy's key is made by orca on orca_host.
 - name: Edge nodes
   hosts: edge
   roles:
@@ -24,4 +25,5 @@
     - {role: cliproxyapi, tags: cliproxyapi, when: cliproxyapi}
     - {role: hermes, tags: hermes, when: hermes_agents | length > 0}
     - {role: orca, tags: orca, when: orca_servers | length > 0}
+    - {role: orca_proxy, tags: orca, when: inventory_hostname in orca_proxy_exits}
     - {role: ops, tags: ops, when: hermes_boss_agent | length > 0}
