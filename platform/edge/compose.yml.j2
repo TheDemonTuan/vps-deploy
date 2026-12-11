@@ -166,7 +166,7 @@ services:
     ports:
     - 127.0.0.1:18082:8899
   probe-traefik:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: edge-probe-traefik
     network_mode: container:edge-traefik
     restart: 'no'
@@ -178,7 +178,7 @@ services:
     - -H
     - 'Host: acb-blue.internal.invalid'
   probe-cloudflared:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: edge-probe-cloudflared
     network_mode: container:edge-cloudflared
     restart: 'no'
