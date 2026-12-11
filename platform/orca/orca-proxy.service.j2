@@ -9,16 +9,13 @@ Wants=network-online.target
 After=network-online.target docker.service
 
 [Service]
-ExecStart=/usr/bin/ssh -F none -N -D {{ net.rsplit('.', 1)[0] }}.{{ net.split('.')[3] | int + 1 }}:1080 -i %d/key \
-  -o UserKnownHostsFile=%d/known_hosts -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o BatchMode=yes \
-  -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
-  orca-proxy@{{ hostvars[s.proxy.via].edge_ip }}
-LoadCredential=key:/etc/platform/{{ s.name }}-proxy/key
-LoadCredential=known_hosts:/etc/platform/known_hosts
-DynamicUser=yes
-# The bridge gateway exists once Docker made the server's network.
+# Through sh: SELinux does not let systemd exec ssh directly. The key on {{ s.proxy.via }} only
+# forwards to web ports (62-orca-proxy.conf); the host key is pinned (ansible/, hosts/*.yml).
+ExecStart=/bin/sh -c 'exec /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/{{ s.name }}-proxy/key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -D {{ net.rsplit('.', 1)[0] }}.{{ net.split('.')[3] | int + 1 }}:1080 orca-proxy@{{ hostvars[s.proxy.via].edge_ip }}'
+# Also until Docker made the server's network, whose gateway it listens on.
 Restart=always
 RestartSec=5
+NoNewPrivileges=yes
 
 [Install]
 WantedBy=multi-user.target

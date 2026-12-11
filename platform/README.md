@@ -999,7 +999,7 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
 - **Proxy**: India blocks TikTok, so its domains (host_vars `proxy`: `via`, `domains`) leave from
   n1 (Singapore). Chrome's managed policy (`chrome-policy.json.j2`, a PAC script, mounted at
   `/etc/opt/chrome/policies/managed`; Chrome reloads it when it changes) sends them to SOCKS
-  172.31.242.1:1080, `orca-proxy-orca.service`: `ssh -D` as a dynamic user with the key
+  172.31.242.1:1080, `orca-proxy-orca.service`: `ssh -D` with the key
   `/etc/platform/orca-proxy/key` (made once by the role) to `orca-proxy@` the `via` node. There
   (role `orca_proxy`, tag `orca`) sshd lets that key in from n6 only, to forward to ports 80 and
   443 (`62-orca-proxy.conf`), and `orca-proxy-guard.nft.j2` keeps what it opens off that host,
