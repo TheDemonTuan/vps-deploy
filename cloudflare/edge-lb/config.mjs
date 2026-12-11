@@ -77,7 +77,7 @@ export default {
         -80.19
       ],
       "name": "n8-vns-mia-x86-3c8g",
-      "weight": 0
+      "weight": 20
     }
   },
   "rules": {
