@@ -6,13 +6,13 @@ This directory declares the Cloudflare infrastructure for `vps-deploy` using Ope
 
 - **DNS Records**: All 28 authoritative DNS records across `thedemontuan.dev` and `tuannguyenviet.site` (apex CNAMEs, per-node origin CNAMEs `<id>-origin.<zone>`, app CNAMEs, MX email routing, verification TXT, DKIM, SPF, status AAAA and the live map's AAAA).
 - **Zero Trust Cloudflared Tunnels**: Tunnels (`shared-edge-vps` for n1, `shared-edge-vps-n2` for n2, and `shared-edge-<host>` for any new nodes) and their complete ingress configurations.
-- **Zero Trust Access Applications**: 7 production Access applications and their attached policies:
+- **Zero Trust Access Applications**: 6 production Access applications and their attached policies:
   - `Fleet Monitor (Grafana)`
   - `Fleet Metrics Ingest`
   - `MC Hub Admin`
   - `Bank Event Gateway Dashboard`
   - `Live Map (full)` (`live.thedemontuan.dev/full`; the public map stays open)
-  - `CodeShare (staging)` (`code.tuannguyenviet.site`) and `CodeShare health` (its `/healthz`, bypass policy `CodeShare: health probe bypass`)
+  - `CodeShare Admin` (`code.tuannguyenviet.site/admin`; the rest of the site is public)
 - **Zone Rulesets**:
   - `thedemontuan.dev`: Custom WAF (`Edge IP bans`, `edge-probe-paths, foreign-workers`, `mc-hub-api-host`, `mc-hub-methods`, `attack-mode` (off; platform/README "Under attack")), Rate limiting (`mc-hub-api-flood`), Managed WAF (`edge-free-managed`).
   - `tuannguyenviet.site`: Custom WAF (`Edge IP bans`, `foreign-workers`, `edge-probe-paths`, `mc-hub-api-host`), Rate limiting.

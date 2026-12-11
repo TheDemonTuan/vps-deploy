@@ -1179,9 +1179,9 @@ tag is rendered from `platform/postgres/Dockerfile`, whose versions Renovate pro
 
 A giftcode site apart from MC Hub (its own repository `TheDemonTuan/codeshare`, domain, database
 and secrets): `codeshare-web` (Astro SSR) and `codeshare-api` (Rust), two unbalanced apps enrolled
-by the installer on n1 (`codeshare: true` in its `host_vars`). Staging on
-`code.tuannguyenviet.site` behind Access app "CodeShare (staging)" (`cloudflare/tofu/access.tf`;
-`/healthz` bypasses it for the deploy probes) and `NOINDEX`.
+by the installer on n1 (`codeshare: true` in its `host_vars`). Public on
+`code.tuannguyenviet.site` with `NOINDEX` until its own domain is live; `/admin` sits behind Access
+app "CodeShare Admin" (`cloudflare/tofu/access.tf`), then the app's own password.
 
 - **Calls**: the site's SSR reaches the API at `http://edge-traefik:8082/codeshare` (router
   `codeshare-api-internal`, `internal-only` allows `edge-codeshare-web`'s 172.31.244.0/28) with
