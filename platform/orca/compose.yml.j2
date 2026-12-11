@@ -52,6 +52,12 @@ services:
       # mc-packs' tools/setup.py toolchain (its venv, ~/.local/bin) first, as the ~/.profile block it
       # writes would: Orca's and Claude Code's shells are not login shells.
       PATH: /home/orca/.cache/tdt-venv/bin:/home/orca/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      # Orca's own browser panes: agent-browser (the one Orca ships) driving Chrome, in place of the
+      # Electron sidecar the image hides (Dockerfile).
+      ORCA_BROWSER_EXECUTABLE: /usr/bin/google-chrome
+      # `ops` (platform/hermes/ops.sh): its key, hosts and nodes, and the checkout `ops ansible` runs.
+      OPS_POLICY: /etc/orca-policy
+      OPS_REPO: /home/orca/work/coding/vps-deploy
 {% if s.github | default(false) %}
       # git over HTTPS as the GitHub App tdt-hermes (gh-token, the key in the policy directory),
       # never in a URL or .git/config; work goes to branches and pull requests.
@@ -75,9 +81,7 @@ services:
       - ./managed-settings.json:/etc/claude-code/managed-settings.json:ro,z
       # Claude Code's managed skills: every session has them.
       - ./skills:/etc/claude-code/.claude/skills:ro,z
-      # The fleet as opc (fleet.conf.j2; the key is fleet-key in /etc/orca-policy).
-      - ./ssh/{{ s.name }}:/etc/ssh/ssh_config.d:ro,z
-      - ./fleet-guard.py:/usr/local/bin/fleet-guard:ro,z
+      - ./ops.sh:/usr/local/bin/ops:ro,z
 {% if s.github | default(false) %}
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}

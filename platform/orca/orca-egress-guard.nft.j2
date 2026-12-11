@@ -1,5 +1,5 @@
 # The Orca servers (platform/orca, bridges br-orca*) reach the public internet and every fleet
-# node's sshd (the owner's full access, platform/README.md "Orca") only: never the rest of this host
+# node's sshd (`ops`, platform/README.md "Orca") only: never the rest of this host
 # (Cockpit, the CrowdSec LAPI tunnel), a Hermes agent, another server, a private or link-local
 # network (cloud metadata) or another port of a fleet node. Docker's own firewall zone accepts all
 # of these, and a drop here is final whatever later chains accept. Otherwise as hermes-egress-guard.
@@ -14,7 +14,7 @@ table inet orca_egress_guard {
     chain input {
         type filter hook input priority -50; policy accept;
 {% for s in orca_servers %}
-        # This node's sshd, at the server's bridge gateway (its own fleet.conf).
+        # This node's sshd, at the server's bridge gateway (its ops-nodes).
         iifname "{{ s.bridge }}" ip daddr {{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp dport 22 accept
 {% endfor %}
         iifname "br-orca*" drop

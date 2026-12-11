@@ -21,26 +21,43 @@
   loop_control:
     label: "{{ item.name }}"
 
-# The owner's full access to the fleet (platform/README.md "Orca"): each server's own SSH key, which
-# the orca_access role lets in as opc on every node, and an SSH config naming the nodes.
-- name: Each server's fleet key
-  ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C orca-fleet@{{ item.name }} -f /etc/platform/{{ item.name }}/fleet-key
+# The fleet through `ops` (platform/hermes/ops.sh, as the Hermes boss): each server's own key, which
+# the ops role lets in as hermes-ops on every node (read-only checks; root only after the owner's
+# 6-digit code). ops.sh names its files as the boss's: boss-key, boss-known-hosts, ops-nodes.
+- name: Each server's ops key
+  ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C orca-ops@{{ item.name }} -f /etc/platform/{{ item.name }}/boss-key
   args:
-    creates: /etc/platform/{{ item.name }}/fleet-key
+    creates: /etc/platform/{{ item.name }}/boss-key
   loop: "{{ orca_servers }}"
   loop_control:
     label: "{{ item.name }}"
 
-- name: Fleet key readable by its server (group 10100) only
+- name: Ops key readable by its server (group 10100) only
   when: not ansible_check_mode
   ansible.builtin.file:
-    path: /etc/platform/{{ item.name }}/fleet-key
+    path: /etc/platform/{{ item.name }}/boss-key
     owner: root
     group: "10100"
     mode: "0640"
   loop: "{{ orca_servers }}"
   loop_control:
     label: "{{ item.name }}"
+
+# This node at the server's bridge gateway; host keys pinned as inventory.py's.
+- name: Each server's nodes and their host keys (ops.sh)
+  ansible.builtin.copy:
+    dest: /etc/platform/{{ item.0.name }}/{{ item.1 }}
+    content: |
+      {% set gateway = item.0.subnet.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ (item.0.subnet.split('/')[0].split('.')[3] | int + 1) %}
+      {% for n in groups['edge'] %}
+      {{ n ~ ' ' if item.1 == 'ops-nodes' else '' }}{{ gateway if n == inventory_hostname else hostvars[n].edge_ip }}{{ ' ' ~ hostvars[n].ssh_host_key if item.1 == 'boss-known-hosts' else '' }}
+      {% endfor %}
+    owner: root
+    group: "10100"
+    mode: "0640"
+  loop: "{{ orca_servers | product(['ops-nodes', 'boss-known-hosts']) }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1 }}"
 
 # Its CLIProxyAPI client key exists only on this node: platform/README.md "Orca".
 - name: Look for each server's key
@@ -122,9 +139,9 @@
     owner: root
     group: root
     mode: "0755"
-  loop: "{{ ['/opt/platform/orca', '/opt/platform/orca/seed', '/opt/platform/orca/skills', '/opt/platform/orca/skills/browser', '/opt/platform/orca/skills/fleet', '/opt/platform/orca/ssh'] + orca_servers | map(attribute='name') | map('regex_replace', '^', '/opt/platform/orca/ssh/') | list }}"
+  loop: [/opt/platform/orca, /opt/platform/orca/seed, /opt/platform/orca/skills, /opt/platform/orca/skills/browser, /opt/platform/orca/skills/fleet]
 
-- name: Image build files, Claude Code's managed settings and gh-token
+- name: Image build files, Claude Code's managed settings, gh-token and ops
   ansible.builtin.copy:
     src: "{{ platform_src }}/{{ item.src }}"
     dest: /opt/platform/orca/{{ item.dest }}
@@ -142,7 +159,7 @@
     - {src: orca/skills/browser/SKILL.md, dest: skills/browser/SKILL.md}
     - {src: orca/skills/fleet/SKILL.md, dest: skills/fleet/SKILL.md}
     - {src: hermes/gh-token.py, dest: gh-token.py, mode: "0755"}
-    - {src: orca/fleet-guard.py, dest: fleet-guard.py, mode: "0755"}
+    - {src: hermes/ops.sh, dest: ops.sh, mode: "0755"}
   loop_control:
     label: "{{ item.dest }}"
   register: orca_files
@@ -154,32 +171,6 @@
     owner: root
     group: root
     mode: "0644"
-
-# A directory mount (/etc/ssh/ssh_config.d), so a server sees a new node without a restart.
-- name: Each server's SSH config and host keys for the fleet
-  ansible.builtin.template:
-    src: "{{ platform_src }}/orca/fleet.conf.j2"
-    dest: /opt/platform/orca/ssh/{{ item.name }}/fleet.conf
-    owner: root
-    group: root
-    mode: "0644"
-  loop: "{{ orca_servers }}"
-  loop_control:
-    label: "{{ item.name }}"
-
-- name: Fleet host keys (pinned, as inventory.py's)
-  ansible.builtin.copy:
-    dest: /opt/platform/orca/ssh/{{ item.name }}/fleet-known-hosts
-    content: |
-      {% for n in groups['edge'] %}
-      {{ hostvars[n].edge_ip if hostvars[n].ansible_port == 22 else '[' ~ hostvars[n].edge_ip ~ ']:' ~ hostvars[n].ansible_port }} {{ hostvars[n].ssh_host_key }}
-      {% endfor %}
-    owner: root
-    group: root
-    mode: "0644"
-  loop: "{{ orca_servers }}"
-  loop_control:
-    label: "{{ item.name }}"
 
 # Traefik (the edge role's, watching dynamic/) to each server.
 - name: Server routes
@@ -200,10 +191,10 @@
   register: orca_up
   changed_when: orca_up.stderr is search('Built|Creat|Recreat|Start')
 
-# A single-file mount (managed settings, gh-token) changed in place: the running Orca and agents
-# only read it at their next start.
+# A single-file mount (managed settings, gh-token, ops) changed in place: the running Orca and
+# agents only read it at their next start.
 - name: Restart servers whose mounted files changed
-  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py', 'fleet-guard.py']) | list | length > 0 and orca_up.stderr is not search('Recreat')
+  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py', 'ops.sh']) | list | length > 0 and orca_up.stderr is not search('Recreat')
   ansible.builtin.command: docker compose restart
   args:
     chdir: /opt/platform/orca
@@ -250,7 +241,7 @@
   changed_when: orca_projects.stdout | length > 0
 
 # vps-deploy's inventory.py runs under the first python3 on PATH, mc-packs' venv when it exists
-# (compose.yml.j2): PyYAML there too, so ansible works from the coding workspace.
+# (compose.yml.j2): PyYAML there too, so `ops ansible` works from the coding workspace.
 - name: PyYAML in mc-packs' venv
   when: not ansible_check_mode
   ansible.builtin.command:

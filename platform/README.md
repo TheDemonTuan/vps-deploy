@@ -697,7 +697,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   full power, its secrets included: the boss is as trusted as the agents it manages. Their pinned
   config stays in git. A new key: delete `boss-key*` on n4 and run `--tags hermes` on n4, then
   the managed nodes, then `--tags ops` on every node.
-- Ops (the boss agent, every node, n1 included; `ansible/roles/ops`): `ops` (`platform/hermes/ops.sh`,
+- Ops (the boss agent, every node, n1 included; `ansible/roles/ops`; the Orca servers too: Orca,
+  Fleet): `ops` (`platform/hermes/ops.sh`,
   mounted at `/usr/local/bin/ops`) SSHes with the boss key as `hermes-ops` (`ops-nodes` beside it:
   each node's address, n4's at the bridge's gateway), whose `ForceCommand` (`61-hermes-ops.conf`;
   `restrict`, `command=` and `from=` as for `hermes-boss`) runs `/usr/local/sbin/hermes-ops`
@@ -955,37 +956,33 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   in there once (Google/YouTube, TikTok…) and takes over whenever a site asks for 2FA or a captcha.
   Claude Code drives that same Chrome with Orca's bundled `agent-browser` over DevTools on
   loopback :9222 (`AGENT_BROWSER_CDP`), taught by the managed skill `browser`
-  (`platform/orca/skills`, mounted as `/etc/claude-code/.claude/skills`). `orca` browser commands
-  drive Orca's own browser instead, which shows on a paired Orca desktop or runs `--headless`.
-- **Fleet**: root on every node, as from the owner's workstation (his choice, 2026-12-11).
-  The orca role makes each server's `fleet-key` (`/etc/platform/orca/`, root, group 10100, 0640) and
-  `ssh/<server>/fleet.conf` + `fleet-known-hosts` (mounted at `/etc/ssh/ssh_config.d`: `ssh n4`, the
-  full name or the address, user opc, host keys pinned; its own node at the bridge gateway); role
-  `orca_access` (every node, `--tags orca_access`) adds the key to opc's `authorized_keys`, from the
-  Orca node's address and the server's subnet only. The image has ansible-core (the workstation's
-  version, through uv) for `site.yml` from `~/work/coding/vps-deploy`; the managed skill `fleet` says
-  how. Prompt injection: `fleet-guard.py` (a managed hook, no model call) makes a session that read
-  outside content (WebFetch/WebSearch, MCP, the browser, curl/wget, a clone of someone else's
-  repository) ask the owner before each command that reaches the fleet (ssh, scp, rsync, ansible);
-  other sessions never prompt. It reads command text only: a file that tells Claude to write a
-  script that runs ssh gets through (a README step `ssh n7 "sudo …"` ran as root in a clean session,
-  tested 2026-12-11). Auto mode blocked that too but cost a classifier call (about a second) per action.
-  Revoke: delete the `orca-fleet@<server>` line in `/home/opc/.ssh/authorized_keys` on every node
-  (`ssh <node> sudo sed -i '/ orca-fleet@orca$/d' /home/opc/.ssh/authorized_keys`), or a new key:
-  delete `fleet-key*` on the Orca node, then `--tags orca` and `--tags orca_access` everywhere.
+  (`platform/orca/skills`, mounted as `/etc/claude-code/.claude/skills`). Orca's own browser panes
+  and `orca` browser commands run Chrome through that agent-browser too (`ORCA_BROWSER_EXECUTABLE`):
+  Orca starts its Electron as a second browser (about 600 MB) whenever it finds it, so the image
+  puts a script in its place (`/opt/Orca/orca-ide` → `orca-ide.bin`; Orca skips scripts).
+- **Fleet**: `ops` (`platform/hermes/ops.sh`, mounted at `/usr/local/bin/ops`), as the Hermes boss's
+  (Hermes agents, Ops): read-only checks on every node at any time, root (`root`, `ops ansible`) for
+  an hour after the owner's 6-digit code, for the Claude Code session that sent it
+  (`CLAUDE_CODE_SESSION_ID`, as `claude-<id>`). A node keeps one unlocked session: Orca's unlock ends
+  the boss's there, and the other way round. The orca role makes each server's `boss-key` (ops.sh's
+  name), `boss-known-hosts` and `ops-nodes` in `/etc/platform/<server>/` (`OPS_POLICY`; its own node
+  at the bridge gateway); the ops role lets the key in as `hermes-ops` from the Orca node's address
+  (the server's subnet on that node). The image has ansible-core (the workstation's version, through
+  uv) for `ops ansible` from `~/work/coding/vps-deploy` (`OPS_REPO`); the managed skill `fleet` says
+  how. A new key: delete `boss-key*` in `/etc/platform/<server>/`, then `--tags orca` on the Orca node
+  and `--tags ops` everywhere.
 - **Isolation**: uid 10100, no capabilities, `no-new-privileges`, `mem_limit` (`memory`),
   `oom_score_adj` 500, `orca.slice` (a fifth of the CPU when the edge is busy);
   `orca-egress-guard.nft` keeps the `br-orca*` bridges off this host, private networks, the fleet
-  (but sshd: Fleet above) and SMTP (the same rules as Hermes'). The server sees only its home and `/etc/platform/orca/`
-  (read-only). `seccomp.json` is Docker's default profile plus `chroot`, `clone` and `unshare`, so
+  (but sshd: Fleet above) and SMTP (the same rules as Hermes'). The server sees only its home and
+  `/etc/platform/orca/` (read-only). `seccomp.json` is Docker's default profile plus `chroot`, `clone` and `unshare`, so
   Chromium and Orca's Electron keep their user-namespace sandbox (re-derive it from the running
   Docker's `profiles/seccomp/default.json` when Docker moves a major version).
 - **Claude Code**: `/etc/claude-code/managed-settings.json` (`platform/orca/managed-settings.json`)
   pins CLIProxyAPI as the API, the owner's model mapping, no telemetry or OpenTelemetry export, no
-  auto-update (the image pins the release), bypassed permission prompts (the container is the
-  boundary; Fleet above for the one gate) and the `fleet-guard` hooks (mounted from
-  `platform/orca/fleet-guard.py`). The owner's statusline, effort and model picker are seeded once
-  into the home (`seed/`). Orca installs its own status hooks. The role links each repository's
+  auto-update (the image pins the release) and bypassed permission prompts (the container is the
+  boundary; the fleet's root waits for the owner's code, Fleet above). The owner's statusline, effort
+  and model picker are seeded once into the home (`seed/`). Orca installs its own status hooks. The role links each repository's
   `.agents/skills/<name>` (mc-packs': minecraft-datapack, minecraft-bedrock-addon, youtube-upload)
   into `~/.claude/skills/`, which Claude Code reads (it skips `.agents/`). mc-packs' toolchain
   (`tools/setup.py`, run once in the workspace: JDK, BDS, venvs) is first on the container's `PATH`;

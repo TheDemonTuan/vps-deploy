@@ -19,10 +19,12 @@ ARG CHROME_VERSION=159.0.8154.58-1
 ARG UV_VERSION=0.13.14
 ARG UV_SHA256=7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595
 ARG ANSIBLE_CORE_VERSION=2.22.0
-# The deb's own dependencies (Electron runs the orca-ide CLI and the browser) come with it; the rest
-# is what the agents work with (git, Python, Node for npm tools, openssl for gh-token) and the screen
+# The deb's own dependencies (Electron runs the orca-ide CLI) come with it; the rest is what the
+# agents work with (git, Python, Node for npm tools, openssl for gh-token) and the screen
 # (entrypoint.sh): TigerVNC's X server, Openbox, noVNC, Chrome, fonts for web pages. agent-browser
-# is the one Orca ships.
+# is the one Orca ships. Orca runs its Electron as a second browser (about 600 MB) whenever it finds
+# it; a script in its place (Orca skips scripts, its CLI runs them) leaves browsing to agent-browser
+# and Chrome (ORCA_BROWSER_EXECUTABLE in compose.yml.j2).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && curl -fsSL -o /tmp/orca.deb "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-ide_${ORCA_VERSION}_amd64.deb" \
@@ -34,6 +36,9 @@ RUN apt-get update \
     git openssh-client openssl python3 python3-venv python3-yaml nodejs npm jq ripgrep zip unzip xz-utils zstd procps less \
     tigervnc-standalone-server openbox novnc fonts-liberation fonts-noto-core fonts-noto-color-emoji \
  && rm -rf /tmp/orca.deb /var/lib/apt/lists/* \
+ && mv /opt/Orca/orca-ide /opt/Orca/orca-ide.bin \
+ && printf '#!/bin/sh\nexec /opt/Orca/orca-ide.bin "$@"\n' >/opt/Orca/orca-ide \
+ && chmod 0755 /opt/Orca/orca-ide \
  && curl -fsSL -o /usr/local/bin/claude "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-x64/claude" \
  && echo "${CLAUDE_SHA256}  /usr/local/bin/claude" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/claude \
