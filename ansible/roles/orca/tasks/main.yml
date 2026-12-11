@@ -162,6 +162,8 @@
 
 # The owner's workspaces (host_vars `projects`): each an Orca folder project ~/work/<project> holding
 # its repositories, cloned once (git as the App); a project or repository already there is left alone.
+# Each repository's skills (`.agents/skills/<name>`, which Claude Code does not read) are linked into
+# ~/.claude/skills, so every session has them and a `git pull` updates them.
 - name: Workspaces (Orca projects) and their repositories
   when: not ansible_check_mode
   ansible.builtin.command:
@@ -181,6 +183,13 @@
         [ -d "$dir/{{ repo | basename }}/.git" ] || { git clone -q https://github.com/{{ repo }}.git "$dir/{{ repo | basename }}" && echo cloned; }
         {% endfor %}
         orca-ide repo list --json | grep -qF "\"$dir\"" || { orca-ide repo add --path "$dir" --kind folder >/dev/null && echo added; }
+        mkdir -p "$HOME/.claude/skills"
+        for s in "$dir"/*/.agents/skills/*/; do
+          s=${s%/}
+          [ -e "$s/SKILL.md" ] || continue
+          l=$HOME/.claude/skills/${s##*/}
+          [ "$(readlink "$l")" = "$s" ] || { ln -sfn "$s" "$l" && echo "linked ${s##*/}"; }
+        done
   loop: "{{ orca_servers | selectattr('projects', 'defined') | subelements('projects') }}"
   loop_control:
     label: "{{ item.0.name }}/{{ item.1.name }}"

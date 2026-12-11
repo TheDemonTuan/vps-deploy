@@ -49,6 +49,9 @@ services:
       # drives the screen's Chromium (skills/browser).
       DISPLAY: ":1"
       AGENT_BROWSER_CDP: "9222"
+      # mc-packs' tools/setup.py toolchain (its venv, ~/.local/bin) first, as the ~/.profile block it
+      # writes would: Orca's and Claude Code's shells are not login shells.
+      PATH: /home/orca/.cache/tdt-venv/bin:/home/orca/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 {% if s.github | default(false) %}
       # git over HTTPS as the GitHub App tdt-hermes (gh-token, the key in the policy directory),
       # never in a URL or .git/config; work goes to branches and pull requests.

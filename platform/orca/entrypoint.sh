@@ -24,6 +24,7 @@ rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 "$HOME"/.browser/Singleton*
 keep Xvnc :1 -geometry 1600x900 -depth 24 -SecurityTypes None -localhost -rfbport 5901 -AlwaysShared &
 keep env DISPLAY=:1 openbox &
 keep websockify --web /usr/share/novnc 6080 127.0.0.1:5901 &
+# A stopped container kills Chrome: no "Restore pages?" bubble over the page afterwards.
 keep env DISPLAY=:1 google-chrome --user-data-dir="$HOME/.browser" --remote-debugging-port=9222 \
-	--password-store=basic --no-first-run --no-default-browser-check --start-maximized &
+	--password-store=basic --no-first-run --no-default-browser-check --start-maximized --hide-crash-restore-bubble &
 exec "$@"

@@ -570,13 +570,11 @@ runs it (fields: `ansible/group_vars/edge.yml`):
 
 | Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
 |---|---|---|---|---|---|
-| `hermes`, profile `default` (shown as Coding: code, infrastructure) | n4 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes`, profile `daily` (search, reminders, reports) | n4 | `@tdt_hermes_daily_bot` | the owner | `gemini-3.5-flash-lite` | `hermes` |
-| `hermes`, profile `minecraft` (Minecraft packs, repo mc-packs) | n4 | `@tdt_hermes_minecraft_pack_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
+| `hermes`, profile `default` (shown as Coding: code, infrastructure, everyday questions, reminders, reports) | n6 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
 | `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.5-flash-lite` | `hermes-anhthu` |
 
-`hermes` (every profile) and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
+`hermes` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash-Lite (Gemini 3.8
 Flash left Antigravity on 2026-11-30). `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
@@ -596,24 +594,22 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   uid 10000, with its state on its own volume (`hermes_data`, `hermes_video`, `hermes_anhthu`,
   mounted at `/opt/data`). No agent can see another's files. They have no Docker socket, no host
   directory and no published port. Code goes in `/opt/data/workspace`.
-- Profiles (`profiles:` in `hermes_agents`, only `hermes`): `default` (Coding, `/opt/data`; the id
-  `default` cannot change, its display name is `Coding`), `daily` (`/opt/data/profiles/daily`) and
-  `minecraft` (`/opt/data/profiles/minecraft`)
-  share one container, one gateway (Hermes serves every
-  profile from it) and one managed scope: the same tools, rights, approvals, `boss`, `ops` and
-  Webapp. Each has its own bot, sessions, memory, skills, cron jobs, workspace, default model and
-  role (`prompt`, kept in a vps-deploy block of its `SOUL.md`; the managed system prompt is
-  shared). `hermes -p daily …` (or `-p default`) works in the other one: `hermes -p daily -z
-  "<task>"` hands it a task, `hermes -p daily cron list` lists its jobs. A new profile in host_vars
-  is created by the role (`hermes profile create`, with Hermes' bundled skills); its bot's token goes
-  in `/etc/platform/hermes/<profile>.env` first (root:10000 0640, `TELEGRAM_BOT_TOKEN=`; BotFather:
-  Threaded Mode on, groups off, like `@tdt_hermes_n3_bot`). Renaming a profile (`minecraft-pack`
-  became `minecraft` on 2026-12-09): `hermes profile rename <old> <new>` in the container (it moves
-  the directory and migrates sessions and routing), then its entry and
-  `/etc/platform/hermes/<new>.env` here, and whatever recorded the old path (venvs, wrappers,
-  `terminal.cwd`). `minecraft` works in its clone of
-  the private repo `TheDemonTuan/mc-packs` (its `terminal.cwd`, its skills through
-  `skills.external_dirs`, its JDKs, Xvfb and venvs under its own home: that repo's README).
+- Profiles (`profiles:` in `hermes_agents`, only `hermes`): just `default` (Coding, `/opt/data`; the
+  id `default` cannot change, its display name is `Coding`) since 2026-12-11, when `daily` (its cron
+  job and scripts) was merged into it and `minecraft` (its packs) moved to the Orca server. Profiles
+  share one container, one gateway (Hermes serves every profile from it) and one managed scope: the
+  same tools, rights, approvals, `boss`, `ops` and Webapp. Each has its own bot, sessions, memory,
+  skills, cron jobs, workspace, default model and role (`prompt`, kept in a vps-deploy block of its
+  `SOUL.md`; the managed system prompt is shared). A new profile in host_vars is created by the role
+  (`hermes profile create`, with Hermes' bundled skills); its bot's token goes in
+  `/etc/platform/hermes/<profile>.env` first (root:10000 0640, `TELEGRAM_BOT_TOKEN=`; BotFather:
+  Threaded Mode on, groups off, like `@tdt_hermes_n3_bot`). Renaming one: `hermes profile rename
+  <old> <new>` in the container (it moves the directory and migrates sessions and routing), then its
+  entry and `/etc/platform/hermes/<new>.env` here, and whatever recorded the old path (venvs,
+  wrappers, `terminal.cwd`). Removing one (the role never does): copy what should stay (cron
+  `jobs.json`, `scripts/`, skills) into the profile that takes over, archive the rest
+  (`/var/lib/hermes/backups/hermes/`, which the nightly backup copies to R2), then `hermes profile
+  delete <name>` in the container, its entry and `/etc/platform/hermes/<name>.env` here.
 - Web (`web:` in `hermes_agents`, `hermes` and `hermes-video`): the Webapp (Hermes' Desktop
   workspace in a browser: chats, sessions, files, models, skills, cron, the Screen) at
   `https://hermes.thedemontuan.dev` and `https://hermes-video.thedemontuan.dev`.
@@ -639,10 +635,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   0600 Unix socket only, streamed through the Webapp. To sign the bot in to a site: Webapp → the
   profile's **Screen** → **Take over** → the dock's **Browser** → sign in (2FA, CAPTCHA) → **Hand
   back**. The agent's `browser_exec` then uses that profile's cookie jar
-  (`<HERMES_HOME>/bot-desktop/browser-profile`, so `/opt/data/…` for coding and
-  `/opt/data/profiles/daily/…` for daily; never in `hermes backup`) until the site expires the
-  login. While the owner holds control the bot's browser tools answer `human_has_control`;
-  `hermes [-p daily] computer-use screen status|stop --force` in the container shows or frees it.
+  (`<HERMES_HOME>/bot-desktop/browser-profile`, so `/opt/data/bot-desktop/…` for Coding; never in
+  `hermes backup`) until the site expires the login. While the owner holds control the bot's browser
+  tools answer `human_has_control`; `hermes computer-use screen status|stop --force` in the
+  container shows or frees it.
   `computer_use` (driving the whole desktop) stays off.
 - Telegram (every agent, `config.yaml.j2`): the reply is written into the chat as it comes
   (`streaming`: a live draft in a private chat), the user's message gets 👀 while it runs, then ✅
@@ -763,15 +759,13 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   generation, computer use; `hermes-video`, with `desktop`, has its browser, and with `image_gen` makes and edits pictures with
   GPT Image 2.6 Sunburst through `cpa-gpt`). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
-  editing files in the workspace and searching the web. `hermes` (every profile) has all but
+  editing files in the workspace and searching the web. `hermes` has all but
   computer use, connections, image generation and speech; its subagents run
   `gemini-3.5-flash-lite` (`delegation`, falling back to `gpt-6.2-sol`), and the prompt keeps
   them to research, checked rather than trusted: code, edits, reviews and deploys stay with the
-  agent itself. The profiles' roles (`prompt` in
-  host_vars) split the work: `default` (Coding) codes and runs the infrastructure and keeps no
-  daily cron jobs or notices, `daily` searches and takes reminders, watches, deals, reports and
-  CLIProxyAPI quotas (`ops <node> quota`) and edits no code, `minecraft` builds the packs in
-  mc-packs; each points the user to the others. All query
+  agent itself. Its role (`prompt` in host_vars): code and the infrastructure, everyday questions,
+  searches, reminders, watches, deals, reports and CLIProxyAPI quotas (`ops <node> quota`), and the
+  backup for the Orca server (mc-packs included). It queries
   the fleet's metrics and logs read-only (`fleet_read`: `/read/…` in "Fleet monitoring"; no SSH).
   `hermes` codes itself, under its own approvals: no Claude Code, Codex or other agent CLI (Claude
   Code and its `CPA_CLI_KEY` were removed on 2026-12-09).
@@ -876,7 +870,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `TELEGRAM_ALLOWED_USERS` (comma-separated ids), `TELEGRAM_HOME_CHANNEL` (the main user's id) and
   `GATEWAY_ALLOW_ALL_USERS=false`. An agent with profiles has no `TELEGRAM_BOT_TOKEN` there (that
   file reaches every profile, last; the role stops otherwise): each profile's is in
-  `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`, `daily.env`, `minecraft.env`; root, group 10000,
+  `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`; root, group 10000,
   0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
   `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` and `hermes-video`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
@@ -974,7 +968,12 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   pins CLIProxyAPI as the API, the owner's model mapping, no telemetry or OpenTelemetry export, no
   auto-update (the image pins the release) and bypassed permission prompts (the container is the
   boundary). The owner's statusline, effort and model picker are seeded once into the home
-  (`seed/`). Orca installs its own status hooks.
+  (`seed/`). Orca installs its own status hooks. The role links each repository's
+  `.agents/skills/<name>` (mc-packs': minecraft-datapack, minecraft-bedrock-addon, youtube-upload)
+  into `~/.claude/skills/`, which Claude Code reads (it skips `.agents/`). mc-packs' toolchain
+  (`tools/setup.py`, run once in the workspace: JDK, BDS, venvs) is first on the container's `PATH`;
+  its keys (`~/.config/tdt`, `artgen`, `vastai`, `~/.ssh/id_ed25519`) came from the former Hermes
+  profile `minecraft`, as did its packs and `web/seed` (`tools/orca_sync.sh` in mc-packs syncs more).
 - **Secrets**: `/etc/platform/orca/.env` (root, group 10100, 0640) with `ANTHROPIC_AUTH_TOKEN`, a
   client key of its own (display name `orca`, Home's `access/api-keys`); deleting it cuts the server
   off. With `github: true`, `github-app.pem` next to it (a copy of Hermes', root, group 10100,
