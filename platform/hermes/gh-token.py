@@ -12,7 +12,7 @@ import time
 import urllib.request
 from datetime import datetime
 
-KEY = "/etc/hermes-policy/github-app.pem"
+KEY = os.environ.get("GH_APP_KEY", "/etc/hermes-policy/github-app.pem")
 CACHE = os.path.expanduser("~/.cache/gh-token.json")
 
 

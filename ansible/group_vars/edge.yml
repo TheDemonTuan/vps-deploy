@@ -31,6 +31,7 @@ edge_app_networks: >-
      + [{'key': 'edge-mc-hub', 'name': 'edge-mc-hub'}, {'key': 'edge-mc-hub-api', 'name': 'edge-mc-hub-api'}]
      + ([{'key': 'edge-monitor', 'name': 'edge-monitor'}] if monitor_hub else [])
      + hermes_web_networks
+     + orca_web_networks
      + ([{'key': 'edge-cliproxyapi', 'name': 'edge-cliproxyapi'}] if cliproxyapi else []) }}
 # The Cloudflare origin certificates platform/edge/dynamic/00-tls-origin.yml names (copied).
 edge_origin_certs: [cf-origin-20261005T063315Z, cf-origin-dev-20261119T092957Z]
@@ -165,6 +166,19 @@ hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attr
 # (`hold: true`) left out: they are not started or configured in their container.
 hermes_live_agents: "{{ hermes_agents | rejectattr('hold', 'defined') | list }}"
 hermes_agent_profiles: "{{ hermes_live_agents | rejectattr('profiles', 'defined') | map('combine', {'profiles': [{'name': 'default'}]}) | list + hermes_live_agents | selectattr('profiles', 'defined') | list }}"
+
+# Orca workspaces (platform/orca, platform/README.md "Orca workspaces"), in the host_vars of the node
+# that runs them: [{name, memory, github, bridge, subnet, web: {name, bridge, subnet}}]. name: container,
+# Docker volume (its home), /etc/platform/<name>/ (.env with ANTHROPIC_AUTH_TOKEN, its own CLIProxyAPI
+# client key; with github: github-app.pem, git as the App tdt-hermes) and https://<name>.thedemontuan.dev
+# (cloudflare/tofu: Access app "Orca Web", DNS, the node's tunnel ingress, the free managed WAF
+# exception); memory: its mem_limit; bridge (at most 15 characters, br-orca*) and subnet: its own
+# network, a free /28 in 172.31.242.0/24; web: Traefik's way in, a free /29 there.
+orca_workspaces: []
+# GiB that orca.slice (every workspace of the node) may hold, throttled 1 GiB below.
+orca_memory_max: 6
+# Created by the docker role like edge_platform_networks; Traefik and that one workspace join each.
+orca_web_networks: "{{ orca_workspaces | map(attribute='web') | map('combine', {'internal': true}) | list }}"
 # GiB that hermes.slice (every agent of the node) may hold, throttled 1 GiB below; the edge's
 # containers are capped at about 4 GB in total.
 hermes_memory_max: 10

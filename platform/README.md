@@ -937,6 +937,43 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
 - Admin: `docker exec -u hermes <agent> hermes doctor`; logs are in `/opt/data/logs/` and
   `docker logs <agent>`.
 
+## Orca workspaces (n6)
+
+The owner's [Orca](https://orca.dev) workspaces (`orca_workspaces` in host_vars, `platform/orca`,
+role `orca`): `orca-coding` (infrastructure, web, tooling) and `orca-minecraft` (mc-packs), each
+its own Orca server (`orca-ide serve` from the desktop package, which alone carries the browser
+client) with Claude Code, its own home volume, CLIProxyAPI client key and network.
+
+- **Reach**: the browser client at `https://<name>.thedemontuan.dev/` (Access app "Orca Web", the
+  owner's email; tunnel → Traefik → the workspace on its internal `<name>-web`, port 6768, never
+  published), then a pairing. Print one on the node: `docker exec <name> orca-ide pair --address
+  wss://<name>.thedemontuan.dev`; that `orca://pair?code=…` goes into the desktop app (Settings →
+  Remote Orca Servers → Add server), or, URL-encoded, after
+  `https://<name>.thedemontuan.dev/web-index.html#pairing=` in the browser. Phones: Orca Relay
+  (outbound, no port), once per workspace `docker exec -it <name> orca-ide auth login`, then
+  `docker exec <name> orca-ide pair --mobile --relay`. `orca-ide pair devices` / `pair revoke <id>`
+  list and remove clients. `--refuse-public`: a public peer is refused even with the hostname
+  pairing address; Traefik's is private.
+- **Isolation**: uid 10100, no capabilities, `no-new-privileges`, its `mem_limit` inside
+  `orca.slice` (`orca_memory_max`), `oom_score_adj` 500; `orca-egress-guard.nft` keeps the
+  `br-orca*` bridges off this host, private networks, the fleet and SMTP (the same rules as
+  Hermes'). Each workspace sees only its own home and `/etc/platform/<name>/` (read-only).
+- **Claude Code**: `/etc/claude-code/managed-settings.json` (`platform/orca/managed-settings.json`)
+  pins CLIProxyAPI as the API, the owner's model mapping, no telemetry or OpenTelemetry export, no
+  auto-update (the image pins the release) and bypassed permission prompts (the container is the
+  boundary). The owner's statusline, effort and model picker are seeded once into the home
+  (`seed/`). Orca installs its own status hooks.
+- **Secrets**: `/etc/platform/<name>/.env` (root, group 10100, 0640) with `ANTHROPIC_AUTH_TOKEN`, a
+  client key of its own (display name = the workspace, Home's `access/api-keys`); deleting it cuts
+  that workspace off. With `github: true`, `github-app.pem` next to it (a copy of Hermes', root,
+  group 10100, 0640): git over HTTPS as tdt-hermes[bot] (`gh-token`), so work goes to branches and
+  pull requests.
+- **Changes**: `--tags orca` builds the image when a build file changed (the tag is their hash) and
+  recreates the workspaces, which ends their running terminals and agents (files and sessions stay
+  in the volume); a new workspace also needs `--tags docker,edge` (its web network, Traefik joins
+  it) and its hostname in `cloudflare/tofu`. Bump Orca and Claude Code in `platform/orca/Dockerfile`
+  with their checksums.
+
 ## Vast.ai: Lunar Rewind renders (hermes-video)
 
 A GPU desktop rented by the hour on [Vast.ai](https://cloud.vast.ai) (account of the owner's Gmail)

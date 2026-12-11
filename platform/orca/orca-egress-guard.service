@@ -1,0 +1,13 @@
+[Unit]
+Description=Orca workspace egress guard (platform/orca)
+# Loaded before Docker starts the restart-policy containers at boot.
+After=firewalld.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables/orca-egress-guard.nft
+
+[Install]
+WantedBy=multi-user.target
