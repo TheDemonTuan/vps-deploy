@@ -85,6 +85,10 @@ services:
 {% if s.github | default(false) %}
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}
+{% if s.proxy is defined %}
+      # Its proxy (chrome-policy.json.j2); a directory, so Chrome sees a new policy file.
+      - ./chrome-policies/{{ s.name }}:/etc/opt/chrome/policies/managed:ro,z
+{% endif %}
     networks:
       # Its third address: the phones' socat (orca-mobile.service.j2) dials it.
       {{ s.name }}: {gw_priority: 1, ipv4_address: "{{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 2 }}"}

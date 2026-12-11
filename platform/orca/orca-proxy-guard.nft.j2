@@ -1,0 +1,14 @@
+# /etc/nftables/orca-proxy-guard.nft on an Orca proxy's exit node (ansible/roles/orca_proxy): what
+# orca-proxy's sshd opens for the Orca servers reaches the public internet only, as the servers
+# themselves (orca-egress-guard.nft.j2): never this host, a private or link-local network (cloud
+# metadata) or a fleet node. Re-runnable: the first two lines empty the table before it is filled again.
+table inet orca_proxy_guard
+delete table inet orca_proxy_guard
+table inet orca_proxy_guard {
+    chain output {
+        type filter hook output priority -50; policy accept;
+        meta skuid "orca-proxy" meta nfproto ipv6 drop
+        meta skuid "orca-proxy" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+        meta skuid "orca-proxy" ip daddr { {{ groups['edge'] | map('extract', hostvars, 'edge_ip') | join(', ') }} } drop
+    }
+}

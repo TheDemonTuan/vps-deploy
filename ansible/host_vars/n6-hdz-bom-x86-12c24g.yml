@@ -47,3 +47,7 @@ orca_servers:
       - {name: coding, repos: [TheDemonTuan/vps-deploy, TheDemonTuan/mc-hub, TheDemonTuan/mc-hub-api]}
       - {name: minecraft, repos: [TheDemonTuan/mc-packs]}
     wireguard: {port: 51820, subnet: 10.77.0.0/24, peers: [iphone]}
+    # India blocks TikTok: its domains leave from Singapore.
+    proxy:
+      via: n1-oci-sin1-arm-4c24g
+      domains: [tiktok.com, tiktokv.com, tiktokv.us, tiktokv.eu, tiktokw.us, tiktokw.eu, tiktokcdn.com, tiktokcdn-us.com, tiktokcdn-eu.com, tiktokapis.com, ttwstatic.com, ibytedtos.com, ibyteimg.com, byteoversea.com, byteoversea.net, muscdn.com, ttlivecdn.com]

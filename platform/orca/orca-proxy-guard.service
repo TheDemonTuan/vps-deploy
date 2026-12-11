@@ -1,0 +1,13 @@
+[Unit]
+Description=Orca proxy guard (ansible/roles/orca_proxy)
+# Loaded before sshd lets the Orca servers' proxies in at boot.
+After=firewalld.service
+Before=sshd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables/orca-proxy-guard.nft
+
+[Install]
+WantedBy=multi-user.target

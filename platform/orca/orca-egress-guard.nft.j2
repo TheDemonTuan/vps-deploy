@@ -1,5 +1,5 @@
-# The Orca servers (platform/orca, bridges br-orca*) reach the public internet and every fleet
-# node's sshd (`ops`, platform/README.md "Orca") only: never the rest of this host
+# The Orca servers (platform/orca, bridges br-orca*) reach the public internet, every fleet
+# node's sshd (`ops`, platform/README.md "Orca") and their proxy only: never the rest of this host
 # (Cockpit, the CrowdSec LAPI tunnel), a Hermes agent, another server, a private or link-local
 # network (cloud metadata) or another port of a fleet node. Docker's own firewall zone accepts all
 # of these, and a drop here is final whatever later chains accept. Otherwise as hermes-egress-guard.
@@ -19,6 +19,10 @@ table inet orca_egress_guard {
 {% if s.wireguard is defined %}
         # Its replies to the phones' socat on this node (orca-mobile.service.j2).
         iifname "{{ s.bridge }}" ip daddr {{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp sport 6768 ct state established accept
+{% endif %}
+{% if s.proxy is defined %}
+        # Its proxy on this node (orca-proxy.service.j2).
+        iifname "{{ s.bridge }}" ip daddr {{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp dport 1080 accept
 {% endif %}
 {% endfor %}
         iifname "br-orca*" drop

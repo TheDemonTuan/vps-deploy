@@ -1,0 +1,24 @@
+{% set s = item %}
+{% set net = s.subnet.split('/')[0] %}
+# /etc/systemd/system/orca-proxy-{{ s.name }}.service (ansible/roles/orca): Orca server {{ s.name }}'s
+# SOCKS proxy on its bridge gateway, leaving from {{ s.proxy.via }} as orca-proxy (platform/README.md
+# "Orca", Proxy); Chrome sends it the sites in host_vars `proxy` (chrome-policy.json.j2).
+[Unit]
+Description=Orca {{ s.name }}'s proxy out of {{ s.proxy.via }}
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+ExecStart=/usr/bin/ssh -F none -N -D {{ net.rsplit('.', 1)[0] }}.{{ net.split('.')[3] | int + 1 }}:1080 -i %d/key \
+  -o UserKnownHostsFile=%d/known_hosts -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  orca-proxy@{{ hostvars[s.proxy.via].edge_ip }}
+LoadCredential=key:/etc/platform/{{ s.name }}-proxy/key
+LoadCredential=known_hosts:/etc/platform/known_hosts
+DynamicUser=yes
+# The bridge gateway exists once Docker made the server's network.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

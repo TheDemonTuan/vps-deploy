@@ -1,0 +1,11 @@
+{% set s = item %}
+{% set net = s.subnet.split('/')[0] %}
+{% set pac %}
+function FindProxyForURL(url, host) {
+{% for d in s.proxy.domains %}
+  if (host == "{{ d }}" || dnsDomainIs(host, ".{{ d }}")) return "SOCKS5 {{ net.rsplit('.', 1)[0] }}.{{ net.split('.')[3] | int + 1 }}:1080";
+{% endfor %}
+  return "DIRECT";
+}
+{% endset %}
+{"ProxySettings": {"ProxyMode": "pac_script", "ProxyPacUrl": "data:application/x-ns-proxy-autoconfig;base64,{{ pac | b64encode }}"}}
