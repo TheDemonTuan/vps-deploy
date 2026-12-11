@@ -81,7 +81,7 @@ cloudflare_workers_ip: "2a06:98c0:3600::103"
 # Apps every edge node runs (registry balance): the `apps` role prepares their runtime env.
 balanced_apps: [mc-hub, mc-hub-api]
 
-# Hermes agents (platform/hermes), in the host_vars of the node that runs them (n3 and n4: the
+# Hermes agents (platform/hermes), in the host_vars of the node that runs them (n3 and n7: the
 # video agents, n6: the owner's agent, one profile). One Telegram bot each, or one per profile. name:
 # container and /etc/platform/<name>/ (policy, secrets); volume: Docker volume hermes_<volume>; bridge (at most 15 characters,
 # br-hermes*) and subnet: its own network; provider/model: default model (providers in
@@ -104,7 +104,14 @@ balanced_apps: [mc-hub, mc-hub-api]
 # (FLEET_ACCESS_ID/SECRET in its .env, platform/README.md); github: git and the GitHub API as the
 # App tdt-hermes (`gh-token`, key github-app.pem next to its .env); web: {name, bridge (br-hermes*), subnet}: the
 # Webapp at https://<name>.thedemontuan.dev, through Traefik on this internal network of its own
-# (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); boss: this agent (on
+# (HERMES_DASHBOARD_BASIC_AUTH_* in its .env, platform/README.md); web_relay: {ip, port, label,
+# telegram} (an agent on another node than hermes_web_hub_host): no public Webapp of its own; it
+# shows in the hub's as a saved gateway named `label`, reached over an SSH forward from the hub's
+# node (hermes-web-<agent>.service) to `ip`, its fixed address on its own network (the /28's last,
+# base + 14, which Docker never hands out before its sidecars), from `port` on the hub agent's
+# bridge gateway (one per relayed agent), signing in with its deployment session token
+# (/etc/platform/<agent>/web-session-token, made by the role); telegram: true for the owner's bots
+# only, whose menu button and Webapp waits (notify-telegram) then point at the hub; boss: this agent (on
 # hermes_boss_host) manages every other agent, on its own node too, over SSH (`boss`), and
 # checks every node, as root once the owner's code unlocks it (`ops`, roles/ops; platform/README.md); drive: a Google Drive folder id: `drive` lists, downloads and uploads in
 # that folder only, through its rclone sidecar <name>-drive (the owner's token in
@@ -120,7 +127,7 @@ balanced_apps: [mc-hub, mc-hub-api]
 # hold: true while an agent moves here: its policy, secrets, network, Webapp route and Compose
 # service are set up, but its container is neither started nor configured (its data comes next).
 # A new `web` hostname also goes into cloudflare/tofu (Access app "Hermes Web", DNS, the node's
-# tunnel ingress, the free managed WAF exception).
+# tunnel ingress, the free managed WAF exception); a `web_relay` needs nothing there.
 hermes_agents: []
 # The models every agent's /model lists (platform/hermes/config.yaml.j2), all through CLIProxyAPI by
 # their id there (without the prefix), with each agent's own client key (HERMES_PROVIDER_CPA_API_KEY):
@@ -162,6 +169,26 @@ hermes_boss_from: >-
   + ([hermes_boss_subnet] if hermes_boss_also else [])) | unique | join(',') }}
 # Created by the docker role like edge_platform_networks; Traefik and that one agent join each.
 hermes_web_networks: "{{ hermes_agents | selectattr('web', 'defined') | map(attribute='web') | map('combine', {'internal': true}) | list }}"
+# The Webapp hub (platform/README.md "Hermes agents", Web): the node whose agent with `web` serves
+# the one public Webapp, and lists every other node's agent with `web_relay` beside its own
+# profiles. Its own entry there (Hermes' "This device") is named hermes_web_hub_label.
+hermes_web_hub_host: n6-hdz-bom-x86-12c24g
+hermes_web_hub_label: Coding (n6)
+hermes_web_hub_agent: "{{ (hostvars[hermes_web_hub_host].hermes_agents | default([]) | selectattr('web', 'defined') | map(attribute='name') | list + [''])[0] }}"
+hermes_web_hub_url: "https://{{ hermes_web_hub_agent }}.thedemontuan.dev"
+hermes_web_hub_subnet: "{{ (hostvars[hermes_web_hub_host].hermes_agents | default([]) | selectattr('name', 'equalto', hermes_web_hub_agent) | map(attribute='subnet') | list + [''])[0] }}"
+# The relayed agents' forwards listen at the hub agent's bridge gateway, which it reaches.
+hermes_web_hub_gateway: "{{ (hermes_web_hub_subnet.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ (hermes_web_hub_subnet.split('/')[0].split('.')[3] | int + 1)) if hermes_web_hub_subnet else '' }}"
+# Every node's relayed agents (held ones left out), each its web_relay with its name and node:
+# [{name, node, ip, port, label, telegram}].
+hermes_web_relays: >-
+  {%- set relays = [] -%}
+  {%- for node in groups['edge'] -%}
+  {%- for a in hostvars[node].hermes_agents | default([]) if a.web_relay is defined and a.hold is not defined -%}
+  {%- set _ = relays.append(a.web_relay | combine({'name': a.name, 'node': node})) -%}
+  {%- endfor -%}
+  {%- endfor -%}
+  {{ relays }}
 # hermes_agents, each with its profiles ([{name: default}] unless host_vars lists them); held ones
 # (`hold: true`) left out: they are not started or configured in their container.
 hermes_live_agents: "{{ hermes_agents | rejectattr('hold', 'defined') | list }}"

@@ -101,8 +101,9 @@ import {
   id = "accounts/${var.account_id}/b931cb4f-ac80-429a-ba9c-a0d2c29829d4"
 }
 
-# The agents' Webapps (platform/hermes, host_vars web: coding and daily, video): the owner's email
-# one-time PIN, then Hermes' own sign-in. Reusable policy "Hermes Web: owner email".
+# The Webapp hub (platform/hermes, host_vars web on n6; relays the other agents' internal Webapps
+# over SSH): the owner's email one-time PIN, then Hermes' own sign-in. Reusable policy "Hermes Web:
+# owner email".
 resource "cloudflare_zero_trust_access_application" "hermes_web" {
   account_id                 = var.account_id
   name                       = "Hermes Web"
@@ -120,10 +121,6 @@ resource "cloudflare_zero_trust_access_application" "hermes_web" {
     {
       type = "public"
       uri  = "hermes.thedemontuan.dev"
-    },
-    {
-      type = "public"
-      uri  = "hermes-video.thedemontuan.dev"
     }
   ]
 

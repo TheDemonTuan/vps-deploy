@@ -330,11 +330,24 @@ webapp:
   host: 0.0.0.0
   port: 9120
   public_url: https://{{ agent.name }}.thedemontuan.dev
+{% elif agent.web_relay is defined %}
+
+# The Webapp's gateway only, without a public address (web_relay): the hub's Webapp
+# ({{ hermes_web_hub_url }}) relays to it over an SSH forward to {{ agent.web_relay.ip }}:9120 and
+# signs in with the deployment session token (HERMES_DASHBOARD_SESSION_TOKEN, compose.yml.j2), the
+# only way in a non-loopback bind leaves open here.
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+{% endif %}
+{% set notify_url = ('https://' ~ agent.name ~ '.thedemontuan.dev') if agent.web is defined else (hermes_web_hub_url if (agent.web_relay | default({})).telegram | default(false) else '') %}
+{% if notify_url %}
 # A Webapp session waiting for its user (approval, question, sudo, form) also says so in Telegram.
 hooks:
   # A bot on its local telegram-bot-api (bot_api) says it there: a cloud API call would log it back in there.
   on_human_input_request:
-    - command: /usr/local/bin/notify-telegram https://{{ agent.name }}.thedemontuan.dev{{ ' http://' ~ agent.name ~ '-bot-api:8081' if agent.bot_api | default(false) else '' }}
+    - command: /usr/local/bin/notify-telegram {{ notify_url }}{{ ' http://' ~ agent.name ~ '-bot-api:8081' if agent.bot_api | default(false) else '' }}
       timeout: 15
 {% endif %}
 {% if agent.mcp is defined %}

@@ -16,6 +16,17 @@ table inet hermes_egress_guard {
         # The boss agent's SSH to this node's hermes-boss (boss.sh) and hermes-ops (ops.sh).
         iifname "{{ a.bridge }}" ip daddr {{ hermes_boss_gateway }} tcp dport 22 accept
 {% endfor %}
+{% if inventory_hostname == hermes_web_hub_host and hermes_web_relays %}
+{% for a in hermes_agents if a.name == hermes_web_hub_agent %}
+        # The hub's Webapp to the other nodes' agents' Webapps, through this node's SSH forwards
+        # (hermes-web-<agent>.service) at its bridge's gateway.
+        iifname "{{ a.bridge }}" ip daddr {{ hermes_web_hub_gateway }} tcp dport { {{ hermes_web_relays | map(attribute='port') | join(', ') }} } accept
+{% endfor %}
+{% endif %}
+{% for a in hermes_agents if a.web_relay is defined %}
+        # Its Webapp's replies to this node's sshd, which forwards the hub's to it (63-hermes-web.conf).
+        iifname "{{ a.bridge }}" ip saddr {{ a.web_relay.ip }} ip daddr {{ a.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ a.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp sport 9120 ct state established accept
+{% endfor %}
         iifname "br-hermes*" drop
     }
     chain forward {

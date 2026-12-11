@@ -1,9 +1,10 @@
 # Hermes Agent (Nous Research): one container per agent, one Telegram bot per agent or profile, each agent with
-# its own state, policy, secrets and network, listed in host_vars `hermes_agents` (n3: video, n4: video, n6: the owner's agent). Rendered by
+# its own state, policy, secrets and network, listed in host_vars `hermes_agents` (n3: video, n7: video, n6: the owner's agent). Rendered by
 # the hermes role to /opt/platform/hermes/compose.yml; from there:   docker compose up -d
 # Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
 # code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
-# No published port; a web agent's Webapp is reached by Traefik only, on <agent>-web.
+# No published port; a web agent's Webapp is reached by Traefik only, on <agent>-web, a web_relay
+# agent's by this node's sshd only, at its fixed address, for the hub's SSH forward.
 # /etc/platform/<agent>/ (mounted at /etc/hermes-policy, read-only, root-owned): Hermes' managed
 # scope. config.yaml (config.yaml.j2) pins models, approvals and write gates; .env (node only,
 # never in git) holds the bot token (with profiles: each profile's own .env), the CLIProxyAPI keys and who may chat (platform/README.md).
@@ -52,6 +53,8 @@ x-bot-api: &bot-api
   logging: *logging
 services:
 {% for agent in hermes_agents %}
+{# The Webapp's waits go to Telegram (notify-telegram): a web agent's, and a relayed one's with telegram. #}
+{% set notify = agent.web is defined or (agent.web_relay | default({})).telegram | default(false) %}
   {{ agent.name }}:
     <<: *agent
     container_name: {{ agent.name }}
@@ -71,10 +74,15 @@ services:
       # ~/.bun/install/cache and ~/.npm, would go into every nightly backup).
       BUN_INSTALL_CACHE_DIR: /opt/data/home/.cache/bun
       npm_config_cache: /opt/data/home/.cache/npm
-{% if agent.web is defined %}
+{% if notify %}
       # The managed notify-telegram hook (config.yaml.j2) runs in every profile without a TTY consent
       # prompt. Not `gateway run --accept-hooks`: s6 starts the gateway itself, without the CMD's flags.
       HERMES_ACCEPT_HOOKS: "1"
+{% endif %}
+{% if agent.web_relay is defined %}
+      # The hub's Webapp signs in to this one with the deployment session token (web_relay): a path
+      # here, the token in the policy directory (made by the hermes role, root:10000 0640).
+      HERMES_DASHBOARD_SESSION_TOKEN: file:/etc/hermes-policy/web-session-token
 {% endif %}
 {% if agent.github | default(false) %}
       # git over HTTPS to GitHub as the App tdt-hermes (installation on the owner's repos except
@@ -134,7 +142,7 @@ services:
       # MCHUB_KEY in its .env, a read-only key mc-hub-api knows only by its SHA-256).
       - ./mchub.py:/usr/local/bin/mchub:ro,z
 {% endif %}
-{% if agent.web is defined %}
+{% if notify %}
       # The Webapp's waits announced in Telegram (config.yaml.j2 hooks).
       - ./notify-telegram.py:/usr/local/bin/notify-telegram:ro,z
 {% endif %}
@@ -147,6 +155,10 @@ services:
     networks:
       {{ agent.name }}: {gw_priority: 1}
       {{ agent.web.name }}: {}
+{% elif agent.web_relay is defined %}
+    # A fixed address: this node's sshd forwards the hub's Webapp to it (63-hermes-web.conf.j2).
+    networks:
+      {{ agent.name }}: {ipv4_address: {{ agent.web_relay.ip }}}
 {% else %}
     networks: [{{ agent.name }}]
 {% endif %}

@@ -1,0 +1,21 @@
+{% set peer = hostvars[hermes_web_relay.node] %}
+[Unit]
+Description={{ hermes_web_relay.name }}'s Webapp on {{ peer.edge_id }} at {{ hermes_web_hub_gateway }}:{{ hermes_web_relay.port }} over SSH, for the hub's Webapp (platform/hermes)
+# The address is the hub agent's bridge gateway: it exists once Docker is up.
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=hermes-web
+# Through sh: SELinux does not let systemd exec ssh directly. The key on {{ peer.edge_id }} only forwards
+# to that agent's Webapp (63-hermes-web.conf.j2); the host key is pinned (ansible/, hosts/*.yml).
+ExecStart=/bin/sh -c 'exec /usr/bin/ssh -N -T -F /dev/null -i /etc/platform/hermes_web_key -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/platform/known_hosts -o GlobalKnownHostsFile=/dev/null -L {{ hermes_web_hub_gateway }}:{{ hermes_web_relay.port }}:{{ hermes_web_relay.ip }}:9120 hermes-web@{{ peer.edge_ip }}'
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

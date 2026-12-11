@@ -68,18 +68,6 @@ locals {
       comment  = null
       priority = null
     }
-    # The video agent's Webapp (platform/hermes, host_vars web): n7's tunnel.
-    "tdt_cname_hermes_video" = {
-      zone_id  = var.zones["thedemontuan.dev"]
-      id       = null
-      name     = "hermes-video.thedemontuan.dev"
-      type     = "CNAME"
-      content  = "f3ecd61d-35f5-4870-a15c-1761548c37b4.cfargotunnel.com"
-      proxied  = true
-      ttl      = 1
-      comment  = null
-      priority = null
-    }
     "tdt_cname_monitor" = {
       zone_id  = var.zones["thedemontuan.dev"]
       id       = "500609bdd33ccd66c35c284e09bc817f"

@@ -7,7 +7,8 @@ hermes_agents:
   # on every node. It does its own work; its subagents (delegate_task) only research. The profiles
   # daily (@tdt_hermes_daily_bot) and minecraft (@tdt_hermes_minecraft_pack_bot) were merged into it
   # and removed on 2026-12-11 (daily's cron job and scripts moved here; minecraft's packs to Orca).
-  # desktop: its own browser, signed in by the owner on its Screen in the Webapp.
+  # desktop: its own browser, signed in by the owner on its Screen in the Webapp. web: the Webapp
+  # hub (group_vars hermes_web_hub_host), which also lists the video agents (their web_relay).
   - name: hermes
     volume: data
     bridge: br-hermes
