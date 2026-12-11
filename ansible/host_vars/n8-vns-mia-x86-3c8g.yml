@@ -1,0 +1,3 @@
+# CLIProxyAPI (group_vars/edge.yml): the client API nearest the Americas' southern clients. No Hermes agent
+# (3 vCPU, 8 GB).
+cliproxyapi: true

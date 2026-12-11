@@ -1,0 +1,40 @@
+version: 1
+host: n8-vns-mia-x86-3c8g
+# VPSNerds (cloud.vpsnerds.com, "Cloud Geek"; a Vultr reseller), Miami US, AlmaLinux 10.3 x86-64 (the
+# panel's Rocky Linux 10 reinstalled as Vultr's AlmaLinux 10 image, root password; "Add a node" step 1
+# by hand), 3 vCPU (Skylake), 8 GB, 256 GB NVMe. Balanced apps and CLIProxyAPI.
+platform: linux/amd64
+ssh:
+  address: 149.28.109.83
+  port: 22
+  fingerprint: SHA256:P6IgOV46SGkfIyGde7D/vK6desPZPPx21a7JyC7Esbg
+  host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMgJ/nVIMpW1aUf0xdsCQ55wJWplDb3rtSzPb3jXQvzq
+traefik:
+  container: edge-traefik
+  dynamic_dir: /opt/platform/edge/dynamic
+  mount: /etc/traefik/dynamic
+# Miami: the readers nearest Latin America and the US South read here; within NEAR_KM of New Jersey
+# and Buffalo, so it also shares the US East coast with n3 and n4.
+edge:
+  id: n8
+  tunnel: 705f8b79-5836-4f57-ae91-3f299750c68c
+  weight: 0
+  location: [25.77, -80.19]
+apps:
+  mc-hub:
+    # Same bindings as on n1: the edge load balancer serves both hosts from either node.
+    api_host: thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: tuannguyenviet.site
+    work_dir: /opt/mc-hub
+    compose_project: mc-hub
+    edge_network: edge-mc-hub
+    route_name: mc-hub.yml
+  mc-hub-api:
+    api_host: api.thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: minecraft-api.tuannguyenviet.site
+    work_dir: /opt/mc-hub-api
+    compose_project: mc-hub-api
+    edge_network: edge-mc-hub-api
+    route_name: mc-hub-api.yml
