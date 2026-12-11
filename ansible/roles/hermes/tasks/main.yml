@@ -669,13 +669,23 @@
   when: hermes_web_networks | length == 0
 
 # Before an agent's first start: Hermes seeds its bundled skills on every boot unless this marker
-# (hermes profile create --no-skills) exists; with it only hermes-agent. Creates the volume if new.
+# (hermes profile create --no-skills) exists; with it only hermes-agent. An existing volume gets it
+# in place; a new one is made by a one-off run of the service (Compose's own volume). Never a one-off
+# beside a running agent: it would take the agent's fixed address (web_relay) too.
 - name: Bare agents get no bundled skills
-  ansible.builtin.command: >-
-    docker compose run --rm --no-deps -T --entrypoint sh {{ item.name }} -c
-    'f=/opt/data/.no-bundled-skills; [ -e "$f" ] || { touch "$f" && chown 10000:10000 "$f" && echo created; }'
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if d=$(docker volume inspect -f '{% raw %}{{.Mountpoint}}{% endraw %}' hermes_{{ item.volume }} 2>/dev/null); then
+      [ -e "$d/.no-bundled-skills" ] && exit 0
+      install -o 10000 -g 10000 -m 0644 /dev/null "$d/.no-bundled-skills"
+    else
+      docker compose run --rm --no-deps -T --entrypoint sh {{ item.name }} -c \
+        'touch /opt/data/.no-bundled-skills && chown 10000:10000 /opt/data/.no-bundled-skills'
+    fi
+    echo created
   args:
     chdir: /opt/platform/hermes
+    executable: /bin/bash
   loop: "{{ hermes_live_agents | selectattr('bare', 'defined') | selectattr('bare') }}"
   loop_control:
     label: "{{ item.name }}"
