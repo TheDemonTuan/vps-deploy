@@ -140,13 +140,13 @@ import {
   id = "accounts/${var.account_id}/854666eb-77a8-470b-a261-336917e8ff28"
 }
 
-# The Orca workspaces (platform/orca, host_vars orca_workspaces): the owner's email one-time PIN (the
+# The Orca server (platform/orca, host_vars orca_servers): the owner's email one-time PIN (the
 # reusable policy "Hermes Web: owner email"), then Orca's own pairing. The WebSocket rides the same
 # session cookie; phones go through Orca Relay instead, never through here.
 resource "cloudflare_zero_trust_access_application" "orca_web" {
   account_id                 = var.account_id
   name                       = "Orca Web"
-  domain                     = "orca-coding.thedemontuan.dev"
+  domain                     = "orca.thedemontuan.dev"
   type                       = "self_hosted"
   app_launcher_visible       = true
   allowed_idps               = ["dc16ea82-1aa4-438a-8778-964be748df75"]
@@ -159,11 +159,7 @@ resource "cloudflare_zero_trust_access_application" "orca_web" {
   destinations = [
     {
       type = "public"
-      uri  = "orca-coding.thedemontuan.dev"
-    },
-    {
-      type = "public"
-      uri  = "orca-minecraft.thedemontuan.dev"
+      uri  = "orca.thedemontuan.dev"
     }
   ]
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Orca workspace egress guard (platform/orca)
+Description=Orca egress guard (platform/orca)
 # Loaded before Docker starts the restart-policy containers at boot.
 After=firewalld.service
 Before=docker.service

@@ -1,4 +1,4 @@
-# Orca workspace (platform/orca, platform/README.md "Orca workspaces"): `orca-ide serve` from the
+# Orca server (platform/orca, platform/README.md "Orca"): `orca-ide serve` from the
 # desktop package (only it carries the browser client) with Claude Code, built by the orca role on
 # the node. compose.yml.j2 tags the image with a hash of this directory's build files, so a change
 # to any of them builds the next image. Bump ORCA_* and CLAUDE_* together with their checksums.

@@ -1,20 +1,20 @@
-# platform/orca: the Orca workspaces in host_vars `orca_workspaces` (platform/README.md "Orca workspaces").
-# The guard is loaded before the containers start, so no workspace ever runs unguarded.
-- name: Workspace policy directories (the workspace, uid 10100, reads its own; only root writes)
+# platform/orca: the Orca servers in host_vars `orca_servers` (platform/README.md "Orca").
+# The guard is loaded before the containers start, so no server ever runs unguarded.
+- name: Server policy directories (the server, uid 10100, reads its own; only root writes)
   ansible.builtin.file:
     path: /etc/platform/{{ item.name }}
     state: directory
     owner: root
     group: "10100"
     mode: "0750"
-  loop: "{{ orca_workspaces }}"
+  loop: "{{ orca_servers }}"
   loop_control:
     label: "{{ item.name }}"
 
-# Its CLIProxyAPI client key exists only on this node: platform/README.md "Orca workspaces".
-- name: Look for each workspace's key
+# Its CLIProxyAPI client key exists only on this node: platform/README.md "Orca".
+- name: Look for each server's key
   ansible.builtin.command: grep -c '^ANTHROPIC_AUTH_TOKEN=.' /etc/platform/{{ item.name }}/.env
-  loop: "{{ orca_workspaces }}"
+  loop: "{{ orca_servers }}"
   loop_control:
     label: "{{ item.name }}"
   register: orca_env
@@ -22,23 +22,23 @@
   changed_when: false
   failed_when: false
 
-- name: Each workspace needs its key in .env first
+- name: Each server needs its key in .env first
   ansible.builtin.assert:
     that: item.rc == 0
-    fail_msg: "write ANTHROPIC_AUTH_TOKEN to /etc/platform/{{ item.item.name }}/.env (root:10100 0640) on {{ inventory_hostname }} (platform/README.md, Orca workspaces), then run again"
+    fail_msg: "write ANTHROPIC_AUTH_TOKEN to /etc/platform/{{ item.item.name }}/.env (root:10100 0640) on {{ inventory_hostname }} (platform/README.md, Orca), then run again"
   loop: "{{ orca_env.results }}"
   loop_control:
     label: "{{ item.item.name }}"
 
-- name: Look for each GitHub workspace's App key
+- name: Look for each GitHub server's App key
   ansible.builtin.stat:
     path: /etc/platform/{{ item.name }}/github-app.pem
-  loop: "{{ orca_workspaces | selectattr('github', 'defined') | selectattr('github') }}"
+  loop: "{{ orca_servers | selectattr('github', 'defined') | selectattr('github') }}"
   loop_control:
     label: "{{ item.name }}"
   register: orca_github_key
 
-- name: Each GitHub workspace needs the App's private key first
+- name: Each GitHub server needs the App's private key first
   ansible.builtin.assert:
     that: item.stat.exists
     fail_msg: "write the tdt-hermes App key to /etc/platform/{{ item.item.name }}/github-app.pem (root:10100 0640) on {{ inventory_hostname }}, then run again"
@@ -65,7 +65,7 @@
     mode: "0644"
   notify: Reload systemd for Orca
 
-- name: Shared resource slice (orca_memory_max)
+- name: Shared CPU slice
   ansible.builtin.template:
     src: "{{ platform_src }}/orca/orca.slice.j2"
     dest: /etc/systemd/system/orca.slice
@@ -74,7 +74,7 @@
     mode: "0644"
   notify: Reload systemd for Orca
 
-# The slice's limits must be loaded before a container joins it.
+# The slice must be loaded before a container joins it.
 - name: Flush Orca guard handlers
   ansible.builtin.meta: flush_handlers
 
@@ -120,8 +120,8 @@
     group: root
     mode: "0644"
 
-# Traefik (the edge role's, watching dynamic/) to each workspace.
-- name: Workspace routes
+# Traefik (the edge role's, watching dynamic/) to each server.
+- name: Server routes
   ansible.builtin.template:
     src: "{{ platform_src }}/orca/traefik-orca.yml.j2"
     dest: /opt/platform/edge/dynamic/orca.yml
@@ -130,8 +130,8 @@
     mode: "0644"
 
 # Builds the image when its tag (a hash of the build files) is new and recreates what changed. A
-# recreated workspace loses its running terminals and agents; their files and sessions stay in the volume.
-- name: Workspace containers
+# recreated server loses its running terminals and agents; their files and sessions stay in the volume.
+- name: Server containers
   when: not ansible_check_mode
   ansible.builtin.command: docker compose up -d --remove-orphans
   args:
@@ -141,9 +141,36 @@
 
 # A single-file mount (managed settings, gh-token) changed in place: the running Orca and agents
 # only read it at their next start.
-- name: Restart workspaces whose mounted files changed
-  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py']) | list and orca_up.stderr is not search('Recreat')
+- name: Restart servers whose mounted files changed
+  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py']) | list | length > 0 and orca_up.stderr is not search('Recreat')
   ansible.builtin.command: docker compose restart
   args:
     chdir: /opt/platform/orca
   changed_when: true
+
+# The owner's workspaces (host_vars `projects`): each an Orca folder project ~/work/<project> holding
+# its repositories, cloned once (git as the App); a project or repository already there is left alone.
+- name: Workspaces (Orca projects) and their repositories
+  when: not ansible_check_mode
+  ansible.builtin.command:
+    # The script's $HOME and $dir are the container's, not this host's.
+    expand_argument_vars: false
+    argv:
+      - docker
+      - exec
+      - "{{ item.0.name }}"
+      - bash
+      - -c
+      - |
+        set -euo pipefail
+        dir=$HOME/work/{{ item.1.name }}
+        mkdir -p "$dir"
+        {% for repo in item.1.repos %}
+        [ -d "$dir/{{ repo | basename }}/.git" ] || { git clone -q https://github.com/{{ repo }}.git "$dir/{{ repo | basename }}" && echo cloned; }
+        {% endfor %}
+        orca-ide repo list --json | grep -qF "\"$dir\"" || { orca-ide repo add --path "$dir" --kind folder >/dev/null && echo added; }
+  loop: "{{ orca_servers | selectattr('projects', 'defined') | subelements('projects') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1.name }}"
+  register: orca_projects
+  changed_when: orca_projects.stdout | length > 0

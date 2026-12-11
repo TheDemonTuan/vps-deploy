@@ -1,5 +1,5 @@
 #!/bin/sh
-# Orca workspace entrypoint (platform/orca/Dockerfile): the owner's Claude Code and statusline
+# Orca entrypoint (platform/orca/Dockerfile): the owner's Claude Code and statusline
 # settings into a new home once (seed/), then the command. Later edits in the home stay; the proxy,
 # models and permissions are pinned in /etc/claude-code/managed-settings.json instead.
 set -eu

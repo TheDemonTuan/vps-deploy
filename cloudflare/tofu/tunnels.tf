@@ -23,13 +23,12 @@ locals {
       { hostname = "metrics.thedemontuan.dev", origin_server_name = "metrics.thedemontuan.dev" },
     ],
     # The agents' Webapps (platform/hermes, host_vars web), behind Access app "Hermes Web", and the
-    # Orca workspaces (platform/orca), behind "Orca Web".
+    # Orca server (platform/orca), behind "Orca Web".
     "n6-hdz-bom-x86-12c24g" = [
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
       { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
       { hostname = "hermes.thedemontuan.dev", origin_server_name = "hermes.thedemontuan.dev" },
-      { hostname = "orca-coding.thedemontuan.dev", origin_server_name = "orca-coding.thedemontuan.dev" },
-      { hostname = "orca-minecraft.thedemontuan.dev", origin_server_name = "orca-minecraft.thedemontuan.dev" },
+      { hostname = "orca.thedemontuan.dev", origin_server_name = "orca.thedemontuan.dev" },
     ],
     "n7-nxs-nl-x86-6c16g" = [
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },

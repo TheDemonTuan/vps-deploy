@@ -1,7 +1,8 @@
-# Orca workspaces (platform/README.md "Orca workspaces"): one container per workspace in host_vars
-# `orca_workspaces`, each its own Orca server (`orca-ide serve`), home volume, Claude Code key and
-# network. Rendered by the orca role to /opt/platform/orca/compose.yml; from there: docker compose up -d
-# No published port: Traefik reaches a workspace on its internal <name>-web network only, behind
+# Orca (platform/README.md "Orca"): one container per server in host_vars `orca_servers`, its own
+# Orca runtime (`orca-ide serve`), home volume, Claude Code key and network. The owner's workspaces
+# are Orca projects inside it (~/work/coding, ~/work/minecraft), not containers of their own.
+# Rendered by the orca role to /opt/platform/orca/compose.yml; from there: docker compose up -d
+# No published port: Traefik reaches the server on its internal <name>-web network only, behind
 # Cloudflare Access (https://<name>.thedemontuan.dev); phones pair through Orca Relay (outbound).
 # Networks: bridges br-orca*, which orca-egress-guard.nft limits to the public internet.
 {% set build = namespace(files='') %}
@@ -9,39 +10,37 @@
 {% set build.files = build.files ~ lookup('ansible.builtin.file', platform_src ~ '/orca/' ~ f) %}
 {% endfor %}
 name: orca
-x-workspace: &workspace
-  build: .
-  # A hash of the build files: any change to them builds and recreates on the next run.
-  image: platform-orca:{{ (build.files | hash('sha256'))[:12] }}
-  init: true
-  restart: unless-stopped
-  user: "10100:10100"
-  cap_drop: [ALL]
-  security_opt: [no-new-privileges:true]
-  pids_limit: 4096
-  # orca.slice (orca_memory_max) holds every workspace of the node; under pressure the kernel kills
-  # a workspace's process, never the edge's.
-  cgroup_parent: orca.slice
-  oom_score_adj: 500
-  shm_size: 1g
-  logging:
-    driver: json-file
-    options:
-      max-size: "10m"
-      max-file: "3"
 services:
-{% for ws in orca_workspaces %}
-  {{ ws.name }}:
-    <<: *workspace
-    container_name: {{ ws.name }}
+{% for s in orca_servers %}
+  {{ s.name }}:
+    build: .
+    # A hash of the build files: any change to them builds and recreates on the next run.
+    image: platform-orca:{{ (build.files | hash('sha256'))[:12] }}
+    container_name: {{ s.name }}
     # Stable across recreations: Orca's profile lock names its host.
-    hostname: {{ ws.name }}
-    mem_limit: {{ ws.memory }}
-    # ANTHROPIC_AUTH_TOKEN: this workspace's own CLIProxyAPI client key (node only, never in git).
-    env_file: /etc/platform/{{ ws.name }}/.env
+    hostname: {{ s.name }}
+    init: true
+    restart: unless-stopped
+    user: "10100:10100"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 4096
+    # orca.slice yields the CPU to the edge when both are busy; under memory pressure the kernel
+    # kills a process here, never the edge's.
+    cgroup_parent: orca.slice
+    mem_limit: {{ s.memory }}
+    oom_score_adj: 500
+    shm_size: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # ANTHROPIC_AUTH_TOKEN: the server's own CLIProxyAPI client key (node only, never in git).
+    env_file: /etc/platform/{{ s.name }}/.env
     environment:
       TZ: Asia/Ho_Chi_Minh
-{% if ws.github | default(false) %}
+{% if s.github | default(false) %}
       # git over HTTPS as the GitHub App tdt-hermes (gh-token, the key in the policy directory),
       # never in a URL or .git/config; work goes to branches and pull requests.
       GH_APP_ID: "5966075"
@@ -57,34 +56,34 @@ services:
 {% endif %}
     # --refuse-public: a hostname pairing address would otherwise let public peers in; the only
     # peer is Traefik, on a private network.
-    command: [orca-ide, serve, --supervise, --bind, 0.0.0.0, --port, "6768", --pairing-address, "wss://{{ ws.name }}.thedemontuan.dev", --refuse-public]
+    command: [orca-ide, serve, --supervise, --bind, 0.0.0.0, --port, "6768", --pairing-address, "wss://{{ s.name }}.thedemontuan.dev", --refuse-public]
     volumes:
-      - {{ ws.name }}:/home/orca
-      - /etc/platform/{{ ws.name }}:/etc/orca-policy:ro,z
+      - {{ s.name }}:/home/orca
+      - /etc/platform/{{ s.name }}:/etc/orca-policy:ro,z
       - ./managed-settings.json:/etc/claude-code/managed-settings.json:ro,z
-{% if ws.github | default(false) %}
+{% if s.github | default(false) %}
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}
     networks:
-      {{ ws.name }}: {gw_priority: 1}
-      {{ ws.web.name }}: {}
+      {{ s.name }}: {gw_priority: 1}
+      {{ s.web.name }}: {}
 {% endfor %}
 volumes:
-{% for ws in orca_workspaces %}
-  {{ ws.name }}:
-    name: {{ ws.name }}
+{% for s in orca_servers %}
+  {{ s.name }}:
+    name: {{ s.name }}
 {% endfor %}
 networks:
-{% for ws in orca_workspaces %}
-  {{ ws.name }}:
-    name: {{ ws.name }}
+{% for s in orca_servers %}
+  {{ s.name }}:
+    name: {{ s.name }}
     driver_opts:
-      com.docker.network.bridge.name: {{ ws.bridge }}
+      com.docker.network.bridge.name: {{ s.bridge }}
     ipam:
       config:
-        - subnet: {{ ws.subnet }}
+        - subnet: {{ s.subnet }}
   # Created by the docker role (group_vars orca_web_networks); Traefik joins it too.
-  {{ ws.web.name }}:
+  {{ s.web.name }}:
     external: true
-    name: {{ ws.web.name }}
+    name: {{ s.web.name }}
 {% endfor %}

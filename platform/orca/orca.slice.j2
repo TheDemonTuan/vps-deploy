@@ -1,14 +1,9 @@
 [Unit]
-Description=Orca workspaces (platform/orca): what the edge leaves of this node
+Description=Orca (platform/orca): what the edge leaves of this node
 Before=slices.target
 
-# Containers join it through compose cgroup_parent; each also has its own mem_limit. CPU: all
+# Containers join it through compose cgroup_parent; memory is each container's mem_limit. CPU: all
 # cores when the node is idle, a fifth when the edge (system.slice, weight 100) is busy too.
-# Memory: orca_memory_max (ansible host_vars); 1 GiB below it the slice is throttled and reclaimed
-# before anything is killed.
 [Slice]
 CPUWeight=25
-MemoryHigh={{ orca_memory_max - 1 }}G
-MemoryMax={{ orca_memory_max }}G
-MemorySwapMax=2G
 TasksMax=8192
