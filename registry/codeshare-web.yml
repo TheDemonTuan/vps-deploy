@@ -15,6 +15,8 @@ manifest:
   strategy: blue-green
   image: ghcr.io/thedemontuan/codeshare-web
   platform: linux/arm64
+  # One repository, two images: build context is the checkout root.
+  build: {dockerfile: web/Dockerfile}
   runtime: {port: 8080}
   health: {path: /healthz, timeout_seconds: 60}
   route: {timeout_seconds: 30}
