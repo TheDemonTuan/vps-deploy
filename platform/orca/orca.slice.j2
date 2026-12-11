@@ -1,0 +1,9 @@
+[Unit]
+Description=Orca (platform/orca): what the edge leaves of this node
+Before=slices.target
+
+# Containers join it through compose cgroup_parent; memory is each container's mem_limit. CPU: all
+# cores when the node is idle, a fifth when the edge (system.slice, weight 100) is busy too.
+[Slice]
+CPUWeight=25
+TasksMax=8192

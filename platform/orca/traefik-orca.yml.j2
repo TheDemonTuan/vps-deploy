@@ -1,0 +1,19 @@
+# Rendered by the orca role to /opt/platform/edge/dynamic/orca.yml: each Orca server (browser
+# client and its WebSocket, one port). Cloudflare Access app "Orca Web" (the owner) guards the
+# hostname; Traefik reaches the server on its own internal network, then Orca asks for a pairing
+# (a link only the node's root can print).
+http:
+  routers:
+{% for s in orca_servers %}
+    {{ s.name }}:
+      rule: "Host(`{{ s.name }}.thedemontuan.dev`)"
+      entryPoints: [web]
+      middlewares: [tunnel-only]
+      service: {{ s.name }}
+{% endfor %}
+  services:
+{% for s in orca_servers %}
+    {{ s.name }}:
+      loadBalancer:
+        servers: [{url: "http://{{ s.name }}:6768"}]
+{% endfor %}

@@ -45,6 +45,18 @@ locals {
       comment  = null
       priority = null
     }
+    # The Orca server (platform/orca, host_vars orca_servers): n6's tunnel.
+    "tdt_cname_orca" = {
+      zone_id  = var.zones["thedemontuan.dev"]
+      id       = null
+      name     = "orca.thedemontuan.dev"
+      type     = "CNAME"
+      content  = "746ff094-f52e-4d5e-b813-f66a3d5ead71.cfargotunnel.com"
+      proxied  = true
+      ttl      = 1
+      comment  = null
+      priority = null
+    }
     # The video agent's Webapp (platform/hermes, host_vars web): n7's tunnel.
     "tdt_cname_hermes_video" = {
       zone_id  = var.zones["thedemontuan.dev"]

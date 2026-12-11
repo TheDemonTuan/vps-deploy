@@ -1,0 +1,26 @@
+{
+  "model": "claude-sonnet-5-5",
+  "modelPicker": {
+    "options": [
+      {"model": "gemini-4-hydrogen-xhigh", "label": "Gemini 4 Hydrogen XHigh", "description": "Gemini 4 Hydrogen, xhigh reasoning (CPA)"},
+      {"model": "gemini-4-argon-high", "label": "Gemini 4 Argon High", "description": "Gemini 4 Argon, high reasoning (CPA)"},
+      {"model": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon XHigh", "description": "Gemini 4 Neon, xhigh reasoning (CPA)"},
+      {"model": "claude-sonnet-5-5", "label": "Sonnet 5.5", "description": "Claude Sonnet 5.5 (CPA)"},
+      {"model": "gpt-6.2-astra", "label": "GPT 6.2 Astra", "description": "GPT 6.2 Astra (CPA)"},
+      {"model": "gemini-3.8-flash-high", "label": "Gemini 3.8 Flash High", "description": "Gemini 3.8 Flash, high reasoning (CPA)"}
+    ]
+  },
+  "effortLevel": "high",
+  "modelSettings": {
+    "claude-opus-5": {"effortLevel": "high"},
+    "claude-opus-5-5": {"effortLevel": "xhigh"},
+    "claude-sol": {"autoCompactWindow": 400000},
+    "claude-astra": {"autoCompactWindow": 400000},
+    "gpt-6.2-sol": {"effortLevel": "high"},
+    "gemini-4-hydrogen-xhigh": {"effortLevel": "xhigh"},
+    "claude-sonnet-5-5": {"effortLevel": "high"}
+  },
+  "autoCompactWindow": 500000,
+  "statusLine": {"type": "command", "command": "ccstatusline", "padding": 0, "refreshInterval": 10},
+  "theme": "dark"
+}

@@ -1,0 +1,9 @@
+- name: Reload systemd for Orca
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# The rules file empties its table first, so a restart replaces the rules in one step. A first
+# run starts the unit in tasks/main.yml instead (try-restart leaves a stopped unit alone).
+- name: Reload Orca egress guard
+  ansible.builtin.command: systemctl try-restart orca-egress-guard.service  # noqa: command-instead-of-module
+  changed_when: true

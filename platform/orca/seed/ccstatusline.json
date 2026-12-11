@@ -1,0 +1,76 @@
+{
+  "version": 4,
+  "lines": [
+    [
+      {
+        "id": "1",
+        "type": "model",
+        "color": "cyan"
+      },
+      {
+        "id": "d6e0c259-72a2-4756-b408-d3974e385538",
+        "backgroundColor": "bgBrightGreen",
+        "type": "thinking-effort"
+      },
+      {
+        "id": "3",
+        "type": "context-length",
+        "color": "brightBlack"
+      },
+      {
+        "id": "5",
+        "type": "git-branch",
+        "color": "magenta"
+      },
+      {
+        "id": "badbfeb4-31c6-4be7-a228-1ec3e39cb5c0",
+        "type": "total-speed",
+        "backgroundColor": "bgBrightWhite"
+      },
+      {
+        "id": "fd74fea4-2ca9-402a-ba23-a35d83db72ff",
+        "type": "cache-hit-rate",
+        "backgroundColor": "bgBrightGreen"
+      },
+      {
+        "id": "6e1bede7-55ae-4ea1-8f5f-f9998974bc71",
+        "type": "last-cache-miss",
+        "backgroundColor": "bgGreen"
+      },
+      {
+        "id": "c3132bde-434f-45ba-babc-613ec6390c69",
+        "type": "free-memory",
+        "backgroundColor": "bgRed"
+      }
+    ],
+    [],
+    []
+  ],
+  "colorLevel": 2,
+  "defaultPadding": " ",
+  "defaultPaddingSide": "both",
+  "inheritSeparatorColors": false,
+  "globalBold": false,
+  "gitCacheTtlSeconds": 5,
+  "terminalWidthCacheTtlSeconds": 5,
+  "customCommandCacheTtlSeconds": 0,
+  "minimalistMode": false,
+  "powerline": {
+    "enabled": true,
+    "separators": [
+      ""
+    ],
+    "separatorInvertBackground": [
+      false
+    ],
+    "startCaps": [],
+    "endCaps": [],
+    "theme": "nord-aurora",
+    "autoAlign": false,
+    "continueThemeAcrossLines": false
+  },
+  "installation": {
+    "method": "pinned",
+    "installedVersion": "2.2.34"
+  }
+}

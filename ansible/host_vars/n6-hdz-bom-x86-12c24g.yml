@@ -41,3 +41,18 @@ hermes_agents:
 hermes_memory_max: 16
 # CLIProxyAPI (group_vars/edge.yml): the client API nearest South Asia's clients.
 cliproxyapi: true
+# Orca (group_vars/edge.yml): the owner's one Orca server with Claude Code at
+# https://orca.thedemontuan.dev (Access) and in Orca Mobile through Orca Relay, holding his two
+# workspaces: coding (infrastructure, web, tooling) and minecraft (mc-packs; JDK and test tools set
+# up in its home by `python3 tools/setup.py`). With hermes.slice (16) and the edge (about 4) the node
+# is overcommitted, which the agents' oom_score_adj leaves to the agents, never the edge.
+orca_servers:
+  - name: orca
+    memory: 6g
+    github: true
+    bridge: br-orca
+    subnet: 172.31.242.0/28
+    web: {name: orca-web, bridge: br-orca-w, subnet: 172.31.242.48/29}
+    projects:
+      - {name: coding, repos: [TheDemonTuan/vps-deploy, TheDemonTuan/mc-hub, TheDemonTuan/mc-hub-api]}
+      - {name: minecraft, repos: [TheDemonTuan/mc-packs]}
