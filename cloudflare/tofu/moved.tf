@@ -36,3 +36,8 @@ moved {
   from = cloudflare_dns_record.origin["vps-n4"]
   to   = cloudflare_dns_record.origin["n3-vhs-buf-x86-4c16g"]
 }
+# CodeShare went public (2026-12-11): the staging app now guards /admin only.
+moved {
+  from = cloudflare_zero_trust_access_application.codeshare_staging
+  to   = cloudflare_zero_trust_access_application.codeshare_admin
+}

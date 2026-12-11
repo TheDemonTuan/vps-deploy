@@ -1,5 +1,5 @@
-# CodeShare's site, hardened as apps/mc-hub. Staging: behind Cloudflare Access and NOINDEX until the
-# production domain is registered (cloudflare/tofu access.tf codeshare).
+# CodeShare's site, hardened as apps/mc-hub. Public with NOINDEX until its own domain is live; /admin
+# behind Cloudflare Access (cloudflare/tofu access.tf codeshare_admin).
 x-runtime: &runtime
   image: ${IMAGE_REF:?IMAGE_REF must be an immutable image digest}
   restart: unless-stopped
