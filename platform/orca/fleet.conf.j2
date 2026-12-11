@@ -1,0 +1,21 @@
+# Rendered by the orca role to /opt/platform/orca/ssh/<server>/fleet.conf, mounted at
+# /etc/ssh/ssh_config.d/: every fleet node as opc (NOPASSWD sudo) with the server's fleet key, as
+# from the owner's workstation (platform/README.md "Orca"). `ssh n4`, the full name or the address.
+{% set gateway = item.subnet.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ (item.subnet.split('/')[0].split('.')[3] | int + 1) %}
+{% for n in groups['edge'] %}
+Host {{ n.split('-')[0] }} {{ n }} {{ hostvars[n].edge_ip }}
+{% if n == inventory_hostname %}
+    # This node, at the server's bridge gateway (its public address may not be on the host).
+    HostName {{ gateway }}
+    HostKeyAlias {{ hostvars[n].edge_ip }}
+{% else %}
+    HostName {{ hostvars[n].edge_ip }}
+{% endif %}
+    Port {{ hostvars[n].ansible_port }}
+{% endfor %}
+Host {{ groups['edge'] | map('regex_replace', '^(n[0-9]+)-.*$', '\\1') | join(' ') }} {{ groups['edge'] | join(' ') }} {{ groups['edge'] | map('extract', hostvars, 'edge_ip') | join(' ') }}
+    User opc
+    IdentityFile /etc/orca-policy/fleet-key
+    IdentitiesOnly yes
+    GlobalKnownHostsFile /etc/ssh/ssh_config.d/fleet-known-hosts
+    StrictHostKeyChecking yes

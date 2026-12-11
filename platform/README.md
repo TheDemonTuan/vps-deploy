@@ -957,10 +957,21 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   loopback :9222 (`AGENT_BROWSER_CDP`), taught by the managed skill `browser`
   (`platform/orca/skills`, mounted as `/etc/claude-code/.claude/skills`). `orca` browser commands
   drive Orca's own browser instead, which shows on a paired Orca desktop or runs `--headless`.
+- **Fleet**: root on every node, as from the owner's workstation (his choice, 2026-12-11: no gate).
+  The orca role makes each server's `fleet-key` (`/etc/platform/orca/`, root, group 10100, 0640) and
+  `ssh/<server>/fleet.conf` + `fleet-known-hosts` (mounted at `/etc/ssh/ssh_config.d`: `ssh n4`, the
+  full name or the address, user opc, host keys pinned; its own node at the bridge gateway); role
+  `orca_access` (every node, `--tags orca_access`) adds the key to opc's `authorized_keys`, from the
+  Orca node's address and the server's subnet only. The image has ansible-core (the workstation's
+  version, through uv) for `site.yml` from `~/work/coding/vps-deploy`; the managed skill `fleet` says
+  how. Whatever reaches Claude Code there (a web page, an issue, a file) can reach the fleet as root.
+  Revoke: delete the `orca-fleet@<server>` line in `/home/opc/.ssh/authorized_keys` on every node
+  (`ssh <node> sudo sed -i '/ orca-fleet@orca$/d' /home/opc/.ssh/authorized_keys`), or a new key:
+  delete `fleet-key*` on the Orca node, then `--tags orca` and `--tags orca_access` everywhere.
 - **Isolation**: uid 10100, no capabilities, `no-new-privileges`, `mem_limit` (`memory`),
   `oom_score_adj` 500, `orca.slice` (a fifth of the CPU when the edge is busy);
   `orca-egress-guard.nft` keeps the `br-orca*` bridges off this host, private networks, the fleet
-  and SMTP (the same rules as Hermes'). The server sees only its home and `/etc/platform/orca/`
+  (but sshd: Fleet above) and SMTP (the same rules as Hermes'). The server sees only its home and `/etc/platform/orca/`
   (read-only). `seccomp.json` is Docker's default profile plus `chroot`, `clone` and `unshare`, so
   Chromium and Orca's Electron keep their user-namespace sandbox (re-derive it from the running
   Docker's `profiles/seccomp/default.json` when Docker moves a major version).

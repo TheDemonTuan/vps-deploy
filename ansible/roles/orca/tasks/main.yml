@@ -21,6 +21,27 @@
   loop_control:
     label: "{{ item.name }}"
 
+# The owner's full access to the fleet (platform/README.md "Orca"): each server's own SSH key, which
+# the orca_access role lets in as opc on every node, and an SSH config naming the nodes.
+- name: Each server's fleet key
+  ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C orca-fleet@{{ item.name }} -f /etc/platform/{{ item.name }}/fleet-key
+  args:
+    creates: /etc/platform/{{ item.name }}/fleet-key
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Fleet key readable by its server (group 10100) only
+  when: not ansible_check_mode
+  ansible.builtin.file:
+    path: /etc/platform/{{ item.name }}/fleet-key
+    owner: root
+    group: "10100"
+    mode: "0640"
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 # Its CLIProxyAPI client key exists only on this node: platform/README.md "Orca".
 - name: Look for each server's key
   ansible.builtin.command: grep -c '^ANTHROPIC_AUTH_TOKEN=.' /etc/platform/{{ item.name }}/.env
@@ -101,7 +122,7 @@
     owner: root
     group: root
     mode: "0755"
-  loop: [/opt/platform/orca, /opt/platform/orca/seed, /opt/platform/orca/skills, /opt/platform/orca/skills/browser]
+  loop: "{{ ['/opt/platform/orca', '/opt/platform/orca/seed', '/opt/platform/orca/skills', '/opt/platform/orca/skills/browser', '/opt/platform/orca/skills/fleet', '/opt/platform/orca/ssh'] + orca_servers | map(attribute='name') | map('regex_replace', '^', '/opt/platform/orca/ssh/') | list }}"
 
 - name: Image build files, Claude Code's managed settings and gh-token
   ansible.builtin.copy:
@@ -119,6 +140,7 @@
     - {src: orca/managed-settings.json, dest: managed-settings.json}
     - {src: orca/seccomp.json, dest: seccomp.json}
     - {src: orca/skills/browser/SKILL.md, dest: skills/browser/SKILL.md}
+    - {src: orca/skills/fleet/SKILL.md, dest: skills/fleet/SKILL.md}
     - {src: hermes/gh-token.py, dest: gh-token.py, mode: "0755"}
   loop_control:
     label: "{{ item.dest }}"
@@ -131,6 +153,32 @@
     owner: root
     group: root
     mode: "0644"
+
+# A directory mount (/etc/ssh/ssh_config.d), so a server sees a new node without a restart.
+- name: Each server's SSH config and host keys for the fleet
+  ansible.builtin.template:
+    src: "{{ platform_src }}/orca/fleet.conf.j2"
+    dest: /opt/platform/orca/ssh/{{ item.name }}/fleet.conf
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Fleet host keys (pinned, as inventory.py's)
+  ansible.builtin.copy:
+    dest: /opt/platform/orca/ssh/{{ item.name }}/fleet-known-hosts
+    content: |
+      {% for n in groups['edge'] %}
+      {{ hostvars[n].edge_ip if hostvars[n].ansible_port == 22 else '[' ~ hostvars[n].edge_ip ~ ']:' ~ hostvars[n].ansible_port }} {{ hostvars[n].ssh_host_key }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
 
 # Traefik (the edge role's, watching dynamic/) to each server.
 - name: Server routes
