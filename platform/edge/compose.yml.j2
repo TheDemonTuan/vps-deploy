@@ -59,7 +59,7 @@ services:
       edge-cf-ingress:
         ipv4_address: 172.31.250.3
   socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
+    image: tecnativa/docker-socket-proxy:3.4@sha256:ce56048233667f37a67c5b5696782b513b14d3af22843db82bec9b2eb810b3c1
     container_name: edge-docker-socket-proxy
     restart: unless-stopped
     read_only: true
@@ -112,7 +112,7 @@ services:
         max-size: 10m
         max-file: '3'
   traefik:
-    image: traefik:v3.8.1
+    image: traefik:v3.8.2
     container_name: edge-traefik
     restart: unless-stopped
     read_only: true
@@ -166,7 +166,7 @@ services:
     ports:
     - 127.0.0.1:18082:8899
   probe-traefik:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: edge-probe-traefik
     network_mode: container:edge-traefik
     restart: 'no'
@@ -178,7 +178,7 @@ services:
     - -H
     - 'Host: acb-blue.internal.invalid'
   probe-cloudflared:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: edge-probe-cloudflared
     network_mode: container:edge-cloudflared
     restart: 'no'
