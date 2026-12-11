@@ -48,8 +48,8 @@ crowdsec_firewall_bouncer_version: 0.0.38
 # Traefik's CrowdSec bouncer plugin: this tag's commit (Renovate keeps both) with
 # platform/edge/bouncer-plugin.patch applied (roles/edge).
 # renovate: datasource=github-tags depName=maxlerebourg/crowdsec-bouncer-traefik-plugin
-edge_bouncer_plugin_version: v1.8.3
-edge_bouncer_plugin_commit: 10c5bc8b9e3592451af35ac17d716b29d447d91c
+edge_bouncer_plugin_version: v1.8.4
+edge_bouncer_plugin_commit: 260caf88f0a70d74b3503678560c77f60f8c3b82
 
 crowdsec_collections:
   - crowdsecurity/appsec-bot-challenge
