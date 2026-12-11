@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily dump of CodeShare's database, here and in OCI (platform/codeshare-db/backup.sh)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/platform/codeshare-db/backup.sh
+TimeoutStartSec=30min
+Nice=10

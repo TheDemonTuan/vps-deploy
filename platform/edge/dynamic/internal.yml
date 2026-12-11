@@ -1,11 +1,13 @@
 # Copy to /opt/platform/edge/dynamic/internal.yml on every node (with the "internal" entrypoint, README.md).
 http:
   middlewares:
-    # Same-node callers only: loopback, mc-hub and mc-hub-api app networks (never the tunnel network).
+    # Same-node callers only: loopback, mc-hub and mc-hub-api app networks, codeshare-web's
+    # (ansible group_vars codeshare_networks); never the tunnel network.
     internal-only:
       ipAllowList:
         sourceRange:
           - "127.0.0.1/32"
           - "172.25.0.0/16"
           - "172.27.0.0/16"
+          - "172.31.244.0/28"
         rejectStatusCode: 403

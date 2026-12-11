@@ -1,0 +1,28 @@
+# CodeShare's API (Rust), not balanced: n1 only, on its own PostgreSQL (platform/codeshare-db).
+# The API host serves only /healthz (deploy probes); codeshare-web reaches the rest on this node's
+# Traefik "internal" entrypoint.
+version: 1
+app: codeshare-api
+host: n1-oci-sin1-arm-4c24g
+caller:
+  repository: TheDemonTuan/codeshare
+  ref: refs/heads/main
+  config: .deploy/api.yml
+  build_workflows: [deploy.yml]
+  deploy_workflows: [deploy.yml]
+manifest:
+  version: 1
+  app: codeshare-api
+  strategy: blue-green
+  image: ghcr.io/thedemontuan/codeshare-api
+  platform: linux/arm64
+  runtime: {port: 8080}
+  health: {path: /healthz, timeout_seconds: 60}
+  route: {timeout_seconds: 30}
+runtime:
+  allowed_env: [DATABASE_URL, INTERNAL_KEY, SECRET_KEY, ADMIN_PASSWORD]
+  required_env: [DATABASE_URL, INTERNAL_KEY, SECRET_KEY, ADMIN_PASSWORD]
+route:
+  generation_header: X-Codeshare-Api-Route-Generation
+  required_middlewares: [deny-internal, tunnel-only, internal-only]
+image_access: private

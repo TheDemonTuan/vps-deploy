@@ -1,0 +1,56 @@
+# CodeShare's site, hardened as apps/mc-hub. Staging: behind Cloudflare Access and NOINDEX until the
+# production domain is registered (cloudflare/tofu access.tf codeshare).
+x-runtime: &runtime
+  image: ${IMAGE_REF:?IMAGE_REF must be an immutable image digest}
+  restart: unless-stopped
+  user: "1000:1000"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+  # Internal: inbound from Traefik and SSR's calls to edge-traefik:8082, nothing else.
+  networks: [edge]
+  expose: ["8080"]
+  stop_grace_period: 30s
+  healthcheck:
+    test: [CMD, wget, -qO-, "http://127.0.0.1:8080/healthz"]
+    interval: 5s
+    timeout: 3s
+    retries: 6
+    start_period: 10s
+  mem_limit: 256m
+  cpus: 0.50
+  pids_limit: 128
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+x-environment: &environment
+  PORT: "8080"
+  # Canonical URLs, sitemap and the cross-site write check; codeshare-web's api_host in hosts/n1-oci-sin1-arm-4c24g.yml.
+  SITE_URL: https://code.tuannguyenviet.site
+  # codeshare-api through this node's Traefik "internal" entrypoint (router codeshare-api-internal).
+  API_URL: http://edge-traefik:8082/codeshare
+  INTERNAL_KEY: ${INTERNAL_KEY:?INTERNAL_KEY required}
+  # Only cloudflared reaches Traefik (tunnel-only), so CF-Connecting-IP is authoritative.
+  IP_HEADER: cf-connecting-ip
+  NOINDEX: "1"
+services:
+  codeshare-web-blue:
+    <<: *runtime
+    container_name: codeshare-web-blue
+    environment:
+      <<: *environment
+      DEPLOY_SLOT: blue
+  codeshare-web-green:
+    <<: *runtime
+    container_name: codeshare-web-green
+    environment:
+      <<: *environment
+      DEPLOY_SLOT: green
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?EDGE_NETWORK must name the app's edge network}
