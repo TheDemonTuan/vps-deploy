@@ -945,11 +945,19 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   published), then a pairing. Print one on the node: `docker exec orca orca-ide pair --address
   wss://orca.thedemontuan.dev`; that `orca://pair?code=…` goes into the desktop app (Settings →
   Remote Orca Servers → Add server), or, URL-encoded, after
-  `https://orca.thedemontuan.dev/web-index.html#pairing=` in the browser. Phones: Orca Relay
-  (outbound, no port), once `docker exec -it orca orca-ide auth login`, then `docker exec orca
-  orca-ide pair --mobile --relay`. `orca-ide pair devices` / `pair revoke <id>` list and remove
-  clients. `--refuse-public`: a public peer is refused even with the hostname pairing address;
+  `https://orca.thedemontuan.dev/web-index.html#pairing=` in the browser. Phones: WireGuard only
+  (Phones below). No Orca Relay: the server is signed out of Orca Cloud (`orca-ide auth status`:
+  "Not signed in"; a sign-in would register it with the relay again). `orca-ide pair devices` /
+  `pair revoke <id>` list and remove clients (revoking a pairing link also revokes what paired
+  with it). `--refuse-public`: a public peer is refused even with the hostname pairing address;
   Traefik's is private.
+- **Phones**: no relay: WireGuard `wg-orca` on n6 (host_vars `wireguard`: UDP 51820, 10.77.0.0/24,
+  peers `iphone`), keys and each phone's config in `/etc/platform/orca-wireguard/` (root 0600; the
+  phone imports `<phone>.conf`, whose only route is 10.77.0.1). Firewalld zone `wg-orca` lets the
+  tunnel reach 10.77.0.1:6768 alone, where socat (`orca-mobile-orca.service`) forwards to the
+  server (pinned at 172.31.242.2), which sees the bridge gateway, a LAN client. Pair once: `docker
+  exec orca orca-ide pair --mobile --address 10.77.0.1`. A new phone: add it to `peers` (the order
+  gives the addresses), `--tags orca`; a lost one: remove it there and `pair revoke` it.
 - **Screen and browser**: `https://orca-screen.thedemontuan.dev/` (same Access app; noVNC → the
   container's Xvnc on loopback) shows the server's screen, phone browsers included, with Google Chrome
   whose profile (`~/.browser`, the owner's sign-ins and cookies) survives recreation. The owner signs
@@ -992,8 +1000,8 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   client key of its own (display name `orca`, Home's `access/api-keys`); deleting it cuts the server
   off. With `github: true`, `github-app.pem` next to it (a copy of Hermes', root, group 10100,
   0640): git over HTTPS as tdt-hermes[bot] (`gh-token`), so work goes to branches and pull requests.
-  `machine-id` (made once by the role; the image links `/etc/machine-id` to it) keys Orca's sealed
-  Orca Cloud sign-in: a new one signs the server out (`orca-ide auth login` again).
+  `machine-id` (made once by the role; the image links `/etc/machine-id` to it) keys whatever Orca
+  seals (an Orca Cloud sign-in, were there one): a new one drops it.
 - **Changes**: `--tags orca` builds the image when a build file changed (the tag is their hash) and
   recreates the server, which ends its running terminals and agents (files and sessions stay in the
   volume). Another workspace: an entry in `projects`, then `--tags orca`. Bump Orca and Claude Code

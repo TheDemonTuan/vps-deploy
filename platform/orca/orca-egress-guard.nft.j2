@@ -16,6 +16,10 @@ table inet orca_egress_guard {
 {% for s in orca_servers %}
         # This node's sshd, at the server's bridge gateway (its ops-nodes).
         iifname "{{ s.bridge }}" ip daddr {{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp dport 22 accept
+{% if s.wireguard is defined %}
+        # Its replies to the phones' socat on this node (orca-mobile.service.j2).
+        iifname "{{ s.bridge }}" ip daddr {{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp sport 6768 ct state established accept
+{% endif %}
 {% endfor %}
         iifname "br-orca*" drop
     }

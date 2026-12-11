@@ -1,0 +1,18 @@
+{% set s = item %}
+{% set net = s.subnet.split('/')[0] %}
+# /etc/systemd/system/orca-mobile-{{ s.name }}.service (ansible/roles/orca): Orca server {{ s.name }}'s
+# port on its WireGuard address, for the owner's phones (platform/README.md "Orca", Phones). Orca
+# sees this node's bridge gateway, a LAN address it accepts.
+[Unit]
+Description=Orca {{ s.name }} on wg-{{ s.name }}
+BindsTo=wg-quick@wg-{{ s.name }}.service
+After=wg-quick@wg-{{ s.name }}.service
+
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:6768,bind={{ s.wireguard.subnet.split('/')[0].rsplit('.', 1)[0] }}.1,fork,reuseaddr TCP:{{ net.rsplit('.', 1)[0] }}.{{ net.split('.')[3] | int + 2 }}:6768
+DynamicUser=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=wg-quick@wg-{{ s.name }}.service
