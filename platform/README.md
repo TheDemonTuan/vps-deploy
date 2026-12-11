@@ -404,6 +404,11 @@ the nodes' `opc` keys); CI only lints it.
    fleet's (`nmcli con mod ens160 ipv4.dns "1.1.1.1 8.8.8.8 9.9.9.9"`), the image's leftover
    profiles (`ens32`, `System ens32`, a second `ens160`) deleted, and a reboot so the containers'
    DNS follows.
+   A Vultr image (n8, VPSNerds' panel: AlmaLinux 10, SELinux enforcing, root password): the same
+   root-password steps, but its uid 1000 is an unused `linuxuser` (`userdel -r` it before `opc`),
+   `/etc/cloud/cloud.cfg.d/99-fleet.cfg` (`preserve_hostname: true`, `network: {config: disabled}`)
+   so cloud-init keeps the hostname and the NetworkManager changes (profile `cloud-init enp1s0`), and
+   its own 8 GB `/swapfile` instead of `/.swapfile`.
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
@@ -995,10 +1000,10 @@ renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shade
   checks): only the owner's recordings, projects, packs and music go onto them, and the only key
   that reaches them is public.
 
-## CLIProxyAPI (n1, n2, n3, n4, n5, n6, n7)
+## CLIProxyAPI (n1, n2, n3, n4, n5, n6, n7, n8)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all seven. All are nodes of
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all eight. All are nodes of
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0, which runs on both
 database nodes (`cliproxyapi_homes`: n1, n2) over one PostgreSQL database `home` (below): every
 account, client key and setting. Home refreshes the tokens and picks the account of each
