@@ -1,0 +1,68 @@
+# platform/codeshare-db: CodeShare's own PostgreSQL on the nodes with `codeshare: true`, apart from
+# the platform cluster (platform/postgres) and from MC Hub. Its network, codeshare-db, is made by the
+# docker role. The password is made here once and never leaves the node; codeshare-api's
+# DATABASE_URL (/etc/vps-deploy/apps/codeshare-api/runtime.env) is written from it by hand
+# (platform/README.md "CodeShare").
+- name: CodeShare database directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/platform/codeshare-db, mode: "0755"}
+    - {path: /etc/platform/codeshare-db, mode: "0700"}
+    # The postgres image's uid.
+    - {path: /var/lib/codeshare-db, owner: "999", mode: "0700"}
+    - {path: /var/lib/codeshare-db-backups, mode: "0700"}
+  register: codeshare_db_dirs
+
+- name: Database password (made once)
+  ansible.builtin.copy:
+    content: "POSTGRES_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}\n"
+    dest: /etc/platform/codeshare-db/db.env
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+  no_log: true
+  diff: false
+
+- name: Compose file and backup script
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/codeshare-db/{{ item.name }}"
+    dest: /opt/platform/codeshare-db/{{ item.name }}
+    owner: root
+    group: root
+    mode: "{{ item.mode | default('0644') }}"
+  loop:
+    - {name: compose.yml}
+    - {name: backup.sh, mode: "0755"}
+
+- name: Backup units
+  ansible.builtin.copy:
+    src: "{{ platform_src }}/codeshare-db/{{ item }}"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [codeshare-db-backup.service, codeshare-db-backup.timer]
+  register: codeshare_db_backup_units
+
+# --wait: until pg_isready. Skipped by --check on a first run: its directory does not exist yet.
+- name: Database container
+  when: not (ansible_check_mode and codeshare_db_dirs.changed)
+  ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
+  args:
+    chdir: /opt/platform/codeshare-db
+  register: codeshare_db_up
+  changed_when: codeshare_db_up.stderr is search('Creat|Recreat|Start')
+
+- name: Backups hourly (one dump a day)
+  ansible.builtin.systemd_service:
+    name: codeshare-db-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ codeshare_db_backup_units.changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"

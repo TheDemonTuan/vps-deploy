@@ -4,3 +4,5 @@ edge_extra_networks:
   - {key: edge-portfolio, name: edge-tuan-portfolio}
 # CLIProxyAPI (group_vars/edge.yml): the client API for the owner, and the first Home (cliproxyapi_homes).
 cliproxyapi: true
+# CodeShare (group_vars/edge.yml): its database and networks; the apps are enrolled by the installer.
+codeshare: true

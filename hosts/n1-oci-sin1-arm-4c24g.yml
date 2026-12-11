@@ -40,3 +40,21 @@ apps:
     compose_project: mc-hub-api
     edge_network: edge-mc-hub-api
     route_name: mc-hub-api.yml
+  codeshare-web:
+    # Staging site (Cloudflare Access) until giftcodeanygame.com is registered.
+    api_host: code.tuannguyenviet.site
+    dashboard_host: ""
+    dashboard_alias_host: ""
+    work_dir: /opt/codeshare-web
+    compose_project: codeshare-web
+    edge_network: edge-codeshare-web
+    route_name: codeshare-web.yml
+  codeshare-api:
+    # Platform host (/healthz only); the site reaches the API on the internal entrypoint.
+    api_host: code-api.tuannguyenviet.site
+    dashboard_host: ""
+    dashboard_alias_host: ""
+    work_dir: /opt/codeshare-api
+    compose_project: codeshare-api
+    edge_network: edge-codeshare-api
+    route_name: codeshare-api.yml

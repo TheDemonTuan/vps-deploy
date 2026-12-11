@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly: CodeShare's daily database dump and its upload (platform/codeshare-db/backup.sh)
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
