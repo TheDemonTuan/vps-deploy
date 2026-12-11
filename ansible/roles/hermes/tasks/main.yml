@@ -601,7 +601,9 @@
     group: root
     mode: "0755"
 
-# Hermes reads its managed scope at start. drain.sh restart: the gateway's own restart (SIGUSR1,
+# Hermes reads its managed scope at start, and again on each turn what a turn uses (model, reasoning,
+# system prompt, display): with -e hermes_live=true (group_vars) a run that changes only those
+# restarts no agent. drain.sh restart: the gateway's own restart (SIGUSR1,
 # then its supervisor) waits until no turn, cron job or subagent of it runs, and the policy
 # directory already shows the new config.yaml. A changed single-file mount (UI strings, patches, render,
 # notify, gh-token, boss, ops) needs the container restarted: drain.sh stop holds the gateway down once
@@ -637,7 +639,7 @@
   loop: "{{ hermes_settings.results }}"
   loop_control:
     label: "{{ item.agent.name }}"
-  when: item.agent.hold is not defined and (item.changed or hermes_recreate | bool)
+  when: item.agent.hold is not defined and ((item.changed and not hermes_live | bool) or hermes_recreate | bool)
   register: hermes_restart
   changed_when: true
   failed_when: hermes_restart.rc != 0 and 'No such container' not in hermes_restart.stderr
@@ -869,7 +871,7 @@
 # Every gateway command (69) in the Telegram menu, the everyday ones first, then skills up to 80:
 # Telegram refuses Hermes' 100 (BOT_COMMANDS_TOO_MUCH; 90 passed on 2026-11-29). Hermes' default:
 # 60 of 108. Hermes reads command_menu from the profile's own config.yaml only, not the managed scope,
-# so it is written there, again whenever max_commands is not 80. Bare agents keep the default.
+# so it is written there, again whenever max_commands is not 80. Bare agents keep the default menu.
 # `reasoning` (host_vars) goes there too, once (a marker in the profile), not into the managed scope:
 # a managed agent.reasoning_effort would win over what `/reasoning <level> --global` saves. So does a
 # profile's `model` (the managed scope pins none for an agent with profiles).
@@ -890,7 +892,7 @@
       - |
         set -e
         changed=
-        if ! grep -q '^ *max_commands: 80$' {{ hermes_home }}/config.yaml; then
+        if {{ 'false' if item.0.bare | default(false) else 'true' }} && ! grep -q '^ *max_commands: 80$' {{ hermes_home }}/config.yaml; then
           {{ hermes_cli }} config set platforms.telegram.extra.command_menu.priority_mode prepend >/dev/null
           {{ hermes_cli }} config set platforms.telegram.extra.command_menu.max_commands 80 >/dev/null
           {{ hermes_cli }} config set platforms.telegram.extra.command_menu.priority '[help, new, stop, status, model, reasoning, resume, sessions, retry, undo, approve, deny, memory, usage, commands]' >/dev/null
@@ -908,7 +910,7 @@
           changed=1
         fi
         [ -z "$changed" ] || echo set
-  loop: "{{ (hermes_agent_profiles | rejectattr('bare', 'defined') | list + hermes_agent_profiles | selectattr('bare', 'defined') | rejectattr('bare') | list) | subelements('profiles') }}"
+  loop: "{{ hermes_agent_profiles | subelements('profiles') }}"
   loop_control:
     label: "{{ item.0.name }}/{{ item.1.name }}"
   register: hermes_menu
@@ -944,7 +946,9 @@
   no_log: true
 
 # Last: the agent running this deploy ("later" above) restarts or is recreated by a systemd unit once
-# this run has returned and its turn has ended (drain.sh later), not mid-run.
+# this run has returned and its turn has ended (drain.sh later), not mid-run. With hermes_live, a
+# reasoning level or model written above waits for the agent's next turn instead (Hermes reads them
+# on each turn).
 - name: Restart agents, once idle, whose menu, reasoning level, model, profiles or profile secrets were just written, and the agent running this deploy
   ansible.builtin.command: ./drain.sh {{ 'later' if item == hermes_self else 'restart' }} {{ item }}
   args:
@@ -953,7 +957,8 @@
   # nothing above registered, so the expression must not be evaluated there.
   loop: >-
     {{ [] if hermes_agents | length == 0 else
-    ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results + hermes_menu.results)
+    ((hermes_profile_new.results + hermes_profile_env.results + hermes_profile_soul.results
+      + ([] if hermes_live | bool else hermes_menu.results))
     | selectattr('changed') | map(attribute='item.0.name') | list
     + hermes_restart.results | selectattr('changed') | map(attribute='item.agent.name') | select('equalto', hermes_self) | list
     + hermes_drain.results | selectattr('changed') | map(attribute='item.name') | select('equalto', hermes_self) | list) | unique }}

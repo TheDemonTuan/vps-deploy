@@ -192,6 +192,12 @@ hermes_web_relays: >-
 # hermes_agents, each with its profiles ([{name: default}] unless host_vars lists them); held ones
 # (`hold: true`) left out: they are not started or configured in their container.
 hermes_live_agents: "{{ hermes_agents | rejectattr('hold', 'defined') | list }}"
+# -e hermes_live=true: this run changes only what Hermes reads again on each turn (the model,
+# reasoning level, system prompt and display settings of the managed config.yaml, a host_vars
+# `reasoning`), so no agent restarts (not even once idle); each takes the change at its next turn,
+# a running one keeps the old until that turn ends. Anything else (platforms, webapp, hooks,
+# mcp_servers, the Telegram menu, a changed script or Compose service) still needs the restart.
+hermes_live: false
 hermes_agent_profiles: "{{ hermes_live_agents | rejectattr('profiles', 'defined') | map('combine', {'profiles': [{'name': 'default'}]}) | list + hermes_live_agents | selectattr('profiles', 'defined') | list }}"
 
 # Orca servers (platform/orca, platform/README.md "Orca"), in the host_vars of the node that runs

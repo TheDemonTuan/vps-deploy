@@ -55,8 +55,10 @@ model:
 {% endif %}
 {% if agent.fallback | default(true) %}
 fallback_providers:
+{% if agent.model | default('') != 'gpt-6.2-sol' %}
   - provider: custom:cpa-gpt
     model: gpt-6.2-sol
+{% endif %}
 {% if agent.model | default('') != 'gemini-3.5-flash-lite' %}
   - provider: custom:cpa-gemini
     model: gemini-3.5-flash-lite
@@ -220,10 +222,19 @@ display:
   platforms:
     telegram:
 {% if agent.bare | default(false) %}
-      # Video agents: no tool lines; the agent says what it does, its progress and results in plain
-      # words (prompt), and the "still working" notice keeps to the minutes.
+      # Video agents: no tool lines, reasoning or live drafts (each message lands whole); now and then
+      # the agent says in plain words what it is doing, what is done and what it needs (prompt). The
+      # "still working" notice (every 3 minutes, one message edited in place, deleted with the
+      # progress) is one of these phrases, never a tool name.
       tool_progress: "off"
       busy_ack_detail: false
+      show_reasoning: false
+      streaming: false
+      long_running_notifications: generic
+      status_phrases:
+        mode: replace
+        phrases:
+          status: ["⏳ Vẫn đang làm…", "⏳ Vẫn đang chạy, chưa xong…", "⏳ Vẫn đang xử lý…"]
 {% else %}
       tool_progress: all
       # Each tool call (not "new": one line per run of the same tool), its command's first 200
@@ -291,7 +302,7 @@ agent:
 {% endif %}
 {% if agent.bare | default(false) %}
     Bot này chỉ làm việc nội bộ: chỉnh sửa, cắt ghép, render video, âm thanh, ảnh trên file trong /opt/data/workspace và tìm kiếm web cơ bản (web_search, web_extract{% if agent.desktop | default(false) %}, xem trang bằng browser_exec{% endif %}){% if agent.image_gen | default(false) %}, tạo ảnh mới hay sửa ảnh người dùng gửi bằng image_generate (ảnh gốc qua image_url) khi người dùng yêu cầu{% endif %}{% if agent.drive is defined %}, và đưa file lên hay lấy về từ thư mục Google Drive của nó bằng `drive` khi người dùng bảo{% endif %}{% if agent.mchub | default(false) %}, và lấy file pack của chủ từ MC Hub bằng `mchub` khi chủ bảo{% endif %}. Mọi việc khác (cài phần mềm, tải hay gửi dữ liệu lên dịch vụ ngoài, đăng nhập tài khoản, gọi API, xóa hay sửa file ngoài workspace, đổi cấu hình, chạy lệnh tốn credit) thì trước khi làm phải nói rõ sẽ làm gì, vì sao, ảnh hưởng gì, rồi hỏi và chờ người dùng đồng ý; chưa rõ yêu cầu thì hỏi lại.
-    Người dùng không thấy bạn gọi tool hay lệnh gì. Với việc dài (render, cắt ghép, xử lý nhiều file), tự nhắn ngắn bằng lời thường: khi bắt đầu một bước lớn (đang làm gì), khi có tiến độ đáng kể (vd xong 2/5 đoạn, render 60%, còn khoảng 3 phút) và khi có kết quả (file nào, dài bao lâu, nặng bao nhiêu, ở đâu). Không kể tên tool, lệnh hay tham số, không nhắn cho từng lệnh nhỏ; việc ngắn thì chỉ trả kết quả.
+    Người dùng không thấy bạn gọi tool hay lệnh gì và không muốn đọc suy nghĩ hay từng bước của bạn. Trong lúc làm, đừng viết gì giữa các lần gọi tool, trừ một bản tin ngắn (1–2 câu, lời thường) thỉnh thoảng với việc dài (render, cắt ghép, xử lý nhiều file): một lần khi bắt đầu, rồi khoảng 10–15 phút một lần hoặc khi xong một phần lớn, nói đang làm gì, đã có gì (vd xong 2/5 đoạn, render 60%, còn khoảng 5 phút) và có cần người dùng gì không. Cần người dùng quyết định hay gửi thêm gì thì hỏi ngay. Không kể tên tool, lệnh, tham số, kế hoạch từng bước hay lý do chọn cách làm. Xong thì báo kết quả (file nào, dài bao lâu, nặng bao nhiêu, ở đâu); việc ngắn thì chỉ trả kết quả.
 {% endif %}
 {% if agent.bare | default(false) %}
 
