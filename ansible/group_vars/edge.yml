@@ -31,8 +31,7 @@ edge_app_networks: >-
      + [{'key': 'edge-mc-hub', 'name': 'edge-mc-hub'}, {'key': 'edge-mc-hub-api', 'name': 'edge-mc-hub-api'}]
      + ([{'key': 'edge-monitor', 'name': 'edge-monitor'}] if monitor_hub else [])
      + hermes_web_networks
-     + ([{'key': 'edge-cliproxyapi', 'name': 'edge-cliproxyapi'}] if cliproxyapi else [])
-     + codeshare_networks | selectattr('key', 'defined') | list }}
+     + ([{'key': 'edge-cliproxyapi', 'name': 'edge-cliproxyapi'}] if cliproxyapi else []) }}
 # The Cloudflare origin certificates platform/edge/dynamic/00-tls-origin.yml names (copied).
 edge_origin_certs: [cf-origin-20261005T063315Z, cf-origin-dev-20261119T092957Z]
 
@@ -198,13 +197,3 @@ cliproxyapi_panel_version: v1.29.5
 cliproxyapi_panel_sha256: d072c8de222dae4e3d4d0469d91e432e51574ee292e6e128df23f196d39da94a
 # Created by the docker role like edge_platform_networks; Traefik and CLIProxyAPI join it.
 cliproxyapi_networks: "{{ [{'name': 'edge-cliproxyapi', 'subnet': '172.31.246.0/28', 'internal': true}] if cliproxyapi else [] }}"
-
-# CodeShare (apps/codeshare-web, apps/codeshare-api, platform/codeshare-db) on the nodes whose
-# host_vars set `codeshare: true`: its own PostgreSQL and the three networks the docker role makes.
-# Traefik joins the two app networks (`key`); platform/edge/dynamic/internal.yml lets the site's
-# subnet call the API on the internal entrypoint. The database network is the API's alone.
-codeshare: false
-codeshare_networks: >-
-  {{ [{'key': 'edge-codeshare-web', 'name': 'edge-codeshare-web', 'subnet': '172.31.244.0/28', 'internal': true},
-      {'key': 'edge-codeshare-api', 'name': 'edge-codeshare-api', 'subnet': '172.31.243.0/28', 'internal': true},
-      {'name': 'codeshare-db', 'subnet': '172.31.242.0/28', 'internal': true}] if codeshare else [] }}

@@ -38,7 +38,7 @@
 
 - name: Look for the platform networks
   ansible.builtin.command: docker network inspect -f '{{ "{{" }}range .IPAM.Config{{ "}}" }}{{ "{{" }}.Subnet{{ "}}" }}{{ "{{" }}end{{ "}}" }} {{ "{{" }}.Internal{{ "}}" }}' {{ item.name }}
-  loop: "{{ edge_platform_networks + hermes_web_networks + cliproxyapi_networks + codeshare_networks }}"
+  loop: "{{ edge_platform_networks + hermes_web_networks + cliproxyapi_networks }}"
   register: docker_networks
   check_mode: false
   changed_when: false

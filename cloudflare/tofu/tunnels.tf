@@ -12,8 +12,6 @@ locals {
       { hostname = "bark.tuannguyenviet.site", origin_server_name = "bark.tuannguyenviet.site", match_sn_ito_host = false },
       { hostname = "minecraft.tuannguyenviet.site", origin_server_name = "minecraft.tuannguyenviet.site" },
       { hostname = "minecraft-api.tuannguyenviet.site", origin_server_name = "minecraft-api.tuannguyenviet.site" },
-      { hostname = "code.tuannguyenviet.site", origin_server_name = "code.tuannguyenviet.site" },
-      { hostname = "code-api.tuannguyenviet.site", origin_server_name = "code-api.tuannguyenviet.site" },
       { hostname = "thedemontuan.dev", origin_server_name = "thedemontuan.dev" },
       { hostname = "api.thedemontuan.dev", origin_server_name = "api.thedemontuan.dev" },
     ],
