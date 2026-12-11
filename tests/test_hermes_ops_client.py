@@ -81,7 +81,8 @@ class OpsClient(unittest.TestCase):
         stub.chmod(0o755)
         (self.f / 'guard').write_text('3000')  # ms; only a broken (serial) client ever waits it out
         (self.f / 'hang').write_text('20')  # s; a hung node outlasts the short test deadline by far
-        self.env = {'PATH': f'{self.f}/bin:{os.environ["PATH"]}', 'OPS_STUB': str(self.f),
+        # OPS_POLICY: the test's policy directory, never the real inventory.
+        self.env = {'PATH': f'{self.f}/bin:{os.environ["PATH"]}', 'OPS_STUB': str(self.f), 'OPS_POLICY': str(self.f / 'policy'),
                     'HERMES_SESSION_ID': 'chat-test', 'TMPDIR': str(self.f / 'tmp'), 'LC_ALL': 'C'}
         # The stub, not a real ssh, answers every call.
         self.assertEqual(shutil.which('ssh', path=self.env['PATH']), str(stub))
@@ -91,8 +92,8 @@ class OpsClient(unittest.TestCase):
         self._dir.cleanup()
 
     def copy(self, deadline=None, grace=None):
-        """ops.sh with the test's policy directory (never the real inventory), and shorter limits if asked."""
-        subs = [('\ndir=/etc/hermes-policy\n', f'\ndir={self.f}/policy\n')]
+        """ops.sh with shorter limits if asked."""
+        subs = []
         if deadline is not None:
             subs.append(('\ndeadline=60\n', f'\ndeadline={deadline}\n'))
         if grace is not None:

@@ -67,12 +67,25 @@
   register: ops_pubkey
   failed_when: not ansible_check_mode and ops_pubkey.content is not defined
 
+- name: The Orca servers' keys (`ops` there too, platform/README.md "Orca")
+  ansible.builtin.slurp:
+    src: /etc/platform/{{ item.name }}/boss-key.pub
+  delegate_to: "{{ orca_host }}"
+  loop: "{{ hostvars[orca_host].orca_servers if orca_host else [] }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: ops_orca_keys
+  failed_when: not ansible_check_mode and ops_orca_keys.content is not defined
+
 - name: It may log in only from the boss's address, without a terminal or forwarding
   ansible.builtin.copy:
     dest: /etc/ssh/hermes-ops.keys
     content: |
-      # ansible/roles/ops: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
+      # ansible/roles/ops: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}), then each Orca server's.
       restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ hermes_boss_from }}" {{ ops_pubkey.content | default('') | b64decode | trim }}
+      {% for k in ops_orca_keys.results | default([]) if k.content is defined %}
+      restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ k.item.subnet if inventory_hostname == orca_host else hostvars[orca_host].edge_ip }}" {{ k.content | b64decode | trim }}
+      {% endfor %}
     owner: root
     group: root
     mode: "0644"

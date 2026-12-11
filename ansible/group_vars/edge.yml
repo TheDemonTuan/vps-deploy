@@ -178,8 +178,8 @@ hermes_agent_profiles: "{{ hermes_live_agents | rejectattr('profiles', 'defined'
 orca_servers: []
 # Created by the docker role like edge_platform_networks; Traefik and that one server join each.
 orca_web_networks: "{{ orca_servers | map(attribute='web') | map('combine', {'internal': true}) | list }}"
-# The node with the Orca servers ("" without one): their fleet keys log in as opc everywhere
-# (roles orca_access, orca).
+# The node with the Orca servers ("" without one): their keys reach every node through `ops`
+# (roles orca, ops).
 orca_host: "{{ (groups['edge'] | map('extract', hostvars) | selectattr('orca_servers') | map(attribute='inventory_hostname') | list + [''])[0] }}"
 # GiB that hermes.slice (every agent of the node) may hold, throttled 1 GiB below; the edge's
 # containers are capped at about 4 GB in total.

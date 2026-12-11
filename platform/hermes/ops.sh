@@ -1,5 +1,5 @@
 #!/bin/sh
-# ops: the boss agent's hand on every node (mounted at /usr/local/bin/ops).
+# ops: the boss agent's (and Orca's) hand on every node (mounted at /usr/local/bin/ops).
 #   ops nodes                                  the nodes and the addresses ops reaches them at
 #   ops <node|all> status|containers|stats|top|ports|firewall
 #                  all: every node at once (5 at most), each cut after 60 s (exit 124 or 137 may mean that)
@@ -11,15 +11,16 @@
 #   ops <boss node> cloudflare <METHOD> /<path> ['<JSON>']  the Cloudflare API (/client/v4) as the owner while unlocked
 #   ops ansible <ansible-playbook arguments>   vps-deploy's site.yml as hermes-ops (unlock first)
 # <node>: n1 … n8 or the full name. SSH as hermes-ops, whose ForceCommand (hermes-ops.py on that node)
-# allows only these. /etc/hermes-policy: boss-key, boss-known-hosts, ops-nodes ("<node> <address>").
+# allows only these. $OPS_POLICY (/etc/hermes-policy): boss-key, boss-known-hosts, ops-nodes ("<node> <address>").
 set -eu
-dir=/etc/hermes-policy
+dir=${OPS_POLICY:-/etc/hermes-policy}
 # `ops all <read>`: each node's ssh gets SIGTERM after $deadline seconds, SIGKILL $grace seconds later.
 deadline=60
 grace=5
 limit=
-# The chat session running this (Hermes sets HERMES_SESSION_ID): root works only for the one that unlocked it.
-export HERMES_OPS_SESSION="${HERMES_SESSION_ID:-}"
+# The chat session running this (Hermes sets HERMES_SESSION_ID, Claude Code CLAUDE_CODE_SESSION_ID):
+# root works only for the one that unlocked it.
+export HERMES_OPS_SESSION="${HERMES_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:+claude-$CLAUDE_CODE_SESSION_ID}}"
 run() {
   ip=$1
   shift
