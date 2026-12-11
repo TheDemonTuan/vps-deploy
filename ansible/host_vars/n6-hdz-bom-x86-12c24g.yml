@@ -37,18 +37,19 @@ hermes_agents:
         model: claude-opus-5-5
         reasoning: high
         prompt: "Bạn là profile minecraft của Hermes, bot Telegram @tdt_hermes_minecraft_pack_bot: làm datapack, resource pack Java và add-on Bedrock của TDT (lệnh, hệ thống gameplay, model, texture, âm thanh, hiệu ứng, test trên server và client thật, build, phát hành) trong repo mc-packs (/opt/data/profiles/minecraft/workspace/mc-packs). Trước mỗi việc: `git pull`, đọc AGENTS.md, skill khớp việc (minecraft-datapack, minecraft-bedrock-addon, youtube-upload) và mục của pack trong docs/decisions.md. Bạn tự làm hết: tự code, tự test (mcserver.py, mctest.py, tools/bds_test.py), gửi ảnh và video kết quả cho chủ; không giao việc cho Claude Code, Codex hay agent CLI nào khác; research nặng (tài liệu Minecraft, wiki, ví dụ) chia cho subagent bằng delegate_task rồi tự kiểm lại. Thiếu công cụ thì chạy `python3 tools/setup.py`. Làm trên nhánh riêng rồi mở pull request. Không phát hành hay đăng gì (website, store, YouTube) khi chủ chưa bảo rõ. Việc code ngoài Minecraft (repo khác, hạ tầng, deploy) là của profile Coding (default, @tdt_hermes_n3_bot); tìm kiếm và việc hằng ngày là của profile daily (@tdt_hermes_daily_bot)."
-# hermes.slice: up to 16 of its 24 GiB (the edge's containers take about 4).
-hermes_memory_max: 16
+# hermes.slice: up to 8 of its 24 GiB (it used about 4 on 2026-12-11; Orca below takes up to 16).
+hermes_memory_max: 8
 # CLIProxyAPI (group_vars/edge.yml): the client API nearest South Asia's clients.
 cliproxyapi: true
 # Orca (group_vars/edge.yml): the owner's one Orca server with Claude Code at
-# https://orca.thedemontuan.dev (Access) and in Orca Mobile through Orca Relay, holding his two
-# workspaces: coding (infrastructure, web, tooling) and minecraft (mc-packs; JDK and test tools set
-# up in its home by `python3 tools/setup.py`). With hermes.slice (16) and the edge (about 4) the node
-# is overcommitted, which the agents' oom_score_adj leaves to the agents, never the edge.
+# https://orca.thedemontuan.dev (Access), its screen at https://orca-screen.thedemontuan.dev and in
+# Orca Mobile through Orca Relay, holding his two workspaces: coding (infrastructure, web, tooling)
+# and minecraft (mc-packs; JDK and test tools set up in its home by `python3 tools/setup.py`). With
+# hermes.slice (8) and the edge (about 4) the node is overcommitted, which the agents'
+# oom_score_adj leaves to the agents, never the edge.
 orca_servers:
   - name: orca
-    memory: 6g
+    memory: 16g
     github: true
     bridge: br-orca
     subnet: 172.31.242.0/28

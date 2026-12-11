@@ -11,6 +11,16 @@
   loop_control:
     label: "{{ item.name }}"
 
+# Orca seals its Orca Cloud sign-in with /etc/machine-id (the image links it here): one per server,
+# made once, so a new image keeps the sign-in.
+- name: Each server's machine ID
+  ansible.builtin.shell: tr -d - </proc/sys/kernel/random/uuid >/etc/platform/{{ item.name }}/machine-id
+  args:
+    creates: /etc/platform/{{ item.name }}/machine-id
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 # Its CLIProxyAPI client key exists only on this node: platform/README.md "Orca".
 - name: Look for each server's key
   ansible.builtin.command: grep -c '^ANTHROPIC_AUTH_TOKEN=.' /etc/platform/{{ item.name }}/.env
@@ -91,7 +101,7 @@
     owner: root
     group: root
     mode: "0755"
-  loop: [/opt/platform/orca, /opt/platform/orca/seed]
+  loop: [/opt/platform/orca, /opt/platform/orca/seed, /opt/platform/orca/skills, /opt/platform/orca/skills/browser]
 
 - name: Image build files, Claude Code's managed settings and gh-token
   ansible.builtin.copy:
@@ -107,6 +117,8 @@
     - {src: orca/seed/claude.json, dest: seed/claude.json}
     - {src: orca/seed/ccstatusline.json, dest: seed/ccstatusline.json}
     - {src: orca/managed-settings.json, dest: managed-settings.json}
+    - {src: orca/seccomp.json, dest: seccomp.json}
+    - {src: orca/skills/browser/SKILL.md, dest: skills/browser/SKILL.md}
     - {src: hermes/gh-token.py, dest: gh-token.py, mode: "0755"}
   loop_control:
     label: "{{ item.dest }}"
@@ -173,4 +185,8 @@
   loop_control:
     label: "{{ item.0.name }}/{{ item.1.name }}"
   register: orca_projects
+  # A server just (re)created answers its CLI some seconds later.
+  retries: 12
+  delay: 5
+  until: orca_projects.rc == 0
   changed_when: orca_projects.stdout | length > 0

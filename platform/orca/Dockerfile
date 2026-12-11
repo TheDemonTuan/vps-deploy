@@ -10,21 +10,35 @@ ARG ORCA_SHA256=ebb3a1dc95db827de66fe40daa2a1edb520032d4f4ad388014a83c225d1ecf95
 ARG CLAUDE_VERSION=2.1.339
 ARG CLAUDE_SHA256=d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe
 ARG CCSTATUSLINE_VERSION=2.2.34
-# The deb's own dependencies (Electron runs the orca-ide CLI) come with it; the rest is what the
-# agents work with: git, Python, Node for npm tools, openssl for gh-token.
+# The screen's browser: Google Chrome (Debian 12's Chromium trails stable by several releases, and
+# Google sign-in trusts Chrome). Google's repository keeps only the newest version, so a stale pin
+# fails the build: bump it to the one in dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages.
+ARG CHROME_VERSION=159.0.8154.58-1
+# The deb's own dependencies (Electron runs the orca-ide CLI and the browser) come with it; the rest
+# is what the agents work with (git, Python, Node for npm tools, openssl for gh-token) and the screen
+# (entrypoint.sh): TigerVNC's X server, Openbox, noVNC, Chrome, fonts for web pages. agent-browser
+# is the one Orca ships.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && curl -fsSL -o /tmp/orca.deb "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-ide_${ORCA_VERSION}_amd64.deb" \
  && echo "${ORCA_SHA256}  /tmp/orca.deb" | sha256sum -c - \
- && apt-get install -y --no-install-recommends /tmp/orca.deb \
+ && curl -fsSL -o /usr/share/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub \
+ && echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main' >/etc/apt/sources.list.d/google-chrome.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends /tmp/orca.deb "google-chrome-stable=${CHROME_VERSION}" \
     git openssh-client openssl python3 python3-venv nodejs npm jq ripgrep zip unzip xz-utils zstd procps less \
+    tigervnc-standalone-server openbox novnc fonts-liberation fonts-noto-core fonts-noto-color-emoji \
  && rm -rf /tmp/orca.deb /var/lib/apt/lists/* \
  && curl -fsSL -o /usr/local/bin/claude "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-x64/claude" \
  && echo "${CLAUDE_SHA256}  /usr/local/bin/claude" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/claude \
  && npm install -g --no-fund --no-audit "ccstatusline@${CCSTATUSLINE_VERSION}" \
  && npm cache clean --force \
- && useradd -u 10100 -m -d /home/orca -s /bin/bash orca
+ && useradd -u 10100 -m -d /home/orca -s /bin/bash orca \
+ && rm -f /usr/share/novnc/index.html \
+ && printf '<meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&amp;reconnect=1&amp;resize=remote">\n' >/usr/share/novnc/index.html \
+ && ln -sf /etc/orca-policy/machine-id /etc/machine-id \
+ && ln -s /opt/Orca/resources/agent-browser-linux-x64 /usr/local/bin/agent-browser
 COPY seed/ /opt/orca-seed/
 COPY entrypoint.sh /usr/local/bin/orca-entrypoint
 USER orca
