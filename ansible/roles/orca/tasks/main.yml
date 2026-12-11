@@ -142,6 +142,7 @@
     - {src: orca/skills/browser/SKILL.md, dest: skills/browser/SKILL.md}
     - {src: orca/skills/fleet/SKILL.md, dest: skills/fleet/SKILL.md}
     - {src: hermes/gh-token.py, dest: gh-token.py, mode: "0755"}
+    - {src: orca/fleet-guard.py, dest: fleet-guard.py, mode: "0755"}
   loop_control:
     label: "{{ item.dest }}"
   register: orca_files
@@ -202,7 +203,7 @@
 # A single-file mount (managed settings, gh-token) changed in place: the running Orca and agents
 # only read it at their next start.
 - name: Restart servers whose mounted files changed
-  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py']) | list | length > 0 and orca_up.stderr is not search('Recreat')
+  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py', 'fleet-guard.py']) | list | length > 0 and orca_up.stderr is not search('Recreat')
   ansible.builtin.command: docker compose restart
   args:
     chdir: /opt/platform/orca

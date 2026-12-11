@@ -957,14 +957,19 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   loopback :9222 (`AGENT_BROWSER_CDP`), taught by the managed skill `browser`
   (`platform/orca/skills`, mounted as `/etc/claude-code/.claude/skills`). `orca` browser commands
   drive Orca's own browser instead, which shows on a paired Orca desktop or runs `--headless`.
-- **Fleet**: root on every node, as from the owner's workstation (his choice, 2026-12-11: no gate).
+- **Fleet**: root on every node, as from the owner's workstation (his choice, 2026-12-11).
   The orca role makes each server's `fleet-key` (`/etc/platform/orca/`, root, group 10100, 0640) and
   `ssh/<server>/fleet.conf` + `fleet-known-hosts` (mounted at `/etc/ssh/ssh_config.d`: `ssh n4`, the
   full name or the address, user opc, host keys pinned; its own node at the bridge gateway); role
   `orca_access` (every node, `--tags orca_access`) adds the key to opc's `authorized_keys`, from the
   Orca node's address and the server's subnet only. The image has ansible-core (the workstation's
   version, through uv) for `site.yml` from `~/work/coding/vps-deploy`; the managed skill `fleet` says
-  how. Whatever reaches Claude Code there (a web page, an issue, a file) can reach the fleet as root.
+  how. Prompt injection: `fleet-guard.py` (a managed hook, no model call) makes a session that read
+  outside content (WebFetch/WebSearch, MCP, the browser, curl/wget, a clone of someone else's
+  repository) ask the owner before each command that reaches the fleet (ssh, scp, rsync, ansible);
+  other sessions never prompt. It reads command text only: a file that tells Claude to write a
+  script that runs ssh gets through (a README step `ssh n7 "sudo …"` ran as root in a clean session,
+  tested 2026-12-11). Auto mode blocked that too but cost a classifier call (about a second) per action.
   Revoke: delete the `orca-fleet@<server>` line in `/home/opc/.ssh/authorized_keys` on every node
   (`ssh <node> sudo sed -i '/ orca-fleet@orca$/d' /home/opc/.ssh/authorized_keys`), or a new key:
   delete `fleet-key*` on the Orca node, then `--tags orca` and `--tags orca_access` everywhere.
@@ -977,9 +982,10 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   Docker's `profiles/seccomp/default.json` when Docker moves a major version).
 - **Claude Code**: `/etc/claude-code/managed-settings.json` (`platform/orca/managed-settings.json`)
   pins CLIProxyAPI as the API, the owner's model mapping, no telemetry or OpenTelemetry export, no
-  auto-update (the image pins the release) and bypassed permission prompts (the container is the
-  boundary). The owner's statusline, effort and model picker are seeded once into the home
-  (`seed/`). Orca installs its own status hooks. The role links each repository's
+  auto-update (the image pins the release), bypassed permission prompts (the container is the
+  boundary; Fleet above for the one gate) and the `fleet-guard` hooks (mounted from
+  `platform/orca/fleet-guard.py`). The owner's statusline, effort and model picker are seeded once
+  into the home (`seed/`). Orca installs its own status hooks. The role links each repository's
   `.agents/skills/<name>` (mc-packs': minecraft-datapack, minecraft-bedrock-addon, youtube-upload)
   into `~/.claude/skills/`, which Claude Code reads (it skips `.agents/`). mc-packs' toolchain
   (`tools/setup.py`, run once in the workspace: JDK, BDS, venvs) is first on the container's `PATH`;
