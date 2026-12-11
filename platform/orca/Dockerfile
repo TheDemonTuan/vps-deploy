@@ -14,6 +14,11 @@ ARG CCSTATUSLINE_VERSION=2.2.34
 # Google sign-in trusts Chrome). Google's repository keeps only the newest version, so a stale pin
 # fails the build: bump it to the one in dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages.
 ARG CHROME_VERSION=159.0.8154.58-1
+# The fleet (platform/README.md "Orca"): ansible-core as on the owner's workstation (it needs Python
+# 3.13, which uv brings), PyYAML for vps-deploy's inventory.py under Debian's Python.
+ARG UV_VERSION=0.13.14
+ARG UV_SHA256=7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595
+ARG ANSIBLE_CORE_VERSION=2.22.0
 # The deb's own dependencies (Electron runs the orca-ide CLI and the browser) come with it; the rest
 # is what the agents work with (git, Python, Node for npm tools, openssl for gh-token) and the screen
 # (entrypoint.sh): TigerVNC's X server, Openbox, noVNC, Chrome, fonts for web pages. agent-browser
@@ -26,12 +31,18 @@ RUN apt-get update \
  && echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main' >/etc/apt/sources.list.d/google-chrome.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends /tmp/orca.deb "google-chrome-stable=${CHROME_VERSION}" \
-    git openssh-client openssl python3 python3-venv nodejs npm jq ripgrep zip unzip xz-utils zstd procps less \
+    git openssh-client openssl python3 python3-venv python3-yaml nodejs npm jq ripgrep zip unzip xz-utils zstd procps less \
     tigervnc-standalone-server openbox novnc fonts-liberation fonts-noto-core fonts-noto-color-emoji \
  && rm -rf /tmp/orca.deb /var/lib/apt/lists/* \
  && curl -fsSL -o /usr/local/bin/claude "https://downloads.claude.ai/claude-code-releases/${CLAUDE_VERSION}/linux-x64/claude" \
  && echo "${CLAUDE_SHA256}  /usr/local/bin/claude" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/claude \
+ && curl -fsSL -o /tmp/uv.tgz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "${UV_SHA256}  /tmp/uv.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/uv.tgz -C /usr/local/bin --strip-components=1 \
+ && rm /tmp/uv.tgz \
+ && UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_INSTALL_DIR=/opt/uv/python \
+    uv tool install --no-cache --python 3.13 "ansible-core==${ANSIBLE_CORE_VERSION}" \
  && npm install -g --no-fund --no-audit "ccstatusline@${CCSTATUSLINE_VERSION}" \
  && npm cache clean --force \
  && useradd -u 10100 -m -d /home/orca -s /bin/bash orca \

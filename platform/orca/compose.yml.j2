@@ -75,6 +75,9 @@ services:
       - ./managed-settings.json:/etc/claude-code/managed-settings.json:ro,z
       # Claude Code's managed skills: every session has them.
       - ./skills:/etc/claude-code/.claude/skills:ro,z
+      # The fleet as opc (fleet.conf.j2; the key is fleet-key in /etc/orca-policy).
+      - ./ssh/{{ s.name }}:/etc/ssh/ssh_config.d:ro,z
+      - ./fleet-guard.py:/usr/local/bin/fleet-guard:ro,z
 {% if s.github | default(false) %}
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}

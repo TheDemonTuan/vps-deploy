@@ -17,5 +17,13 @@
   "permissions": {
     "defaultMode": "bypassPermissions"
   },
-  "skipDangerousModePermissionPrompt": true
+  "skipDangerousModePermissionPrompt": true,
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "/usr/local/bin/fleet-guard"}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "Bash|WebFetch|WebSearch|mcp__.*", "hooks": [{"type": "command", "command": "/usr/local/bin/fleet-guard"}]}
+    ]
+  }
 }

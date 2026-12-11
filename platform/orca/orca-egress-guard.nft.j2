@@ -1,7 +1,8 @@
-# The Orca servers (platform/orca, bridges br-orca*) reach the public internet only: never this
-# host (sshd, Cockpit, the CrowdSec LAPI tunnel), a Hermes agent, another server, a private or
-# link-local network (cloud metadata) or another fleet node. Docker's own firewall zone accepts all
-# of these, and a drop here is final whatever later chains accept. Same rules as hermes-egress-guard.
+# The Orca servers (platform/orca, bridges br-orca*) reach the public internet and every fleet
+# node's sshd (the owner's full access, platform/README.md "Orca") only: never the rest of this host
+# (Cockpit, the CrowdSec LAPI tunnel), a Hermes agent, another server, a private or link-local
+# network (cloud metadata) or another port of a fleet node. Docker's own firewall zone accepts all
+# of these, and a drop here is final whatever later chains accept. Otherwise as hermes-egress-guard.
 # Re-runnable: the first two lines empty the table before it is filled again.
 table inet orca_egress_guard
 delete table inet orca_egress_guard
@@ -12,6 +13,10 @@ table inet orca_egress_guard {
     }
     chain input {
         type filter hook input priority -50; policy accept;
+{% for s in orca_servers %}
+        # This node's sshd, at the server's bridge gateway (its own fleet.conf).
+        iifname "{{ s.bridge }}" ip daddr {{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 1 }} tcp dport 22 accept
+{% endfor %}
         iifname "br-orca*" drop
     }
     chain forward {
@@ -21,6 +26,9 @@ table inet orca_egress_guard {
         iifname . oifname { {{ (orca_servers | map(attribute='bridge') | list + orca_web_networks | map(attribute='bridge') | list) | map('regex_replace', '^(.*)$', '"\\1" . "\\1"') | join(', ') }} } accept
         iifname "br-orca*" meta nfproto ipv6 drop
         iifname "br-orca*" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+{% for s in orca_servers %}
+        iifname "{{ s.bridge }}" ip daddr @fleet tcp dport 22 accept
+{% endfor %}
         iifname "br-orca*" ip daddr @fleet drop
         iifname "br-orca*" tcp dport 25 drop
     }
