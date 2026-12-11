@@ -86,7 +86,8 @@ services:
       - ./gh-token.py:/usr/local/bin/gh-token:ro,z
 {% endif %}
     networks:
-      {{ s.name }}: {gw_priority: 1}
+      # Its third address: the phones' socat (orca-mobile.service.j2) dials it.
+      {{ s.name }}: {gw_priority: 1, ipv4_address: "{{ s.subnet.split('/')[0].rsplit('.', 1)[0] }}.{{ s.subnet.split('/')[0].split('.')[3] | int + 2 }}"}
       {{ s.web.name }}: {}
 {% endfor %}
 volumes:

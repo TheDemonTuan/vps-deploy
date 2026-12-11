@@ -132,6 +132,119 @@
     enabled: true
     state: started
 
+# The owner's phones straight to their server, no Orca Relay (platform/README.md "Orca", Phones):
+# WireGuard wg-<server> (host_vars `wireguard`), firewalld letting the tunnel reach Orca's port
+# only, socat from the tunnel address to the server. Keys and each phone's config stay here.
+- name: WireGuard tools and socat
+  when: orca_wireguard_servers | length > 0
+  ansible.builtin.dnf:
+    name: [wireguard-tools, socat]
+    state: present
+
+- name: WireGuard keys, this node's and each phone's, made once
+  ansible.builtin.shell: |
+    set -eo pipefail
+    umask 077
+    d=/etc/platform/{{ item.name }}-wireguard
+    mkdir -p "$d"
+    for n in server {{ item.wireguard.peers | join(' ') }}; do
+      [ ! -e "$d/$n.key" ] || continue
+      wg genkey | tee "$d/$n.key" | wg pubkey >"$d/$n.pub"
+      echo "made $n"
+    done
+  loop: "{{ orca_wireguard_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_wg_keys
+  changed_when: orca_wg_keys.stdout | length > 0
+
+- name: WireGuard public keys
+  ansible.builtin.shell: cd /etc/platform/{{ item.name }}-wireguard 2>/dev/null || exit 0; for f in *.pub; do echo "${f%.pub} $(cat "$f")"; done
+  loop: "{{ orca_wireguard_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_wg_pubs
+  check_mode: false
+  changed_when: false
+
+- name: WireGuard interface (wg-<server>)
+  ansible.builtin.template:
+    src: "{{ platform_src }}/orca/wg.conf.j2"
+    dest: /etc/wireguard/wg-{{ item.item.name }}.conf
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ orca_wg_pubs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  register: orca_wg_conf
+
+# What the phone imports (the WireGuard app: from file); it only reaches the server's address.
+- name: Each phone's WireGuard config, /etc/platform/<server>-wireguard/<phone>.conf
+  ansible.builtin.shell: |
+    set -e
+    umask 077
+    d=/etc/platform/{{ item.0.name }}-wireguard
+    base={{ item.0.wireguard.subnet.split('/')[0].rsplit('.', 1)[0] }}
+    printf '[Interface]\nPrivateKey = %s\nAddress = %s/32\n\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s/32\n' \
+      "$(cat "$d/{{ item.1 }}.key")" "$base.{{ item.0.wireguard.peers.index(item.1) + 2 }}" "$(cat "$d/server.pub")" \
+      "{{ edge_ip }}:{{ item.0.wireguard.port }}" "$base.1" >"$d/{{ item.1 }}.conf.new"
+    if cmp -s "$d/{{ item.1 }}.conf.new" "$d/{{ item.1 }}.conf"; then rm "$d/{{ item.1 }}.conf.new"; else mv "$d/{{ item.1 }}.conf.new" "$d/{{ item.1 }}.conf"; echo written; fi
+  loop: "{{ orca_wireguard_servers | subelements('wireguard.peers') }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1 }}"
+  register: orca_wg_phones
+  changed_when: orca_wg_phones.stdout | length > 0
+
+- name: Socat from the tunnel address to the server
+  ansible.builtin.template:
+    src: "{{ platform_src }}/orca/orca-mobile.service.j2"
+    dest: /etc/systemd/system/orca-mobile-{{ item.name }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ orca_wireguard_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_mobile_unit
+
+# Zone wg-<server>: its interface reaches Orca's port and nothing else of this node.
+- name: "Firewalld: WireGuard's UDP port open, the tunnel reaching Orca's port only"
+  ansible.builtin.shell: |
+    set -eo pipefail
+    z=wg-{{ item.name }}
+    c=
+    q() { firewall-cmd --permanent "$@" >/dev/null 2>&1; }
+    q --zone=public --query-port={{ item.wireguard.port }}/udp || { firewall-cmd --permanent --zone=public --add-port={{ item.wireguard.port }}/udp >/dev/null; c=1; }
+    firewall-cmd --permanent --get-zones | tr ' ' '\n' | grep -qx "$z" || { firewall-cmd --permanent --new-zone="$z" >/dev/null; c=1; }
+    q --zone="$z" --query-interface="$z" || { firewall-cmd --permanent --zone="$z" --add-interface="$z" >/dev/null; c=1; }
+    q --zone="$z" --query-port=6768/tcp || { firewall-cmd --permanent --zone="$z" --add-port=6768/tcp >/dev/null; c=1; }
+    [ -z "$c" ] || { firewall-cmd --reload >/dev/null; echo changed; }
+  loop: "{{ orca_wireguard_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_wg_firewall
+  changed_when: orca_wg_firewall.stdout | length > 0
+
+- name: WireGuard up, restarted when its peers changed
+  ansible.builtin.systemd_service:
+    name: wg-quick@wg-{{ item.item.item.name }}.service
+    enabled: true
+    state: "{{ 'restarted' if item.changed else 'started' }}"
+  loop: "{{ orca_wg_conf.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+
+- name: Socat up
+  ansible.builtin.systemd_service:
+    name: orca-mobile-{{ item.item.name }}.service
+    enabled: true
+    daemon_reload: "{{ item.changed }}"
+    state: "{{ 'restarted' if item.changed else 'started' }}"
+  loop: "{{ orca_mobile_unit.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 - name: Orca Compose project directories
   ansible.builtin.file:
     path: "{{ item }}"

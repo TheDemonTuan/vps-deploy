@@ -1,0 +1,17 @@
+{% set s = item.item %}
+{% set pub = dict(item.stdout_lines | map('split', ' ')) %}
+{% set base = s.wireguard.subnet.split('/')[0].rsplit('.', 1)[0] %}
+# /etc/wireguard/wg-{{ s.name }}.conf (root 0600; ansible/roles/orca, platform/orca/wg.conf.j2): the
+# owner's phones straight to Orca server {{ s.name }} (platform/README.md "Orca", Phones). The private
+# key stays in /etc/platform/{{ s.name }}-wireguard/.
+[Interface]
+Address = {{ base }}.1/24
+ListenPort = {{ s.wireguard.port }}
+PostUp = wg set %i private-key /etc/platform/{{ s.name }}-wireguard/server.key
+{% for p in s.wireguard.peers %}
+
+[Peer]
+# {{ p }}
+PublicKey = {{ pub[p] | default('') }}
+AllowedIPs = {{ base }}.{{ loop.index + 1 }}/32
+{% endfor %}
