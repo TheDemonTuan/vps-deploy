@@ -82,7 +82,7 @@ cloudflare_workers_ip: "2a06:98c0:3600::103"
 balanced_apps: [mc-hub, mc-hub-api]
 
 # Hermes agents (platform/hermes), in the host_vars of the node that runs them (n3 and n4: the
-# video agents, n4: the owner's agent, coding, daily and minecraft). One Telegram bot each, or one per profile. name:
+# video agents, n6: the owner's agent, one profile). One Telegram bot each, or one per profile. name:
 # container and /etc/platform/<name>/ (policy, secrets); volume: Docker volume hermes_<volume>; bridge (at most 15 characters,
 # br-hermes*) and subnet: its own network; provider/model: default model (providers in
 # platform/hermes/config.yaml.j2); reasoning: its default level for Claude and GPT, written once into

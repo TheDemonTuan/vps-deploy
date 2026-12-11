@@ -1,5 +1,5 @@
 # Hermes Agent (Nous Research): one container per agent, one Telegram bot per agent or profile, each agent with
-# its own state, policy, secrets and network, listed in host_vars `hermes_agents` (n3: video, n4: the owner's coding, daily and minecraft profiles, and video). Rendered by
+# its own state, policy, secrets and network, listed in host_vars `hermes_agents` (n3: video, n4: video, n6: the owner's agent). Rendered by
 # the hermes role to /opt/platform/hermes/compose.yml; from there:   docker compose up -d
 # Each agent is alone in its container (SECURITY.md: the OS is the only boundary): its shell,
 # code, skills and plugins see its own /opt/data and nothing of the host or of the other agents.
