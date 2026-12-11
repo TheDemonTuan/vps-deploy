@@ -562,16 +562,16 @@ Access app "Live Map (full)" (owner email) and shows everything; the Worker also
 the edge-lb workflow ("Change weights, rules or nodes"): a change to `live.mjs` or `live.html`
 uploads edge-lb-live alone; the CrowdSec side with `ansible-playbook site.yml --tags crowdsec`.
 
-## Hermes agents (n3, n4)
+## Hermes agents (n3, n6, n7)
 
-[Hermes Agent](https://hermes-agent.nousresearch.com) v1.0.0, one container per agent and one
+[Hermes Agent](https://hermes-agent.nousresearch.com) v1.0.1, one container per agent and one
 Telegram bot per agent or profile, listed in `hermes_agents` in the `host_vars` of the node that
 runs it (fields: `ansible/group_vars/edge.yml`):
 
 | Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
 |---|---|---|---|---|---|
 | `hermes`, profile `default` (shown as Coding: code, infrastructure, everyday questions, reminders, reports) | n6 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes-video` (video edit/render) | n4 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
+| `hermes-video` (video edit/render) | n7 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
 | `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.5-flash-lite` | `hermes-anhthu` |
 
 `hermes` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
@@ -610,14 +610,13 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `jobs.json`, `scripts/`, skills) into the profile that takes over, archive the rest
   (`/var/lib/hermes/backups/hermes/`, which the nightly backup copies to R2), then `hermes profile
   delete <name>` in the container, its entry and `/etc/platform/hermes/<name>.env` here.
-- Web (`web:` in `hermes_agents`, `hermes` and `hermes-video`): the Webapp (Hermes' Desktop
-  workspace in a browser: chats, sessions, files, models, skills, cron, the Screen) at
-  `https://hermes.thedemontuan.dev` and `https://hermes-video.thedemontuan.dev`.
+- Web (`web:` in `hermes_agents`, only `hermes`: the hub, `hermes_web_hub_host`): the one Webapp
+  (Hermes' Desktop workspace in a browser: chats, sessions, files, models, skills, cron, the
+  Screen) at `https://hermes.thedemontuan.dev`, the video agents' too (Relayed agents below).
   Cloudflare Access app "Hermes Web" (the owner's email one-time PIN, reusable policy "Hermes
-  Web: owner email"), the n4 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
+  Web: owner email"), the n6 tunnel, Traefik (`platform/hermes/traefik-hermes.yml.j2`, rendered to
   `dynamic/hermes.yml`) on the internal network `<agent>-web` that only Traefik and the agent join,
-  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner, the
-  same for both). The
+  then Hermes' own sign-in (`HERMES_DASHBOARD_BASIC_AUTH_*`; the password is with the owner). The
   agent's own network keeps its default route and the egress guard. When a Webapp session waits
   for its user (an approval, a question, sudo, a form), the hook `on_human_input_request`
   (`platform/hermes/notify-telegram.py`, mounted at `/usr/local/bin/notify-telegram`, accepted in
@@ -628,7 +627,38 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Webapp session there). On that bridge only Traefik may open a connection, to the Webapp (port
   9120; `table bridge hermes_web_guard` in the egress guard): the agent cannot reach Traefik's
   metrics or internal entry points.
-- Bot Screen (`desktop: true` in `hermes_agents`, `hermes` and `hermes-video`, which needs `web`): the agent runs the `-desktop`
+- Relayed agents (`web_relay:` in `hermes_agents`, both video agents): no public Webapp of their
+  own (`hermes-video.thedemontuan.dev` went on 2026-12-12). Each is a saved gateway in the hub's
+  Webapp ("Video (n7)", "Anh Thu (n3)"; the hub itself "Coding (n6)", `hermes_web_hub_label`),
+  picked in its gateway switcher, each with its own chats, sessions, files, skills and models:
+  Hermes' multi-connection relay (`/api/relay/<id>/…`) carries the browser's requests and sockets
+  from n6 to the agent, so the browser talks to n6 only. The agent's own Webapp listens on port 9120
+  in its container, at a fixed address on its own network (`web_relay.ip`: the `/28`'s last, which
+  Docker never hands out before its sidecars), without a public URL, so Hermes' sign-in gate lets in
+  only its deployment session token (`HERMES_DASHBOARD_SESSION_TOKEN=file:/etc/hermes-policy/web-session-token`:
+  `/etc/platform/<agent>/web-session-token`, 43 random characters made once by the role on the
+  agent's node, root:10000 0640, never in git), which the hub keeps with the entry and sends as
+  `X-Hermes-Session-Token` (`?token=` on sockets). n6 reaches it over SSH:
+  `hermes-web-<agent>.service` (user `hermes-web`, key `/etc/platform/hermes_web_key`, host keys
+  pinned) forwards `172.31.248.1:<web_relay.port>` (the `br-hermes` gateway: 9121 `hermes-video`,
+  9122 `hermes-anhthu`) to `<ip>:9120` on the agent's node, whose sshd lets that key do nothing
+  else (`/etc/ssh/hermes-web.keys`: `restrict`, `permitopen`, `from=` n6's address;
+  `63-hermes-web.conf`: those forwards only, `ForceCommand /sbin/nologin`). The egress guard lets
+  `hermes` reach only those ports of its gateway on n6, and on the agent's node lets in only the
+  Webapp's replies to sshd. The role writes the entries into the hub's `gateway-connections.json`
+  (`platform/hermes/web-relays.py`, with Hermes' own store code; read on every request, no
+  restart): it adds and updates its own, removes those of an agent no longer relayed and leaves the
+  owner's other saved gateways alone. `telegram: true` (`hermes-video`, the owner's bot): its menu
+  button opens the hub and its Webapp waits are announced with the hub's address; `hermes-anhthu`'s
+  bot links nowhere (the hub is the owner's alone). A new relayed agent: `--tags hermes` on n6 (the
+  key), then on the agent's node (sshd, token), then on n6 again (the forward, the entry; a forward
+  starts only once its node is set up, so that node's sshd never sees an unknown key). A new token:
+  delete the file, `--tags hermes` on the agent's node, `docker restart <agent>` there, then `--tags
+  hermes` on n6. A new forward key: delete `/etc/platform/hermes_web_key*` on n6, then the same
+  three runs. The token opens that agent's Webapp without Access, but only from its own network or
+  through the forward.
+- Bot Screen (`desktop: true` in `hermes_agents`, only `hermes`, which needs `web`; the video agents
+  only render and have none since 2026-12-12): the agent runs the `-desktop`
   image (same release, plus TigerVNC, Xfce and a distro Chromium) and each profile gets its own
   Xfce screen with a headed Chromium (`browser`, `bot_desktop` in `config.yaml.j2`). The screen
   starts on the profile's first browser use and stops after 30 idle minutes; Xvnc listens on a
@@ -677,8 +707,8 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   Then on n1 (the writer) store it with
   `docker exec mc-hub-api-<slot> /app/mc-hub-api admin bot-key <sha256>`, and recreate the agent
   (`--tags hermes`, or `boss hermes-video restart`). `admin bot-key off` revokes it.
-- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n4): it manages every other agent
-  (`hermes_boss_nodes`: n3's `hermes-anhthu`, n4's `hermes-video`) with `boss`
+- Boss (`boss: true`, only `hermes`, on `hermes_boss_host` n6): it manages every other agent
+  (`hermes_boss_nodes`: n3's `hermes-anhthu`, n7's `hermes-video`) with `boss`
   (`platform/hermes/boss.sh`, mounted at `/usr/local/bin/boss`): `list`, `<agent> status`,
   `restart`, `logs [lines]` and `exec '<command>'` (in that agent's container as `hermes`, in
   `/opt/data`: its skills, memory, sessions, cron, files, `hermes -z` tasks). It SSHes as
@@ -757,7 +787,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   files, web search/extract, vision, video analysis, their own skills and memory, todo and clarify
   on Telegram, and nothing more anywhere (`agent.disabled_toolsets`: also in cron, `hermes -z` and
   `boss … exec`; no browser, code sandbox, cron jobs, subagents, connections, image or speech
-  generation, computer use; `hermes-video`, with `desktop`, has its browser, and with `image_gen` makes and edits pictures with
+  generation, computer use; `hermes-video` with `image_gen` makes and edits pictures with
   GPT Image 2.6 Sunburst through `cpa-gpt`). Every command Hermes flags waits for their user (`approvals.mode:
   manual`, no model judges it), and their prompt says to explain and ask before anything outside
   editing files in the workspace and searching the web. `hermes` has all but
@@ -838,7 +868,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   on them. Both `hermes` profiles list every command in Telegram's menu, the everyday ones
   first (`max_commands: 80`: every command, then skills; Telegram refuses 100; written into each profile's own `config.yaml`: the managed scope cannot set
   the menu); the video agents keep Hermes' default. The menu button of `hermes` and `hermes-video`
-  opens its Webapp in
+  opens the Webapp (`https://hermes.thedemontuan.dev`, where `hermes-video` is a saved gateway) in
   Telegram (a Mini App, `setChatMenuButton`; same Access and sign-in) for what has no command: in
   the Telegram apps, not web.telegram.org, whose iframe Access' sign-in page refuses
   (`frame-ancestors 'none'`).
@@ -873,11 +903,12 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   file reaches every profile, last; the role stops otherwise): each profile's is in
   `/etc/platform/<agent>/<profile>.env` (`hermes`: `default.env`; root, group 10000,
   0640), which the role copies into the profile's own `.env`. `hermes` also has `FLEET_ACCESS_ID` and
-  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes` and `hermes-video`
+  `FLEET_ACCESS_SECRET` (service token `hermes-n3-fleet-read`), `hermes`
   the Webapp sign-in (`HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
   `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH`: `hash_password()` of
   `plugins/dashboard_auth/basic` in the image, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`: 32 random
-  bytes, hex), the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
+  bytes, hex; the relayed agents sign in with `web-session-token` instead, Relayed agents above),
+  the video agents `RENDER_URL`, `RENDER_TOKEN` (Modal
   proxy token
   "id.secret"), `RENDER_R2_ENDPOINT`, `RENDER_R2_ACCESS_KEY_ID`, `RENDER_R2_SECRET_ACCESS_KEY` (R2
   token `hermes-render-n3-n4`: bucket `hermes-render`, n3's and n4's IPs), `hermes-video`

@@ -1,0 +1,15 @@
+# /etc/ssh/sshd_config.d/63-hermes-web.conf on {{ edge_id }} (root 0600, ansible/roles/hermes).
+# The Webapp hub's forwards (hermes-web-<agent>.service on {{ hostvars[hermes_web_hub_host].edge_id }}) to this node's
+# relayed agents' Webapps (web_relay): nothing else.
+Match User hermes-web
+    AuthorizedKeysFile /etc/ssh/hermes-web.keys
+    AllowTcpForwarding local
+    PermitOpen{% for a in hermes_agents if a.web_relay is defined %} {{ a.web_relay.ip }}:9120{% endfor %}
+
+    PermitListen none
+    ForceCommand /sbin/nologin
+    AllowAgentForwarding no
+    AllowStreamLocalForwarding no
+    PermitTunnel no
+    PermitTTY no
+    X11Forwarding no

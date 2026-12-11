@@ -263,6 +263,101 @@
       ansible.builtin.shell: restorecon /etc/ssh/hermes-boss.keys /etc/ssh/sshd_config.d/60-hermes-boss.conf && /usr/sbin/sshd -t && systemctl reload sshd
       changed_when: true
 
+# The Webapp hub (hermes_web_hub_host's agent with `web`) lists the other nodes' agents with
+# `web_relay` (platform/README.md "Hermes agents", Web). Its node keeps an SSH forward to each
+# (hermes-web-<agent>.service, user hermes-web, key /etc/platform/hermes_web_key): run this role on
+# the hub's node first, then on the relayed agents' nodes, then on the hub's again (it starts a
+# forward only once the agent's node is set up, so its sshd never sees a key it does not know yet).
+- name: Hub's forward key
+  when: inventory_hostname == hermes_web_hub_host and hermes_web_relays | length > 0
+  block:
+    - name: User hermes-web (runs the forwards)
+      ansible.builtin.user:
+        name: hermes-web
+        system: true
+        create_home: false
+        home: /
+        shell: /sbin/nologin
+
+    - name: Forward key (the relayed agents' nodes let it forward to their Webapp only)
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C hermes-web@{{ edge_id }} -f /etc/platform/hermes_web_key
+      args:
+        creates: /etc/platform/hermes_web_key
+
+    - name: Forward key owner
+      when: not ansible_check_mode  # the key and user exist only after a real run
+      ansible.builtin.file:
+        path: /etc/platform/hermes_web_key
+        owner: hermes-web
+        group: hermes-web
+        mode: "0600"
+
+- name: The hub's forwards to this node's relayed agents
+  when: inventory_hostname != hermes_web_hub_host and hermes_agents | selectattr('web_relay', 'defined') | list | length > 0
+  block:
+    - name: User hermes-web (the hub's forwards log in as it)
+      ansible.builtin.user:
+        name: hermes-web
+        system: true
+        create_home: false
+        home: /
+        shell: /sbin/nologin
+
+    - name: The hub's forward key
+      ansible.builtin.slurp:
+        src: /etc/platform/hermes_web_key.pub
+      delegate_to: "{{ hermes_web_hub_host }}"
+      register: hermes_web_pubkey
+      failed_when: false
+
+    - name: The hub's node needs its forward key first
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that: hermes_web_pubkey.content is defined
+        fail_msg: "run --tags hermes on {{ hermes_web_hub_host }} first (it makes /etc/platform/hermes_web_key), then here"
+
+    - name: It may only forward to this node's relayed Webapps, from the hub's address
+      ansible.builtin.copy:
+        dest: /etc/ssh/hermes-web.keys
+        content: |
+          # ansible/roles/hermes: the Webapp hub's forwards ({{ hermes_web_hub_agent }} on {{ hermes_web_hub_host }}).
+          restrict,port-forwarding,{% for a in hermes_agents if a.web_relay is defined %}permitopen="{{ a.web_relay.ip }}:9120",{% endfor %}from="{{ hostvars[hermes_web_hub_host].edge_ip }}" {{ hermes_web_pubkey.content | default('') | b64decode | trim }}
+        owner: root
+        group: root
+        mode: "0644"
+      register: hermes_web_keys
+
+    - name: "Sshd: hermes-web may only forward to this node's relayed Webapps"
+      ansible.builtin.template:
+        src: "{{ platform_src }}/hermes/63-hermes-web.conf.j2"
+        dest: /etc/ssh/sshd_config.d/63-hermes-web.conf
+        owner: root
+        group: root
+        mode: "0600"
+      register: hermes_web_sshd
+
+    - name: Reload sshd for the forwards
+      when: hermes_web_keys.changed or hermes_web_sshd.changed
+      ansible.builtin.shell: restorecon /etc/ssh/hermes-web.keys /etc/ssh/sshd_config.d/63-hermes-web.conf && /usr/sbin/sshd -t && systemctl reload sshd
+      changed_when: true
+
+# Last of this node's side: the hub starts a forward once the token exists. Made here once, never in
+# git or on the workstation; the hub's node reads it over the pinned SSH session of the play.
+- name: Webapp session token of each relayed agent (made once)
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.password', '/dev/null', length=43, chars=['ascii_letters', 'digits']) }}\n"
+    dest: /etc/platform/{{ item.name }}/web-session-token
+    owner: root
+    group: "10000"
+    mode: "0640"
+    force: false
+  loop: "{{ hermes_agents | selectattr('web_relay', 'defined') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  diff: false
+  ignore_errors: "{{ ansible_check_mode }}"  # no policy directory yet for a new agent in check mode
+
 - name: Look for the bot-api sidecars' Telegram app
   ansible.builtin.stat:
     path: /etc/platform/telegram-bot-api.env
@@ -428,7 +523,7 @@
     mode: "0755"
   register: hermes_render
 
-- name: Telegram notice for the Webapp's waits (web agents)
+- name: Telegram notice for the Webapp's waits (web agents, relayed ones with telegram)
   ansible.builtin.copy:
     src: "{{ platform_src }}/hermes/notify-telegram.py"
     dest: /opt/platform/hermes/notify-telegram.py
@@ -522,7 +617,7 @@
     hermes_recreate: >-
       {{ hermes_locale.changed or hermes_patches.changed
       or (hermes_render.changed and item.agent.render_offload | default(false))
-      or (hermes_notify.changed and item.agent.web is defined)
+      or (hermes_notify.changed and (item.agent.web is defined or (item.agent.web_relay | default({})).telegram | default(false)))
       or (hermes_gh_token.changed and item.agent.github | default(false))
       or (hermes_boss_cmd.changed and item.agent.boss | default(false))
       or (hermes_drive.changed and item.agent.drive is defined)
@@ -623,6 +718,101 @@
     executable: /bin/bash
   register: hermes_up
   changed_when: hermes_up.stderr is search('Creat|Recreat|Start')
+
+# The hub's side of the relayed agents (web_relay; the key and order above): one forward each from
+# <hub gateway>:<port> to the agent's Webapp, then each as a saved gateway in the hub's Webapp.
+- name: No forward for an agent no longer relayed
+  when: inventory_hostname == hermes_web_hub_host
+  ansible.builtin.shell: |
+    set -euo pipefail
+    gone=
+    for f in /etc/systemd/system/hermes-web-*.service; do
+      [ -e "$f" ] || continue
+      name=${f##*/hermes-web-}; name=${name%.service}
+      case " {{ hermes_web_relays | map(attribute='name') | join(' ') }} " in *" $name "*) continue ;; esac
+      systemctl disable --now "hermes-web-$name.service"
+      rm -f "$f"
+      gone=1
+      echo "removed $name"
+    done
+    [ -z "$gone" ] || systemctl daemon-reload
+  args:
+    executable: /bin/bash
+  register: hermes_web_gone
+  changed_when: hermes_web_gone.stdout | length > 0
+
+- name: Hub's forwards to the relayed agents
+  when: inventory_hostname == hermes_web_hub_host and hermes_web_relays | length > 0
+  block:
+    - name: Each relayed agent's session token, once its node is set up
+      ansible.builtin.slurp:
+        src: /etc/platform/{{ item.name }}/web-session-token
+      delegate_to: "{{ item.node }}"
+      loop: "{{ hermes_web_relays }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: hermes_web_tokens
+      failed_when: false
+      no_log: true
+
+    - name: Forward units (one per relayed agent)
+      ansible.builtin.template:
+        src: "{{ platform_src }}/hermes/hermes-web-relay.service.j2"
+        dest: /etc/systemd/system/hermes-web-{{ hermes_web_relay.name }}.service
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ hermes_web_relays }}"
+      loop_control:
+        loop_var: hermes_web_relay
+        label: "{{ hermes_web_relay.name }}"
+      register: hermes_web_units
+
+    - name: Forwards running, at boot too, for the agents whose node is set up
+      ansible.builtin.systemd_service:
+        name: hermes-web-{{ item.hermes_web_relay.name }}.service
+        enabled: true
+        state: "{{ 'restarted' if item.changed else 'started' }}"
+        daemon_reload: "{{ item.changed }}"
+      when: item.hermes_web_relay.name in hermes_web_ready
+      loop: "{{ hermes_web_units.results }}"
+      loop_control:
+        label: hermes-web-{{ item.hermes_web_relay.name }}.service
+      vars:
+        hermes_web_ready: "{{ hermes_web_tokens.results | selectattr('content', 'defined') | map(attribute='item.name') | list }}"
+      ignore_errors: "{{ ansible_check_mode }}"  # the unit files are not written in check mode
+
+    - name: Every forward listens here (its SSH session is up)
+      when: not ansible_check_mode
+      ansible.builtin.wait_for:
+        host: "{{ hermes_web_hub_gateway }}"
+        port: "{{ item.item.port }}"
+        timeout: 60
+      loop: "{{ hermes_web_tokens.results | selectattr('content', 'defined') }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+# Hermes' own store of saved gateways (gateway-connections.json in the hub agent's home), written by
+# platform/hermes/web-relays.py with Hermes' own code; the Webapp reads it on every request. The hub
+# names itself hermes_web_hub_label there (while it keeps Hermes' "This device").
+- name: The relayed agents in the hub's Webapp
+  when: inventory_hostname == hermes_web_hub_host and hermes_web_hub_agent in (hermes_live_agents | map(attribute='name'))
+  vars:
+    hermes_web_ready: >-
+      {%- set ready = [] -%}
+      {%- for r in hermes_web_tokens.results | default([]) if r.content is defined -%}
+      {%- set _ = ready.append({'id': r.item.name, 'label': r.item.label, 'url': 'http://' ~ hermes_web_hub_gateway ~ ':' ~ r.item.port, 'token': r.content | b64decode | trim}) -%}
+      {%- endfor -%}
+      {{ ready }}
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, hermes, -w, /opt/hermes, "{{ hermes_web_hub_agent }}", /opt/hermes/.venv/bin/python, -c,
+           "{{ lookup('ansible.builtin.file', platform_src ~ '/hermes/web-relays.py') }}"]
+    stdin: "{{ {'check': ansible_check_mode, 'local_label': hermes_web_hub_label, 'prefix': 'http://' ~ hermes_web_hub_gateway ~ ':', 'relays': hermes_web_ready} | to_json }}"
+  register: hermes_web_sync
+  check_mode: false  # with check, it only says what it would change
+  changed_when: "'changed' in hermes_web_sync.stdout"
+  failed_when: hermes_web_sync.rc != 0 and 'No such container' not in hermes_web_sync.stderr
+  no_log: true
 
 # Profiles other than default (host_vars `profiles`): one gateway serves them all (Hermes multiplexes
 # them); a new one is created in the running agent, with Hermes' bundled skills.
@@ -725,11 +915,12 @@
   changed_when: "'set' in hermes_menu.stdout"
 
 # The chat's menu button opens the Webapp inside Telegram (a Mini App: the same sign-in), for what has
-# no command there (cron, config, files, logs, plugins); commands still list on "/".
-- name: Telegram menu button opens the Webapp (web agents)
+# no command there (cron, config, files, logs, plugins); commands still list on "/". A relayed agent's
+# with telegram (the owner's) opens the hub's, where it is one of the saved gateways.
+- name: Telegram menu button opens the Webapp (web agents, relayed ones with telegram)
   ansible.builtin.shell: |
     set -euo pipefail
-    url=https://{{ item.name }}.thedemontuan.dev/
+    url={{ ('https://' ~ item.name ~ '.thedemontuan.dev') if item.web is defined else hermes_web_hub_url }}/
     token=$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' /etc/platform/{{ item.name }}/{{ 'default.env' if item.profiles is defined else '.env' }})
     {% if item.bot_api | default(false) %}
     # Through its local telegram-bot-api: a cloud API call would log the bot back in there.
@@ -743,7 +934,9 @@
     echo set
   args:
     executable: /bin/bash
-  loop: "{{ hermes_live_agents | selectattr('web', 'defined') | list }}"
+  loop: >-
+    {{ hermes_live_agents | selectattr('web', 'defined') | list
+    + hermes_live_agents | selectattr('web_relay', 'defined') | selectattr('web_relay.telegram', 'defined') | selectattr('web_relay.telegram') | list }}
   loop_control:
     label: "{{ item.name }}"
   register: hermes_menu_button
