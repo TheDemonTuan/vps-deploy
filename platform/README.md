@@ -571,10 +571,10 @@ runs it (fields: `ansible/group_vars/edge.yml`):
 | Agent | Node | Bot | Who may chat | Default model | CLIProxyAPI key |
 |---|---|---|---|---|---|
 | `hermes`, profile `default` (shown as Coding: code, infrastructure, everyday questions, reminders, reports) | n6 | `@tdt_hermes_n3_bot` | the owner | `claude-opus-5-5`, reasoning `high` | `hermes` |
-| `hermes-video` (video edit/render) | n7 | `@tdt_hermes_video_bot` | the owner | `gemini-3.5-flash-lite` | `hermes-video` |
-| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gemini-3.5-flash-lite` | `hermes-anhthu` |
+| `hermes-video` (video edit/render) | n7 | `@tdt_hermes_video_bot` | the owner | `gpt-6.2-sol`, reasoning `high` | `hermes-video` |
+| `hermes-anhthu` (video, her skills) | n3 | `@tdt_hermes_anhthu_bot` | Anh Thu and the owner | `gpt-6.2-sol`, reasoning `high` | `hermes-anhthu` |
 
-`hermes` and `hermes-video` fall back to `gpt-6.2-sol`, then (when it is not the default) `gemini-3.5-flash-lite`;
+`hermes` and `hermes-video` fall back to `gpt-6.2-sol`, then `gemini-3.5-flash-lite` (each when it is not the default);
 `hermes-anhthu` has no fallback (`fallback: false`). Side tasks use Gemini Flash-Lite (Gemini 3.8
 Flash left Antigravity on 2026-11-30). `/model` lists
 the pinned models only: Claude (opus 5-5, fable 5-2, sonnet and haiku 5-5), GPT (Codex) and
@@ -584,8 +584,8 @@ Gemini Flash-Lite, all through the shared CLIProxyAPI host (`hermes_cpa_api`, `c
 Antigravity answers with a false `429 RESOURCE_EXHAUSTED` ("CLIProxyAPI" below). `/reasoning`
 picks the level for the chat, `/reasoning <level> --global` for the agent (CLIProxyAPI applies
 `output_config.effort`, `reasoning.effort` and `reasoning_effort`); `reasoning: high` in host_vars
-writes the coding profile's default once into its own `config.yaml` (a managed value would win over
-`--global`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
+writes an agent's or profile's default once into its own `config.yaml` (a managed value would win over
+`--global`; Coding and both video agents: `high`), the others keep Hermes' `medium`; a profile's `model` is written the same way, once
 (the managed scope pins no model for an agent with profiles). Gemini Flash-Lite runs at `high`
 (`agent.reasoning_overrides`) unless a chat picks another. A bot ignores everyone not
 in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
@@ -676,9 +676,13 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `hermes` shows each tool call of a turn (command, file, search; 200-character preview) as a line
   of one message, deleted once the reply lands (`display.platforms.telegram`), and its busy and
   "still working" notices name the current step and the call count. The video agents show no tool
-  lines (`tool_progress: off`): their prompt has them say in plain words what they are doing, their
-  progress (parts done, render percentage, time left) and what came out, and the "still working"
-  notice gives the minutes. Telegram's own defaults show
+  lines, reasoning or live drafts (`tool_progress: off`, `show_reasoning: false`, `streaming:
+  false`): their prompt keeps them silent between tool calls except a short plain-words report now
+  and then on long work (at the start, about every 10 to 15 minutes or after a big part: what they
+  are doing, what is done, what they need), a question when they need the user, and the result. Their
+  "still working" notice (every 3 minutes, one message edited in place) is one of their own
+  Vietnamese phrases (`long_running_notifications: generic`, `status_phrases`), never a tool name.
+  Telegram's own defaults show
   nothing but "typing". Files go to a chat only from the workspaces (`/opt/data/workspace` and each
   profile's `/opt/data/profiles/<profile>/workspace`), Hermes' cache or
   files written in the last 10 minutes (`gateway.strict`). A file, photo, video or link sent without
@@ -893,7 +897,10 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   `docker restart` or a reboot still cuts off running work. The agent running the deploy itself
   (`ops ansible` from the boss) is neither drained nor recreated mid-run: its turn waits for the
   run. The role ends with `drain.sh later`, a systemd unit (`hermes-drain-<agent>`, in the journal)
-  that does it once the run has returned and that turn has ended.
+  that does it once the run has returned and that turn has ended. A run that changes only what
+  Hermes reads on each turn (model, reasoning level, system prompt, display settings) can skip every
+  restart with `-e hermes_live=true`: each agent takes the change at its next turn, a running turn
+  finishing on the old settings.
 - Secrets: `/etc/platform/<agent>/.env`, written by hand before `ansible/` runs (it stops
   otherwise). The file is owned by root, group 10000, mode 0640, and the managed scope loads it.
   Contents: `TELEGRAM_BOT_TOKEN`, `HERMES_PROVIDER_CPA_API_KEY` (a client key of its own in

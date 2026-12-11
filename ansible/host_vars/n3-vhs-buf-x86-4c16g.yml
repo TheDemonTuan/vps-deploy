@@ -1,11 +1,11 @@
 # Hermes agents (fields: group_vars/edge.yml): Anh Thu's video agent (the owner's is on n7), x86
 # with 16 GB; heavy renders go to Modal (`render`).
 hermes_agents:
-  # Anh Thu's video agent (her skills, her own keys), @tdt_hermes_anhthu_bot. Gemini Flash-Lite by
-  # default; she switches to another model by hand (/model), all through CLIProxyAPI on this node.
+  # Anh Thu's video agent (her skills, her own keys), @tdt_hermes_anhthu_bot. GPT 6.2 Sol at high by
+  # default (since 2026-12-12); she switches to another model by hand (/model), all through CLIProxyAPI.
   # Drive: the owner's "Hermes/hermes-anhthu". web_relay: the owner reaches its Webapp through the
   # hub's (https://hermes.thedemontuan.dev, its own entry there); her bot links nowhere (the hub is
   # the owner's only).
-  - {name: hermes-anhthu, volume: anhthu, bridge: br-hermes-at, subnet: 172.31.248.32/28, provider: cpa-gemini, model: gemini-3.5-flash-lite, fallback: false, bot_api: true, bare: true, render_offload: true, drive: 1yBBNf8GpexXkOHPaN3vIfII58e2caTic, web_relay: {ip: 172.31.248.46, port: 9122, label: Anh Thu (n3)}}
+  - {name: hermes-anhthu, volume: anhthu, bridge: br-hermes-at, subnet: 172.31.248.32/28, provider: cpa-gpt, model: gpt-6.2-sol, reasoning: high, fallback: false, bot_api: true, bare: true, render_offload: true, drive: 1yBBNf8GpexXkOHPaN3vIfII58e2caTic, web_relay: {ip: 172.31.248.46, port: 9122, label: Anh Thu (n3)}}
 # CLIProxyAPI (group_vars/edge.yml): the client API near the bots (the accounts are in Home on n1).
 cliproxyapi: true
