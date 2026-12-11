@@ -247,3 +247,16 @@
   delay: 5
   until: orca_projects.rc == 0
   changed_when: orca_projects.stdout | length > 0
+
+# vps-deploy's inventory.py runs under the first python3 on PATH, mc-packs' venv when it exists
+# (compose.yml.j2): PyYAML there too, so ansible works from the coding workspace.
+- name: PyYAML in mc-packs' venv
+  when: not ansible_check_mode
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ item.name }}", sh, -c, "v=$HOME/.cache/tdt-venv/bin; [ ! -x $v/python ] || $v/python -c 'import yaml' 2>/dev/null || { $v/pip install -q pyyaml && echo installed; }"]
+    expand_argument_vars: false
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_pyyaml
+  changed_when: orca_pyyaml.stdout | length > 0
