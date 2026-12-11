@@ -159,7 +159,7 @@ locals {
       priority = 42
     }
 
-    # tuannguyenviet.site (18 records)
+    # tuannguyenviet.site (16 records)
     "tnv_cname_apex" = {
       zone_id  = var.zones["tuannguyenviet.site"]
       id       = "a3ca8bc4334cb2ce17d7c91e080219a3"
@@ -213,29 +213,6 @@ locals {
       proxied  = true
       ttl      = 1
       comment  = null
-      priority = null
-    }
-    # CodeShare (apps/codeshare-web, apps/codeshare-api): n1's tunnel. Made here, so no id to import.
-    "tnv_cname_code" = {
-      zone_id  = var.zones["tuannguyenviet.site"]
-      id       = null
-      name     = "code.tuannguyenviet.site"
-      type     = "CNAME"
-      content  = "09575df7-5465-4201-94c0-130e16472dce.cfargotunnel.com"
-      proxied  = true
-      ttl      = 1
-      comment  = "codeshare-web staging"
-      priority = null
-    }
-    "tnv_cname_code_api" = {
-      zone_id  = var.zones["tuannguyenviet.site"]
-      id       = null
-      name     = "code-api.tuannguyenviet.site"
-      type     = "CNAME"
-      content  = "09575df7-5465-4201-94c0-130e16472dce.cfargotunnel.com"
-      proxied  = true
-      ttl      = 1
-      comment  = "codeshare-api deploy probes"
       priority = null
     }
     "tnv_cname_transactions" = {

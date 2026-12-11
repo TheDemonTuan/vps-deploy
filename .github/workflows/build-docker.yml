@@ -153,7 +153,7 @@ jobs:
           file: ${{ needs.plan.outputs.dockerfile }}
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ needs.plan.outputs.image }},push-by-digest=true,name-canonical=true,push=true
-          # Per app: one caller repository may build several apps in one run (registry codeshare-*).
+          # Per app: one caller repository may build several apps in one run.
           cache-from: type=gha,scope=${{ inputs.app }}-${{ matrix.arch }}
           cache-to: type=gha,mode=min,scope=${{ inputs.app }}-${{ matrix.arch }},ignore-error=true
           provenance: false

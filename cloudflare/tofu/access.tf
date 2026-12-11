@@ -236,32 +236,3 @@ import {
   to = cloudflare_zero_trust_access_application.bank_event_gateway
   id = "accounts/${var.account_id}/ea767285-4995-4562-a9ca-2382ad77ef10"
 }
-
-# CodeShare's admin (apps/codeshare-web /admin, its /admin/api/ proxy): the owner only, before the
-# app's own password. The rest of the site is public (NOINDEX until its own domain is live).
-# Reusable policy "Hermes Web: owner email".
-resource "cloudflare_zero_trust_access_application" "codeshare_admin" {
-  account_id                 = var.account_id
-  name                       = "CodeShare Admin"
-  domain                     = "code.tuannguyenviet.site/admin"
-  type                       = "self_hosted"
-  app_launcher_visible       = true
-  allowed_idps               = ["dc16ea82-1aa4-438a-8778-964be748df75"]
-  session_duration           = "24h"
-  enable_binding_cookie      = false
-  http_only_cookie_attribute = true
-  same_site_cookie_attribute = "lax"
-  options_preflight_bypass   = false
-  auto_redirect_to_identity  = true
-
-  destinations = [
-    { type = "public", uri = "code.tuannguyenviet.site/admin" },
-  ]
-
-  policies = [
-    {
-      id         = "edab5aff-3811-454f-a171-6d1f7c35ce88"
-      precedence = 1
-    }
-  ]
-}

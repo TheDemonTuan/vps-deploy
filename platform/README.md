@@ -1175,28 +1175,6 @@ tag is rendered from `platform/postgres/Dockerfile`, whose versions Renovate pro
   `/var/lib/platform-etcd`. A rebuilt node rejoins as standby by itself (Patroni clones the
   leader with `pg_basebackup`, `pg_rewind` for an old leader).
 
-## CodeShare (n1)
-
-A giftcode site apart from MC Hub (its own repository `TheDemonTuan/codeshare`, domain, database
-and secrets): `codeshare-web` (Astro SSR) and `codeshare-api` (Rust), two unbalanced apps enrolled
-by the installer on n1 (`codeshare: true` in its `host_vars`). Public on
-`code.tuannguyenviet.site` with `NOINDEX` until its own domain is live; `/admin` sits behind Access
-app "CodeShare Admin" (`cloudflare/tofu/access.tf`), then the app's own password.
-
-- **Calls**: the site's SSR reaches the API at `http://edge-traefik:8082/codeshare` (router
-  `codeshare-api-internal`, `internal-only` allows `edge-codeshare-web`'s 172.31.244.0/28) with
-  `INTERNAL_KEY`. The API host `code-api.tuannguyenviet.site` answers `/healthz` only.
-- **Database**: PostgreSQL 17 in container `codeshare-db` (`platform/codeshare-db`, role
-  `codeshare_db`), on the internal network `codeshare-db` that only the API joins; data in
-  `/var/lib/codeshare-db`. The password is made once in `/etc/platform/codeshare-db/db.env`
-  (root 0600); the API's `runtime.env` holds
-  `DATABASE_URL=postgres://codeshare:<password>@codeshare-db:5432/codeshare` with `INTERNAL_KEY`
-  (also the site's), `SECRET_KEY` and `ADMIN_PASSWORD`. The API migrates at start (additive only).
-- **Backups**: `codeshare-db-backup.timer` (hourly) dumps the database once a UTC day
-  (`pg_dump -Fc`) to `/var/lib/codeshare-db-backups/codeshare-<day>.dump` and to OCI Object
-  Storage (`codeshare-<day>.dump`), 14 days each. Restore: `docker exec -i codeshare-db
-  pg_restore -U codeshare -d codeshare --clean --if-exists < <file>`.
-
 ## Publish content (mc-hub `import`)
 
 From the operator's machine, with ssh aliases named like the host ids (`n1-oci-sin1-arm-4c24g`):
