@@ -589,7 +589,8 @@ test('cacheable reads are served from the edge for ttl_seconds, stale when every
   assert.equal(await stale.text(), 'v1');
 
   // The admin's purge: after its fanout the lease's version moves and the old copy is not used.
-  replies = { n1: publicJson('v2'), n2: publicJson('v2') };
+  const updated = (req) => req.method === 'POST' ? new Response(null, { status: 204 }) : publicJson('v2')();
+  replies = { n1: updated, n2: updated };
   _test.downUntil.clear();
   config.rules['mc-hub'].fanout[0].delay_seconds = 0;
   try {
@@ -709,6 +710,28 @@ test('the cron checks every node of each leased site and alerts after two failur
   assert.ok(logs.some((l) => l.event === 'check' && l.voter === 'cron' && l.node === 'n2' && l.detail === 'HTTP 502'));
 });
 
+test('failed invalidation retries only the replica and excludes its stale pages until the next full purge', async () => {
+  const rule = config.rules['mc-hub'].fanout[0];
+  const delay = rule.delay_seconds;
+  const purge = async () => {
+    assert.equal((await call('/admin/revalidate', { method: 'POST' })).status, 204);
+    await settle();
+  };
+  const fresh = (r) => r.method === 'POST' ? new Response(null, { status: 204 }) : publicJson('fresh')();
+  rule.delay_seconds = 0;
+  try {
+    replies = { n1: fresh, n2: (r) => r.method === 'POST' ? 503 : publicJson('old')() };
+    await purge();
+    assert.deepEqual(calls.map((c) => c.node), ['n1', 'n2', 'n2']);
+    assert.ok(logs.some((l) => l.event === 'purge-incomplete'));
+    assert.equal(await (await call('/explore/', {}, clientOn('n2'))).text(), 'fresh');
+    replies.n2 = fresh;
+    await purge();
+    await call('/explore/', {}, clientOn('n2'));
+    assert.equal(calls.at(-1).node, 'n2');
+  } finally { rule.delay_seconds = delay; }
+});
+
 test('the edge cache key keeps only the query parameters the path reads; the node still gets the full query', async () => {
   replies = { n1: publicJson('v1'), n2: publicJson('v1') };
   await call('/api/posts?limit=1&utm=a');
@@ -719,6 +742,24 @@ test('the edge cache key keeps only the query parameters the path reads; the nod
   assert.equal(calls.length, 0);
   assert.equal((await call('/api/posts?limit=2&utm=c')).headers.get('x-edge-cache'), null);
   assert.equal(new URL(calls[0].url).search, '?limit=2&utm=c');
+});
+
+test('edge keys separate filtered pages and translated posts, but not tracking parameters', async () => {
+  const page = (req) => publicJson(new URL(req.url).search)();
+  replies = { n1: page, n2: page };
+  for (const [path, a, b] of [
+    ['/explore/', 'edition=java', 'edition=bedrock'], ['/vi/explore/', 'type=mod', 'v=1.21'],
+    ['/pt-BR/community/', 'c=help&sort=top', 'project=demo&page=2'],
+    ['/community/showcase/', 'page=1', 'page=2'], ['/api/posts/demo', 'locale=vi', 'locale=en'],
+  ]) {
+    for (const query of [a, b]) {
+      assert.equal(await (await call(`${path}?${query}`)).text(), `?${query}`);
+      await settle();
+    }
+    const hit = await call(`${path}?${a}&utm_source=test`);
+    assert.equal(hit.headers.get('x-edge-cache'), 'HIT');
+    assert.equal(await hit.text(), `?${a}`);
+  }
 });
 
 test('an overloaded node (X-Overloaded) hands the read to the next one without being marked down', async () => {
@@ -1031,6 +1072,25 @@ test('only a second durable copy is acknowledged and force cannot elect below th
   assert.equal(next.status, 200);
   assert.equal((await next.json()).writer, 'n2');
   assert.equal((await leaseCall('n1', { op: 'confirm', ...floor }, key)).status, 409);
+});
+
+test('a current follower confirms without waiting for the other regions; stale answers do not count', async () => {
+  const key = createHash('sha256').update('quorum:node-key').digest('hex');
+  const floor = { epoch: 0, txid: '0000000000000042' };
+  const sites = Object.values(config.sites).filter((s) => s.lease === 'mc-hub-api');
+  for (const site of sites) site.nodes.push('n3', 'n4');
+  try {
+    replies.n2 = 'hang';
+    replies.n3 = () => new Response(null, { status: 204, headers: { 'X-Follower-Epoch': '1', 'X-Follower-Txid': floor.txid } });
+    let n = 0;
+    replies.n4 = () => new Response(null, { status: 204, headers: { 'X-Follower-Epoch': '0', 'X-Follower-Txid': ++n === 1 ? '0000000000000001' : floor.txid } });
+    assert.equal((await leaseCall('n1', { op: 'confirm', ...floor }, key)).status, 204);
+    assert.equal(n, 2);
+    assert.ok(calls.filter((c) => c.node === 'n2').every((c) => c.signal.aborted));
+    assert.deepEqual((await beat('n1')).floor, floor);
+  } finally {
+    for (const site of sites) site.nodes.splice(-2);
+  }
 });
 
 test('a writer without a durable follower cannot confirm', async () => {
