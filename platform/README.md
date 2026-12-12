@@ -1054,6 +1054,15 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   client key of its own (display name `orca`, Home's `access/api-keys`); deleting it cuts the server
   off. With `github: true`, `github-app.pem` next to it (a copy of Hermes', root, group 10100,
   0640): git over HTTPS as tdt-hermes[bot] (`gh-token`), so work goes to branches and pull requests.
+  Claude Code there acts as its own App instead, `tdt-orca` (App ID 6184418, the owner's, private,
+  installation 192099815 on the same 9 repos; contents, issues, pull requests and workflows
+  read/write, Actions, checks and statuses read, no administration): `~/.local/bin/gh-token`
+  (ahead on PATH) runs this `gh-token` with its key `~/.config/orca-github/app.pem` and its own
+  cache, and `~/.claude/settings.json` `env` names it as the committer. Both sit in the volume, so
+  they outlive `--tags orca`. Every ruleset bypasses it by pull request like tdt-hermes, and so does
+  "Cloudflare changes: owner approves": the owner asked (2026-12-12) that Orca merge its own
+  vps-deploy changes, Cloudflare included, while Hermes still waits for his review. Lost or leaked
+  key: generate a new one on the App's page and delete the old.
   `machine-id` (made once by the role; the image links `/etc/machine-id` to it) keys whatever Orca
   seals (an Orca Cloud sign-in, were there one): a new one drops it.
 - **Changes**: `--tags orca` builds the image when a build file changed (the tag is their hash) and
