@@ -290,7 +290,7 @@ if [ "$role" = primary ]; then
     rm -f "$volume/backups/.$backup"
     if [ -n "$app" ] && timeout 30 docker exec "$app" /app/mc-hub-api backup "/data/backups/.$backup" >/dev/null &&
       mv "$volume/backups/.$backup" "$volume/backups/$backup"; then
-      find "$volume/backups" -maxdepth 1 -name 'daily-*.db' -mtime +14 -delete
+      find "$volume/backups" -maxdepth 1 -type f \( -name 'daily-*.db' -o -name 'pre-release-*.db' \) -mtime +14 -delete
       report "daily backup" ok "$backup"
     else
       rm -f "$volume/backups/.$backup"

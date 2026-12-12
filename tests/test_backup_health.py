@@ -53,6 +53,20 @@ curl() {
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('{"op":"confirm","epoch":8,"txid":"000000000000002a"}', (self.root / 'attempt').read_text())
 
+    def test_retention_only_expires_old_automatic_snapshots(self):
+        backups = self.root / 'backups'
+        backups.mkdir()
+        for name in ('daily-old.db', 'pre-release-old.db', 'manual.db', 'pre-release-new.db'):
+            path = backups / name
+            path.touch()
+            if 'new' not in name:
+                os.utime(path, (1, 1))
+        cleanup = next(line for line in (PLATFORM / 'peer/peer.sh').read_text().splitlines()
+                       if 'find "$volume/backups"' in line)
+        result = self.shell(cleanup, volume='.')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in backups.iterdir()), ['manual.db', 'pre-release-new.db'])
+
     def test_snapshot_failure_stops_increments_but_not_daily_copy(self):
         mirror = yaml.safe_load((PLATFORM / 'litestream/compose.yml').read_text())['services']['mirror']
         for level in ('0', '9'):

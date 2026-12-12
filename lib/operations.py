@@ -94,7 +94,8 @@ def state_phase(state, phase, **kwargs):
 
 
 def entry(slot, image, req):
-    return {'slot': slot, 'image': image, 'platform_ref': req['platform_ref'], 'manifest_sha256': req['manifest_sha256']}
+    return {'slot': slot, 'image': image, 'platform_ref': req['platform_ref'], 'manifest_sha256': req['manifest_sha256'],
+            'request_id': req['request_id'], 'source_sha': req['source_sha']}
 
 
 def matching(state, profile, expected=None):
@@ -127,10 +128,37 @@ def finish(state, state_dir, target_entry, gen):
     save(state_dir / 'state.json', state)
 
 
+def backup_writer(profile, active, request_id):
+    """Fail before starting a migrating image if the registered writer no longer holds the lease."""
+    if profile['app'] != 'mc-hub-api' or profile.get('fixture_ci'):
+        return
+    host = profile['host_registration']
+    primary = host['host'] == profile['registration']['host']
+    with trusted_path(Path('/var/lib/platform-peer/lease')).open('rb') as lease:
+        current = json.load(lease)
+        age = time.time() - os.fstat(lease.fileno()).st_mtime
+    epoch = current.get('epoch')
+    require(0 <= age < 120 and type(epoch) is int and epoch > 0 and
+            current.get('writer') and (current['writer'] == host['edge']['id']) == primary, 'WRITER_MISMATCH')
+    app = 'mc-hub-api-' + active['slot']
+    if not primary:
+        # A single-host deploy must not migrate a replica that has become the writer.
+        docker('exec', app, 'sh', '-ec', 'test "$(cat /data/role)" = replica; test "$(cat /data/follower-epoch)" = "$1"',
+               'replica', str(epoch))
+        return
+    docker('exec', app, 'sh', '-ec',
+           'test "$(cat /data/role)" = primary; test "$(cat /data/writer-epoch)" = "$2"; test -s /data/mc-hub.db; '
+           '/app/mc-hub-api backup "/data/backups/.$1"; test -s "/data/backups/.$1"; '
+           'mv "/data/backups/.$1" "/data/backups/$1"', 'backup', 'pre-release-' + request_id + '.db', str(epoch), timeout=60)
+
+
 def transaction(req, state, state_dir, cfg, release, profile, locks):
     old = state['active']
     require(old and state['operation'] is None, 'RECOVERY_REQUIRED')
     previous = state['previous']
+    # The automatic fleet rollback belongs to the exact deploy, not a later operator's release.
+    if req['op'] == 'rollback' and req['request_id'].startswith('gh-') and req['request_id'].endswith('-rollback'):
+        require(old.get('request_id') == req['request_id'].removesuffix('-rollback'), 'ROLLBACK_CONFLICT')
     require(req['op'] == 'deploy' or previous and previous['slot'] != old['slot'], 'PREVIOUS_INVALID')
     target = ('green' if old['slot'] == 'blue' else 'blue') if req['op'] == 'deploy' else previous['slot']
     ref = req['image'] if req['op'] == 'deploy' else previous['image']
@@ -161,6 +189,7 @@ def transaction(req, state, state_dir, cfg, release, profile, locks):
         command('/usr/bin/bash', str(Path(__file__).with_name('bluegreen.sh')), 'rollback', target, env=environment(profile, None, ref), timeout=70)
     else:
         pull(release, profile, cfg, ref, target)
+        backup_writer(profile, old, req['request_id'])
         command('/usr/bin/bash', str(Path(__file__).with_name('bluegreen.sh')), 'candidate', str(release), str(cfg), target, env=environment(profile, cfg, ref), timeout=80)
     wait_health(profile, target, ref)
     state_phase(state, 'candidate_ready')
@@ -187,6 +216,7 @@ def transaction(req, state, state_dir, cfg, release, profile, locks):
                 trust['VPS_DEPLOY_FIXTURE_FAULT'] = profile['fault_file']
         result = subprocess.run(['/usr/bin/bash', str(Path(__file__).with_name('traefik.sh')), 'cutover', profile['api_host'], str(route_path), str(snapshot), str(candidate), old_hash, new_hash, old['slot'], old_gen, target, generation, str(Path(__file__).with_name('route.py')), profile['registration']['manifest']['health']['path'], profile['registration']['route']['generation_header'], str(profile['registration']['manifest']['route']['timeout_seconds'])], env=trust, cwd='/', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=80)
         if result.returncode == 10:
+            state['draining'] = target  # the old route was proved, but the candidate is still running
             state['operation'] = None
             state['revision'] += 1
             save(state_dir / 'state.json', state)
@@ -256,6 +286,16 @@ def reconcile(req, state, state_dir, cfg, release, profile, locks):
         else:
             recovered(state, state_dir, 'ROUTE_DIVERGED')
         health(profile, old['slot'], old['image'])
+        if intent['phase'] != 'prepared':
+            state['draining'] = intent['target']
+        else:
+            # The pull may have failed before the candidate was ever started.
+            try:
+                container(profile['app'] + '-' + intent['target'], intent['image'], running=True)
+            except Failure:
+                pass
+            else:
+                state['draining'] = intent['target']
         state['operation'] = None
         state['revision'] += 1
         save(state_dir / 'state.json', state)
@@ -265,6 +305,7 @@ def cleanup(state, state_dir, profile):
     slot = state.get('draining')
     if not slot or state['operation']:
         return
+    require(slot in ('blue', 'green') and slot != state['active']['slot'], 'DRAIN_UNSAFE')
     matching(state, profile)
     try:
         health(profile, slot, idle=True)
