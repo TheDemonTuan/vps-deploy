@@ -199,6 +199,13 @@ resource "cloudflare_zero_trust_access_application" "mc_hub_admin" {
     {
       id         = "ecd28264-68f7-463d-adf8-dff959d6ff88"
       precedence = 1
+    },
+    # Reusable policy "MC Hub Admin: mchub agent (Orca)": Service Auth for the service token
+    # mchub-agent-orca, used by the Orca server's mchub MCP server (mc-packs tools/mchub_mcp.py)
+    # beside mc-hub-api's agent key, which still decides what it may do.
+    {
+      id         = "72c8996c-c7b4-4728-b5a0-c8c4c0659ea2"
+      precedence = 2
     }
   ]
 }
