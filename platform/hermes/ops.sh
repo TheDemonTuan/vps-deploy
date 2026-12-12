@@ -1,5 +1,5 @@
 #!/bin/sh
-# ops: the boss agent's (and Orca's) hand on every node (mounted at /usr/local/bin/ops).
+# ops: the boss agent's hand on every node (mounted at /usr/local/bin/ops).
 #   ops nodes                                  the nodes and the addresses ops reaches them at
 #   ops <node|all> status|containers|stats|top|ports|firewall
 #                  all: every node at once (5 at most), each cut after 60 s (exit 124 or 137 may mean that)
@@ -18,9 +18,9 @@ dir=${OPS_POLICY:-/etc/hermes-policy}
 deadline=60
 grace=5
 limit=
-# The chat session running this (Hermes sets HERMES_SESSION_ID, Claude Code CLAUDE_CODE_SESSION_ID):
+# The chat session running this (Hermes sets HERMES_SESSION_ID):
 # root works only for the one that unlocked it.
-export HERMES_OPS_SESSION="${HERMES_SESSION_ID:-${CLAUDE_CODE_SESSION_ID:+claude-$CLAUDE_CODE_SESSION_ID}}"
+export HERMES_OPS_SESSION="${HERMES_SESSION_ID:-}"
 run() {
   ip=$1
   shift

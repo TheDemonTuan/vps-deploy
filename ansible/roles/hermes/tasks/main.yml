@@ -543,7 +543,7 @@
 
 - name: GitHub App token command for github agents (gh-token)
   ansible.builtin.copy:
-    src: "{{ platform_src }}/hermes/gh-token.py"
+    src: "{{ platform_src }}/github/gh-token.py"
     dest: /opt/platform/hermes/gh-token.py
     owner: root
     group: root

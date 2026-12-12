@@ -21,13 +21,12 @@
   loop_control:
     label: "{{ item.name }}"
 
-# The fleet through `ops` (platform/hermes/ops.sh, as the Hermes boss): each server's own key, which
-# the ops role lets in as hermes-ops on every node (read-only checks; root only after the owner's
-# 6-digit code). ops.sh names its files as the boss's: boss-key, boss-known-hosts, ops-nodes.
+# The fleet through `ops` (platform/orca/ops.sh): each server's own key, which the ops role lets in
+# as orca-ops on every node (root through sudo, no code); ops-key, ops-known-hosts, ops-nodes.
 - name: Each server's ops key
-  ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C orca-ops@{{ item.name }} -f /etc/platform/{{ item.name }}/boss-key
+  ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C orca-ops@{{ item.name }} -f /etc/platform/{{ item.name }}/ops-key
   args:
-    creates: /etc/platform/{{ item.name }}/boss-key
+    creates: /etc/platform/{{ item.name }}/ops-key
   loop: "{{ orca_servers }}"
   loop_control:
     label: "{{ item.name }}"
@@ -35,7 +34,7 @@
 - name: Ops key readable by its server (group 10100) only
   when: not ansible_check_mode
   ansible.builtin.file:
-    path: /etc/platform/{{ item.name }}/boss-key
+    path: /etc/platform/{{ item.name }}/ops-key
     owner: root
     group: "10100"
     mode: "0640"
@@ -50,12 +49,12 @@
     content: |
       {% set gateway = item.0.subnet.split('/')[0].rsplit('.', 1)[0] ~ '.' ~ (item.0.subnet.split('/')[0].split('.')[3] | int + 1) %}
       {% for n in groups['edge'] %}
-      {{ n ~ ' ' if item.1 == 'ops-nodes' else '' }}{{ gateway if n == inventory_hostname else hostvars[n].edge_ip }}{{ ' ' ~ hostvars[n].ssh_host_key if item.1 == 'boss-known-hosts' else '' }}
+      {{ n ~ ' ' if item.1 == 'ops-nodes' else '' }}{{ gateway if n == inventory_hostname else hostvars[n].edge_ip }}{{ ' ' ~ hostvars[n].ssh_host_key if item.1 == 'ops-known-hosts' else '' }}
       {% endfor %}
     owner: root
     group: "10100"
     mode: "0640"
-  loop: "{{ orca_servers | product(['ops-nodes', 'boss-known-hosts']) }}"
+  loop: "{{ orca_servers | product(['ops-nodes', 'ops-known-hosts']) }}"
   loop_control:
     label: "{{ item.0.name }}/{{ item.1 }}"
 
@@ -89,7 +88,7 @@
 - name: Each GitHub server needs the App's private key first
   ansible.builtin.assert:
     that: item.stat.exists
-    fail_msg: "write the tdt-hermes App key to /etc/platform/{{ item.item.name }}/github-app.pem (root:10100 0640) on {{ inventory_hostname }}, then run again"
+    fail_msg: "write the tdt-orca App key to /etc/platform/{{ item.item.name }}/github-app.pem (root:10100 0640) on {{ inventory_hostname }}, then run again"
   loop: "{{ orca_github_key.results }}"
   loop_control:
     label: "{{ item.item.name }}"
@@ -326,8 +325,8 @@
     - {src: orca/seccomp.json, dest: seccomp.json}
     - {src: orca/skills/browser/SKILL.md, dest: skills/browser/SKILL.md}
     - {src: orca/skills/fleet/SKILL.md, dest: skills/fleet/SKILL.md}
-    - {src: hermes/gh-token.py, dest: gh-token.py, mode: "0755"}
-    - {src: hermes/ops.sh, dest: ops.sh, mode: "0755"}
+    - {src: github/gh-token.py, dest: gh-token.py, mode: "0755"}
+    - {src: orca/ops.sh, dest: ops.sh, mode: "0755"}
     - {src: orca/drain.sh, dest: drain.sh, mode: "0755"}
   loop_control:
     label: "{{ item.dest }}"
