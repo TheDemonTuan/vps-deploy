@@ -1,12 +1,14 @@
 # Orca server (platform/orca, platform/README.md "Orca"): `orca-ide serve` from the
 # desktop package (only it carries the browser client) with Claude Code, built by the orca role on
 # the node. compose.yml.j2 tags the image with a hash of this directory's build files, so a change
-# to any of them builds the next image. Bump ORCA_* and CLAUDE_* together with their checksums.
+# to any of them builds the next image. Bump ORCA_* with its checksum.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 # renovate: datasource=github-releases depName=stablyai/orca extractVersion=^v(?<version>.+)$
 ARG ORCA_VERSION=1.4.308
 ARG ORCA_SHA256=4480f133db20cf7234c89223e897d205e699e66b5adaea70f20c85f18e328e0a
-# The owner's Claude Code release; checksum from downloads.claude.ai/claude-code-releases/<v>/manifest.json.
+# Claude Code for a new home only: the entrypoint installs it natively from this copy, and that one
+# updates itself (~/.local/bin/claude, first on PATH). No need to bump; checksum from
+# downloads.claude.ai/claude-code-releases/<v>/manifest.json.
 ARG CLAUDE_VERSION=2.1.346
 ARG CLAUDE_SHA256=b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06
 # JavaScript is Bun alone; `node` runs it too, for npm packages' `#!/usr/bin/env node` scripts

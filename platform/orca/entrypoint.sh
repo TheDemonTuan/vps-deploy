@@ -12,6 +12,9 @@ seed .claude/settings.json claude-settings.json
 seed .claude.json claude.json
 seed .config/ccstatusline/settings.json ccstatusline.json
 mkdir -p "$HOME/work"
+# Claude Code updates itself (managed-settings.json allows it): its native install in the home,
+# ~/.local/bin/claude, first on PATH. A new home gets it from the image's copy, in the background.
+[ -x "$HOME/.local/bin/claude" ] || { /usr/local/bin/claude install latest >/dev/null 2>&1 & }
 
 # The screen (DISPLAY :1): an X server whose VNC listens on loopback only, Openbox, noVNC on :6080
 # for Traefik (https://<name>-screen.thedemontuan.dev, behind Access) and the agents' browser on it:
