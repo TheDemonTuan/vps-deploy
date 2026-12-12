@@ -296,7 +296,7 @@ async function route(request, url, site, env, ctx, meta) {
     if (state.floor && url.pathname.startsWith("/api/") && response.ok && response.headers.get("X-Write-Confirmed") !== "1") {
       return Response.json({ error: { code: "WRITE_NOT_CONFIRMED", message: "The change was not confirmed on a second server." } }, { status: 503 });
     }
-    if (fanout && response.ok) ctx.waitUntil(replay(request, body, fanout, site, state.writer).then(() => site.lease && lease(env, site, { op: "purge" })));
+    if (fanout && response.status === 204) ctx.waitUntil(replay(request, body, fanout, site, state.writer, env));
     // A 204 (a view count, a boost) has nothing to read back: no sticky cookie, so the reader keeps
     // the edge cache and failover to the other node for the next pages.
     if (response.status < 400 && response.status !== 204 && rules.sticky_seconds > 0) {
@@ -327,7 +327,7 @@ async function route(request, url, site, env, ctx, meta) {
     for (const [name, value] of [...url.searchParams].filter(([name]) => read.includes(name)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       keyUrl.searchParams.append(name, value);
     }
-    keyUrl.searchParams.set("__edge_v", String(state.version));
+    keyUrl.searchParams.set("__edge_v", `2-${state.version}`);
     key = new Request(keyUrl, { method: "GET" });
     hit = await caches.default.match(key);
     if (hit) {
@@ -349,6 +349,11 @@ async function route(request, url, site, env, ctx, meta) {
   // here): the replicas would each refuse it with 503 READ_ONLY first (2026-11-28, n4, n3, n2).
   const at = [parseFloat(request.cf?.latitude), parseFloat(request.cf?.longitude)];
   let order = pickOrder(site.nodes, client, Date.now(), state.down, state.load, at.every(Number.isFinite) ? at : null, state.ramp ?? {});
+  // A replica that missed the purge must not seed the new cache with yesterday's HTML.
+  if (cached && state.missed?.length) {
+    const fresh = order.filter((n) => !state.missed.includes(n));
+    if (fresh.length) order = fresh;
+  }
   const patient = primary && rules.primary_paths.some((p) => new RegExp(p).test(url.pathname));
   if (primary && !state.down?.includes(state.writer) && (patient || !(downUntil.get(state.writer) > Date.now()))) {
     order = [state.writer, ...order.filter((n) => n !== state.writer)];
@@ -472,13 +477,20 @@ function needsPrimary(request, url, rules) {
 
 // After the writer handled a write that other nodes must see (a cache purge), repeat it on
 // every other node once replication has had time to deliver the change.
-async function replay(request, body, fanout, site, writer) {
-  await new Promise((resolve) => setTimeout(resolve, fanout.delay_seconds * 1000));
-  await Promise.allSettled(
-    site.nodes
-      .filter((n) => n !== writer)
-      .map((n) => send(new Request(request.url, { method: request.method, headers: request.headers, body }), n, site)),
-  );
+async function replay(request, body, fanout, site, writer, env) {
+  let pending = site.nodes.filter((n) => n !== writer);
+  for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, fanout.delay_seconds * 1000));
+    const results = await Promise.allSettled(pending.map((n) =>
+      send(new Request(request.url, { method: request.method, headers: request.headers, body }), n, site, 4000)));
+    pending = pending.filter((_, i) => results[i].value?.status !== 204);
+  }
+  if (pending.length) log({ event: "purge-incomplete", nodes: pending });
+  if (site.lease) {
+    const result = await lease(env, site, { op: "purge", missed: pending });
+    if (!result.ok) throw new Error("cache version update failed");
+    leases.delete(site.lease);
+  }
 }
 
 // The writer and cache version of a site's lease, cached per isolate; the registry's primary
@@ -489,7 +501,7 @@ async function leaseState(site, env, ctx) {
   const held = leases.get(site.lease);
   if (held && Date.now() - held.at < timing.leaseMs) return held.state;
   const key = new Request(`https://${site.zone}/__edge/lease-state/${site.lease}`);
-  const known = ({ writer, epoch, version, floor }) => JSON.stringify({ writer, epoch, version, floor });
+  const known = ({ writer, epoch, version, floor, missed }) => JSON.stringify({ writer, epoch, version, floor, missed });
   let state = held?.state;
   try {
     const response = await lease(env, site, { op: "state" });
@@ -506,7 +518,7 @@ async function leaseState(site, env, ctx) {
     const copy = await caches.default.match(key).catch(() => null);
     const last = copy ? await copy.json().catch(() => ({})) : {};
     // Only who writes, and the cache version: an old down list or load would steer reads wrongly.
-    state = last.writer ? { writer: last.writer, epoch: last.epoch, version: last.version ?? 0, ...(last.floor && { floor: last.floor }) }
+    state = last.writer ? { writer: last.writer, epoch: last.epoch, version: last.version ?? 0, missed: last.missed, ...(last.floor && { floor: last.floor }) }
       : { writer: site.primary, version: 0 };
   }
   leases.set(site.lease, { at: Date.now(), state });
@@ -546,14 +558,19 @@ async function nodeLease(request, name, client, env) {
     if (!origin) return new Response(null, { status: 403 });
     const until = Date.now() + 3500;
     while (Date.now() < until) {
-      const positions = await Promise.all(site.nodes.filter((n) => n !== node).map(async (n) => {
-        try {
-          const r = await send(new Request(`https://${origin[0]}/api/_replication`, { headers: { authorization: auth } }), n, origin[1], 700, { cacheTtl: -1 });
-          if (r.status !== 204 || !r.headers.has("X-Follower-Epoch")) return null;
-          return { epoch: Number(r.headers.get("X-Follower-Epoch")), txid: r.headers.get("X-Follower-Txid") };
-        } catch { return null; }
-      }));
-      if (positions.some((p) => covers(p, { epoch, txid }))) {
+      // A quorum is the writer plus one *current* follower. Don't wait for the slowest region.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(700, until - Date.now()));
+      const confirmed = await Promise.any(site.nodes.filter((n) => n !== node).map(async (n) => {
+        const r = await send(new Request(`https://${origin[0]}/api/_replication`, { headers: { authorization: auth } }), n, origin[1], 0, { cacheTtl: -1 }, controller.signal);
+        const term = r.headers.get("X-Follower-Epoch");
+        const pos = { epoch: Number(term), txid: r.headers.get("X-Follower-Txid") };
+        if (r.status !== 204 || term !== String(epoch) || !covers(pos, { epoch, txid })) throw new Error("follower not current");
+        return true;
+      })).catch(() => false);
+      clearTimeout(timer);
+      controller.abort();
+      if (confirmed) {
         leases.delete(name);
         return lease(env, site, { op, node, epoch, txid });
       }
@@ -715,7 +732,7 @@ export class Lease {
     await probe(this.env, hint).catch((error) => log({ event: "probe", voter: hint, error: String(error) }));
   }
 
-  async update(tx, { op, node, force, results, loads, primary, synced, txid, epoch, position, voter = "cron", colo, rtt }) {
+  async update(tx, { op, node, force, results, loads, primary, synced, txid, epoch, position, missed, voter = "cron", colo, rtt }) {
     const s = (await tx.get("lease")) ?? { writer: primary, epoch: 0, version: 0, beats: {}, fails: {}, alerted: {} };
     if (op === "confirm") {
       if (s.writer !== node || s.epoch !== epoch) return new Response(null, { status: 409 });
@@ -741,7 +758,12 @@ export class Lease {
       if (txid) s.txid[node] = txid;
       else delete s.txid[node];
     }
-    if (op === "purge") s.version++;
+    if (op === "purge") {
+      s.version++;
+      // Outlast the frontend's 300s fresh + 86400s stale window, or clear on the next full purge.
+      if (missed?.length) s.purgeMiss = { nodes: missed, until: now + 25 * 3600_000 };
+      else if (missed) delete s.purgeMiss;
+    }
     if (op === "promote" && s.writer !== node) {
       const age = now - (s.beats[s.writer] ?? 0);
       if (s.floor && !covers(position, s.floor)) return Response.json({ error: "DURABLE_FLOOR_REQUIRED", floor: s.floor }, { status: 409 });
@@ -887,6 +909,7 @@ export class Lease {
     // whose peer.sh does that (the first that renewed lately), so the fleet sends one alert.
     const watch = Object.keys(s.beats).filter((n) => now - s.beats[n] < LEASE_MS).sort()[0];
     return { alerts, response: Response.json({ writer: s.writer, epoch: s.epoch, version: s.version, down: downNodes(s, now), load: loadFactors(s, now),
+      ...(s.purgeMiss?.until > now && { missed: s.purgeMiss.nodes }),
       checked: s.checkedAt ?? 0, watch, vantages: s.seen ?? {}, ramp: { ...s.upAt }, ...(s.floor && { floor: s.floor }) }) };
   }
 }
