@@ -100,6 +100,22 @@ export default {
           "^/(?!api/|admin|_astro/|media/)"
         ],
         "query": {
+          "^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?community/?$": [
+            "c",
+            "page",
+            "project",
+            "sort"
+          ],
+          "^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?community/showcase/?$": [
+            "page",
+            "sort"
+          ],
+          "^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?explore/?$": [
+            "edition",
+            "sort",
+            "type",
+            "v"
+          ],
           "^/api/posts$": [
             "category",
             "featured",
@@ -109,6 +125,9 @@ export default {
             "sort",
             "tag",
             "translationKey"
+          ],
+          "^/api/posts/[^/]+$": [
+            "locale"
           ]
         },
         "stale_seconds": 86400,
