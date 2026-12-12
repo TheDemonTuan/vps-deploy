@@ -72,6 +72,51 @@ class ReceiptRecovery(unittest.TestCase):
             self.assertEqual(observed['draining'],'blue')
             self.assertIsNone(observed['operation'])
 
+    def test_writer_snapshot_requires_a_fresh_matching_lease(self):
+        profile = dict(PROFILE, host_registration={'host': 'n1-test', 'edge': {'id': 'n1'}}, registration={'host': 'n1-test'})
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(operations, 'docker') as docker:
+            lease = Path(home) / 'lease'
+            with mock.patch.object(operations, 'trusted_path', return_value=lease):
+                save(lease, {'writer': 'n2'})
+                with self.assertRaisesRegex(Failure, 'WRITER_MISMATCH'):
+                    operations.backup_writer(profile, {'slot': 'blue'}, 'deploy')
+                save(lease, {'writer': 'n1'})
+                with mock.patch.object(operations.time, 'time', return_value=lease.stat().st_mtime + 121):
+                    with self.assertRaisesRegex(Failure, 'WRITER_MISMATCH'):
+                        operations.backup_writer(profile, {'slot': 'blue'}, 'deploy')
+                docker.assert_not_called()
+                operations.backup_writer(profile, {'slot': 'blue'}, 'deploy')
+                self.assertEqual(docker.call_args.args[1], 'mc-hub-api-blue')
+                self.assertEqual(docker.call_args.args[-1], 'pre-release-deploy.db')
+
+    def test_rollback_must_belong_to_the_active_deploy(self):
+        active = operations.entry('blue', DIGEST, REQUEST)
+        self.assertEqual(active['source_sha'], REQUEST['source_sha'])
+        state = dict(active=active, previous=None, operation=None)
+        req = dict(REQUEST, op='rollback', request_id='gh-other-app-rollback')
+        with self.assertRaisesRegex(Failure, 'ROLLBACK_CONFLICT'):
+            operations.transaction(req, state, None, None, None, PROFILE, None)
+        with self.assertRaisesRegex(Failure, 'DRAIN_UNSAFE'):
+            operations.cleanup(dict(state, draining='blue'), None, PROFILE)
+
+    def test_old_route_recovery_drains_only_a_started_candidate(self):
+        with tempfile.TemporaryDirectory() as home, contextlib.ExitStack() as stack:
+            home = Path(home)
+            atomic(home/'snapshot', b'old')
+            stack.enter_context(mock.patch.object(operations, 'lock', return_value=contextlib.nullcontext()))
+            stack.enter_context(mock.patch.object(operations.route, 'dynamic', return_value=home))
+            stack.enter_context(mock.patch.object(operations.route, 'preflight', return_value=(home/'route', b'old', {})))
+            stack.enter_context(mock.patch.object(operations.route, 'ack'))
+            stack.enter_context(mock.patch.object(operations, 'health'))
+            stack.enter_context(mock.patch.object(operations, 'container', side_effect=Failure('CONTAINER_STOPPED')))
+            for phase, draining in [('prepared', None), ('candidate_ready', 'green'), ('publishing', 'green')]:
+                intent = dict(component='app', phase=phase, target='green', image=DIGEST, old_generation='old',
+                              old_hash=operations.digest(b'old'), snapshot=str(home/'snapshot'))
+                state = dict(operation=intent, active=dict(slot='blue', image=DIGEST), revision=1, draining=None)
+                operations.reconcile({}, state, home, home, home, PROFILE, home)
+                self.assertEqual(load(home/'state.json')['draining'], draining)
+                self.assertIsNone(state['operation'])
+
     def test_unproven_candidate_preserves_old_and_requires_recovery(self):
         with tempfile.TemporaryDirectory() as home:
             home=Path(home); original=b'old'; candidate=b'new'

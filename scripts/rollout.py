@@ -28,7 +28,22 @@ REQUEST = ROOT / "scripts/ssh-request.py"
 OBSERVE_SECONDS = 120
 MIN_REQUESTS = 50
 MAX_ERROR_RATIO = 0.01
-OK = range(200, 400)
+OK = {200}
+
+
+def proved_after_disconnect(command, request_id, image, platform_ref):
+    """A disconnected runner does not cancel the host. Re-read its receipt, never resubmit here."""
+    try:
+        reply = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+        status = json.loads(reply.stdout.strip().splitlines()[-1])
+        active = status['active']
+        return (status['request_id'] == active['request_id'] == request_id and
+                status['status'] == status['phase'] == 'complete' and status['healthy'] is True and
+                status['configured_generation'] == status['observed_generation'] and
+                active['image'] == status['image'] == image and
+                active['platform_ref'] == status['platform_ref'] == platform_ref)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
+        return False
 
 
 def rollout(hosts, operation, run, gate=None):
@@ -95,7 +110,9 @@ def main():
     parser.add_argument("--operation", required=True)
     parser.add_argument("--request-id", required=True)
     parser.add_argument("--image", default="")
+    parser.add_argument("--platform-ref", required=True)
     args, rest = parser.parse_known_args()
+    rest += ['--platform-ref', args.platform_ref]
     registration = app_registration(ROOT, args.app)
     hosts = [args.host] if args.host else app_hosts(registration)
     if len(hosts) > 1 and os.environ.get("DEPLOY_HOST"):
@@ -152,6 +169,14 @@ def main():
             command += ["--image", args.image]
         print("::group::%s %s %s" % (args.app, operation, host), flush=True)
         ok = subprocess.run(command, check=False).returncode == 0
+        if not ok and operation == 'deploy':
+            status = [sys.executable, str(REQUEST), '--app', args.app, '--host', host, '--operation', 'status',
+                      '--request-id', args.request_id, *rest]
+            ok = proved_after_disconnect(status, args.request_id, args.image, args.platform_ref)
+            if ok:
+                note('Recovered strict deployment proof on %s for %s' % (host, args.request_id))
+            else:
+                note('::error::%s: could not prove %s; verify this host manually before retrying. No blind rollback.' % (host, args.request_id))
         print("::endgroup::", flush=True)
         return ok
 

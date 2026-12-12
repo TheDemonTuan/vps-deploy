@@ -1,10 +1,12 @@
 """The orchestrator's order, stop and fleet rollback, with a fake host transport."""
+import json
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
-from rollout import decide, rollout  # noqa: E402
+from rollout import decide, proved_after_disconnect, rollout  # noqa: E402
 
 HOSTS = ["n1", "n2", "n3"]
 
@@ -123,7 +125,23 @@ class PromotionGate(unittest.TestCase):
         self.assertIn("synthetic only", reason)
 
 
+    def test_redirect_instead_of_canonical_read_fails(self):
+        self.assertFalse(decide(observed(), observed(code=302), observed(code=302))[0])
+
+
 class Rollout(unittest.TestCase):
+    def test_lost_receipt_requires_the_exact_healthy_deployment(self):
+        active = dict(request_id='run', image='image', platform_ref='ref')
+        status = dict(active=active, request_id='run', phase='complete', status='complete',
+                      healthy=True, image='image', platform_ref='ref', configured_generation='g', observed_generation='g')
+        with mock.patch('rollout.subprocess.run') as run:
+            for changes in ({}, {'phase': 'status'}, {'active': dict(active, request_id='other')},
+                            {'image': 'old'}, {'healthy': False}, {'observed_generation': 'stale'}, {'active': None}):
+                run.return_value.stdout = json.dumps(dict(status, **changes))
+                self.assertEqual(proved_after_disconnect(['status'], 'run', 'image', 'ref'), not changes)
+            run.return_value.stdout = ''
+            self.assertFalse(proved_after_disconnect(['status'], 'run', 'image', 'ref'))
+
     def test_every_host_in_registry_order(self):
         calls, run = fleet()
         self.assertEqual(rollout(HOSTS, "deploy", run), (None, {}))
