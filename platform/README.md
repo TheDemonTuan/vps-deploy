@@ -1391,8 +1391,9 @@ the other says `agent`; every node's `cscli lapi status` must authenticate. Chec
 delete with a short TEST-NET decision, not a real visitor. Never start a second controller.
 
 The deploy engine still follows the registry. Before a mc-hub-api candidate starts on the registered
-writer, the engine checks that node's recent lease and `role`, then the active image writes a
-`/data/backups/pre-release-<request_id>.db` snapshot. If the writer changed, stop the deployment
+writer, the engine checks that node's recent lease, `role` and epoch, then the active image writes a
+`/data/backups/pre-release-<request_id>.db` snapshot (same local retention as daily backups).
+Replica deploys check the local role and follower epoch too. If the writer changed, stop the deployment
 until `host` and `replica_hosts` are updated in the balanced apps' registries (render, release,
 edge-lb apply). Image rollback does not roll back the database. A single-host replica deploy is
 not a substitute for a writer-first migration.

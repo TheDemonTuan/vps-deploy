@@ -77,17 +77,22 @@ class ReceiptRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, mock.patch.object(operations, 'docker') as docker:
             lease = Path(home) / 'lease'
             with mock.patch.object(operations, 'trusted_path', return_value=lease):
-                save(lease, {'writer': 'n2'})
-                with self.assertRaisesRegex(Failure, 'WRITER_MISMATCH'):
-                    operations.backup_writer(profile, {'slot': 'blue'}, 'deploy')
-                save(lease, {'writer': 'n1'})
+                replica = dict(profile, host_registration={'host': 'n2-test', 'edge': {'id': 'n2'}})
+                save(lease, {'writer': 'n2', 'epoch': 5})
+                for node in (profile, replica):
+                    with self.assertRaisesRegex(Failure, 'WRITER_MISMATCH'):
+                        operations.backup_writer(node, {'slot': 'blue'}, 'deploy')
+                save(lease, {'writer': 'n1', 'epoch': 4})
                 with mock.patch.object(operations.time, 'time', return_value=lease.stat().st_mtime + 121):
                     with self.assertRaisesRegex(Failure, 'WRITER_MISMATCH'):
                         operations.backup_writer(profile, {'slot': 'blue'}, 'deploy')
                 docker.assert_not_called()
                 operations.backup_writer(profile, {'slot': 'blue'}, 'deploy')
                 self.assertEqual(docker.call_args.args[1], 'mc-hub-api-blue')
-                self.assertEqual(docker.call_args.args[-1], 'pre-release-deploy.db')
+                self.assertEqual(docker.call_args.args[-2:], ('pre-release-deploy.db', '4'))
+                operations.backup_writer(replica, {'slot': 'green'}, 'deploy')
+                self.assertEqual(docker.call_args.args[-2:], ('replica', '4'))
+                self.assertNotIn('backup', docker.call_args.args[4])
 
     def test_rollback_must_belong_to_the_active_deploy(self):
         active = operations.entry('blue', DIGEST, REQUEST)

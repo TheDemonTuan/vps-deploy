@@ -133,14 +133,23 @@ def backup_writer(profile, active, request_id):
     if profile['app'] != 'mc-hub-api' or profile.get('fixture_ci'):
         return
     host = profile['host_registration']
-    if host['host'] != profile['registration']['host']:
+    primary = host['host'] == profile['registration']['host']
+    with trusted_path(Path('/var/lib/platform-peer/lease')).open('rb') as lease:
+        current = json.load(lease)
+        age = time.time() - os.fstat(lease.fileno()).st_mtime
+    epoch = current.get('epoch')
+    require(0 <= age < 120 and type(epoch) is int and epoch > 0 and
+            current.get('writer') and (current['writer'] == host['edge']['id']) == primary, 'WRITER_MISMATCH')
+    app = 'mc-hub-api-' + active['slot']
+    if not primary:
+        # A single-host deploy must not migrate a replica that has become the writer.
+        docker('exec', app, 'sh', '-ec', 'test "$(cat /data/role)" = replica; test "$(cat /data/follower-epoch)" = "$1"',
+               'replica', str(epoch))
         return
-    lease = trusted_path(Path('/var/lib/platform-peer/lease'))
-    require(0 <= time.time() - lease.stat().st_mtime < 120 and json.loads(lease.read_bytes()).get('writer') == host['edge']['id'], 'WRITER_MISMATCH')
-    docker('exec', 'mc-hub-api-' + active['slot'], 'sh', '-ec',
-           'test "$(cat /data/role)" = primary && test -s /data/mc-hub.db || exit 1; '
+    docker('exec', app, 'sh', '-ec',
+           'test "$(cat /data/role)" = primary; test "$(cat /data/writer-epoch)" = "$2"; test -s /data/mc-hub.db; '
            '/app/mc-hub-api backup "/data/backups/.$1"; test -s "/data/backups/.$1"; '
-           'mv "/data/backups/.$1" "/data/backups/$1"', 'backup', 'pre-release-' + request_id + '.db', timeout=60)
+           'mv "/data/backups/.$1" "/data/backups/$1"', 'backup', 'pre-release-' + request_id + '.db', str(epoch), timeout=60)
 
 
 def transaction(req, state, state_dir, cfg, release, profile, locks):
