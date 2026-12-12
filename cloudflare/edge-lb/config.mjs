@@ -86,7 +86,7 @@ export default {
         7.75
       ],
       "name": "n9-atm-sxb-x86-8c24g",
-      "weight": 0
+      "weight": 40
     }
   },
   "rules": {
