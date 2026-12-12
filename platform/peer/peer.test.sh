@@ -41,6 +41,7 @@ if [[ "\${@: -1}" == http://172.31.254.1:7422* ]]; then
   cat "$t/appsec-code" 2>/dev/null || echo 200
   exit 0
 fi
+if [ -e "$t/no-receipt" ]; then echo '{"ok":false}'; exit 0; fi
 n=\$((\$(cat "$t/sent" 2>/dev/null || echo 0) + 1)); echo "\$n" >"$t/sent"
 { echo "--- message \$n"; printf '%s\n' "\$@"; } >>"$t/telegram"
 echo "{\"ok\":true,\"result\":{\"message_id\":\$n}}"
@@ -68,12 +69,16 @@ run; run; run
 check "a follower that keeps up with the relay raises nothing" '[ ! -e "$t/telegram" ] &&
   [ "$(cat "$t/peer/litestream_follower.fails")" = 0 ]'
 
-touch "$t/stuck"; for _ in 1 2 3 4; do run; done
+touch "$t/stuck" "$t/no-receipt"; run; run; run
+check 'a send without a receipt must retry' '[ ! -e "$t/peer/litestream_follower.alerted" ] && grep -q "telegram failed" "$t/output"'
+rm "$t/no-receipt"; run; run
 check "a stuck copy alerts once, in plain words with where to start" '[ "$(grep -c "^--- message" "$t/telegram")" = 1 ] &&
   grep -qx "parse_mode=HTML" "$t/telegram" && grep -q "n2-oci-sin2-arm-4c24g: mc-hub database copy is behind" "$t/telegram" &&
   grep -q "litestream</code> on n2" "$t/telegram" && grep -q "ours is stuck at #5003" "$t/telegram"'
 
-rm "$t/stuck"; run; run
+rm "$t/stuck"; touch "$t/no-receipt"; run
+check 'a failed recovery send keeps the incident open' '[ -s "$t/peer/litestream_follower.alerted" ]'
+rm "$t/no-receipt"; run; run
 check "its recovery replies to that alert" '[ "$(grep -c "n2-oci-sin2-arm-4c24g: resolved after" "$t/telegram")" = 1 ] &&
   grep -qF "\"message_id\":1," "$t/telegram" &&
   [ ! -e "$t/peer/litestream_follower.alerted" ] && [ "$(grep -c "^--- message" "$t/telegram")" = 2 ]'

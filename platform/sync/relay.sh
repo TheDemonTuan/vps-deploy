@@ -35,7 +35,7 @@ mirror() {
 # Both passes name the same source, so they share its connection pool.
 rest() { mirror "$src" /relay/copy '{"ExcludeRule":["/ltx/0/**"]}'; }
 level0() {
-  mirror "$src" /relay/copy '{"IncludeRule":["/ltx/0/**"]}'
+  mirror "$src" /relay/copy '{"IncludeRule":["/ltx/0/**"]}' || return 1
   date +%s >/relay/at.tmp && mv -f /relay/at.tmp /relay/at
 }
 until rc rc/noop '{}' 2>/dev/null; do kill -0 "$rcd"; sleep 0.2; done

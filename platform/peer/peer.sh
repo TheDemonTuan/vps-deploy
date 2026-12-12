@@ -49,7 +49,10 @@ notify() {
   # The token goes through curl's config on stdin, never on a command line.
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$(cat /etc/platform/telegram-token)" |
     curl -fsS -m 15 -K - --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" -d parse_mode=HTML --data-urlencode "text=$1" "${reply[@]}" |
-    jq -r '.result.message_id' || echo "telegram failed: $1" >&2
+    jq -er 'select(.ok == true) | .result.message_id | select(type == "number" and . > 0 and . == floor)' || {
+      echo "telegram failed: $1" >&2
+      return 1
+    }
 }
 
 # explain <check>: sets title, what (the check in plain words), impact and look (where to start)
@@ -80,9 +83,19 @@ explain() {
       title="daily database backup failed"
       what="The writer, $NODE, keeps one copy of mc-hub-api's database a day (VACUUM INTO), which then goes to R2 and OCI."
       impact="No restore point for today yet; earlier days stay in /data/backups, R2 and OCI. Retried every minute." ;;
+    "writer sync")
+      title="mc-hub writer cannot prove replication"
+      what="The local replication socket must seal a transaction. A new writer must also confirm its new epoch on another node."
+      impact="Reads may still work but writes can fail or another failover may be blocked. Never lower the durable floor."
+      look="sudo docker logs --tail 50 litestream" ;;
+    "r2 mirror")
+      title="mc-hub R2 backup is not current"
+      what="The writer needs a recent successful copy of both the replication files and the daily backup directory."
+      impact="Local copies may still be healthy; do not rely on the R2 restore point until checked."
+      look="sudo docker logs --tail 50 litestream-mirror" ;;
     "oci backup")
       title="OCI backup upload failed"
-      what="Today's backup is on $NODE and in R2, but its upload to OCI Object Storage (the copy outside Cloudflare) failed."
+      what="Today's backup is on $NODE, but its upload to OCI Object Storage (the copy outside Cloudflare) failed."
       impact="Only today's copy outside Cloudflare is missing. Retried every minute; an expired pre-authenticated request URL fails every time." ;;
     "crowdsec controller")
       title="CrowdSec controller is not running"
@@ -133,8 +146,7 @@ report() {
       read -r since sent <"$state/$key.alerted"
       explain "$1"
       notify "✅ <b>$NAME: resolved${since:+ after $((($(date +%s) - since + 59) / 60)) min}</b> · $title
-<b>Now:</b> $(esc "$3")" "${sent:-}" >/dev/null
-      rm -f "$state/$key.alerted"
+<b>Now:</b> $(esc "$3")" "${sent:-}" >/dev/null && rm -f "$state/$key.alerted"
     fi
     echo 0 >"$state/$key.fails"
     return
@@ -151,8 +163,8 @@ $what
 <b>Impact:</b> $impact
 <b>Start with:</b> <code>$look</code> on $NODE
 <b>Seen:</b> $(esc "$3")
-<i>Writer $writer · checked every minute; a ✅ reply follows when it clears.</i>")
-    echo "$since $sent" >"$state/$key.alerted"
+<i>Writer $writer · checked every minute; a ✅ reply follows when it clears.</i>") || return 1
+    [[ $sent =~ ^[1-9][0-9]*$ ]] && echo "$since $sent" >"$state/$key.alerted"
   fi
 }
 
@@ -229,6 +241,23 @@ else
 fi
 
 # --- 2. Writer duties
+# role.sh validated the previous floor before publishing this epoch. Seal the new baseline even
+# if the API cannot restart. Only the normal edge confirmation from a second copy can advance it.
+writer_sync() {
+  local epoch sealed id status
+  epoch=$(cat "$volume/writer-epoch") || return 1
+  [[ $epoch =~ ^[0-9]{1,15}$ && $epoch = "$(jq -er .epoch <<<"$lease")" ]] || return 1
+  sealed=$(curl -fsS -m 5 --unix-socket "$volume/litestream.sock" -H 'content-type: application/json' \
+    -d '{"path":"/data/mc-hub.db","wait":true,"timeout":3}' http://litestream/sync) || return 1
+  id=$(jq -er 'select((.txid|type) == "number" and (.replicated_txid|type) == "number" and .txid > 0 and .txid < 9007199254740992 and .replicated_txid >= .txid) | .txid' <<<"$sealed") || return 1
+  [[ $id =~ ^[1-9][0-9]*$ ]] || return 1
+  if jq -e '.floor.epoch == .epoch' <<<"$lease" >/dev/null; then return 0; fi
+  [[ $(cat "$volume/writer-epoch") = "$epoch" && $(cat "$volume/role") = primary ]] || return 1
+  status=$(jq -er '.key | select(test("^[a-f0-9]{64}$")) | "header = \"Authorization: Bearer \(.)\""' "$volume/write-quorum.json" |
+    curl -fsS -m 7 -K - -H 'content-type: application/json' -o /dev/null -w '%{http_code}' \
+      -d "{\"op\":\"confirm\",\"epoch\":$epoch,\"txid\":\"$(printf '%016x' "$id")\"}" "$LEASE_URL") || return 1
+  [ "$status" = 204 ]
+}
 if [ "$role" = primary ]; then
   confirmed=0
   [ "$renewed" = 1 ] && [ "$writer" = "$NODE" ] && confirmed=1
@@ -238,6 +267,19 @@ if [ "$role" = primary ]; then
   mirror=$(docker inspect -f '{{.State.Running}}' litestream-mirror 2>/dev/null)
   if [ "$confirmed" = 1 ]; then
     [ "$mirror" = true ] || docker start litestream-mirror >/dev/null || echo "litestream-mirror did not start" >&2
+    health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' litestream-mirror 2>/dev/null)
+    case $health in
+      healthy) report "r2 mirror" ok "both copies are current" ;;
+      starting) : ;;
+      *) report "r2 mirror" fail "mirror health: ${health:-unknown}" 3 ;;
+    esac
+    if [ -s "$volume/write-quorum.json" ] && jq -e '.floor != null' <<<"$lease" >/dev/null; then
+      if writer_sync; then
+        report "writer sync" ok "replication sealed and epoch confirmed"
+      else
+        report "writer sync" fail "check the writer epoch, local sync socket and follower confirmation" 3
+      fi
+    fi
   elif [ "$mirror" = true ] && { [ "$renewed" = 1 ] || [ "$(cat "$state/edge_lease.fails")" -ge 3 ]; }; then
     docker stop litestream-mirror >/dev/null
   fi
