@@ -328,6 +328,7 @@
     - {src: orca/skills/fleet/SKILL.md, dest: skills/fleet/SKILL.md}
     - {src: hermes/gh-token.py, dest: gh-token.py, mode: "0755"}
     - {src: hermes/ops.sh, dest: ops.sh, mode: "0755"}
+    - {src: orca/drain.sh, dest: drain.sh, mode: "0755"}
   loop_control:
     label: "{{ item.dest }}"
   register: orca_files
@@ -349,24 +350,36 @@
     group: root
     mode: "0644"
 
-# Builds the image when its tag (a hash of the build files) is new and recreates what changed. A
-# recreated server loses its running terminals and agents; their files and sessions stay in the volume.
+# Builds the image when its tag (a hash of the build files) is new and starts a server that is not
+# running, but never recreates a running one: that would end its terminals and agents, and an
+# `ops ansible` run from it with them.
 - name: Server containers
   when: not ansible_check_mode
-  ansible.builtin.command: docker compose up -d --remove-orphans
+  ansible.builtin.command: docker compose up -d --remove-orphans --no-recreate
   args:
     chdir: /opt/platform/orca
   register: orca_up
-  changed_when: orca_up.stderr is search('Built|Creat|Recreat|Start')
+  changed_when: orca_up.stderr is search('Built|Creat|Start')
 
-# A single-file mount (managed settings, gh-token, ops) changed in place: the running Orca and
-# agents only read it at their next start.
-- name: Restart servers whose mounted files changed
-  when: not ansible_check_mode and orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py', 'ops.sh']) | list | length > 0 and orca_up.stderr is not search('Recreat')
-  ansible.builtin.command: docker compose restart
+# A server whose service changed (a new image, compose.yml.j2) or whose single-file mounts changed in
+# place (managed settings, gh-token, ops: read only at the next start) is recreated or restarted by
+# the unit orca-drain-<server> once no agent works and no terminal is open (drain.sh later).
+- name: Servers to recreate or restart once idle
+  when: not ansible_check_mode
+  vars:
+    orca_mounts_changed: "{{ orca_files.results | selectattr('changed') | selectattr('item.dest', 'in', ['managed-settings.json', 'gh-token.py', 'ops.sh']) | list | length > 0 }}"
+  ansible.builtin.shell: |
+    want=$(docker compose config --hash {{ item.name }}) && want=${want#* }
+    have=$(docker container inspect -f '{% raw %}{{index .Config.Labels "com.docker.compose.config-hash"}}{% endraw %}' {{ item.name }})
+    [ "$want" = "$have" ] && {{ 'false' if orca_mounts_changed | bool else 'true' }} && exit 0
+    ./drain.sh later {{ item.name }} && echo later
   args:
     chdir: /opt/platform/orca
-  changed_when: true
+  loop: "{{ orca_servers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: orca_drain
+  changed_when: orca_drain.stdout | length > 0
 
 # The owner's workspaces (host_vars `projects`): each an Orca folder project ~/work/<project> holding
 # its repositories, cloned once (git as the App); a project or repository already there is left alone.
