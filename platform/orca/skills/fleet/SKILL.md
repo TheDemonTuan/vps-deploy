@@ -1,12 +1,12 @@
 ---
 name: fleet
-description: The vps-deploy nodes (n1 … n8) from this Orca server through `ops` - status, logs and containers at any time; root, files and ansible after the owner's 6-digit code. Use to check, fix, clean up or deploy anything on the nodes, the Hermes agents included.
+description: The vps-deploy nodes (n1 … n9) from this Orca server through `ops` - status, logs and containers at any time; root, files and ansible after the owner's 6-digit code. Use to check, fix, clean up or deploy anything on the nodes, the Hermes agents included.
 ---
 
 # The fleet (`ops`)
 
 - Any time: `ops <node|all> status|containers|stats|top|ports|firewall`, `ops <node> logs <container>
-  [lines]`, `inspect <container>`, `journal [unit] [lines]`, `unit <unit>`. `<node>`: n1 … n8 or the
+  [lines]`, `inspect <container>`, `journal [unit] [lines]`, `unit <unit>`. `<node>`: n1 … n9 or the
   full name; `ops nodes` lists them; `ops` alone prints the usage.
 - Root needs the owner's code: ask him for a 6-digit code naming the task and the nodes, then
   `ops all unlock <code>` (every node at once, one code). It lasts an hour, for this Claude Code

@@ -10,7 +10,7 @@
 #   ops <boss node> github <METHOD> /<path> ['<JSON>']  the GitHub API as the owner while unlocked
 #   ops <boss node> cloudflare <METHOD> /<path> ['<JSON>']  the Cloudflare API (/client/v4) as the owner while unlocked
 #   ops ansible <ansible-playbook arguments>   vps-deploy's site.yml as hermes-ops (unlock first)
-# <node>: n1 … n8 or the full name. SSH as hermes-ops, whose ForceCommand (hermes-ops.py on that node)
+# <node>: n1 … n9 or the full name. SSH as hermes-ops, whose ForceCommand (hermes-ops.py on that node)
 # allows only these. $OPS_POLICY (/etc/hermes-policy): boss-key, boss-known-hosts, ops-nodes ("<node> <address>").
 set -eu
 dir=${OPS_POLICY:-/etc/hermes-policy}
