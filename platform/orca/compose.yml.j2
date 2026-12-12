@@ -55,22 +55,22 @@ services:
       # Orca's own browser panes: agent-browser (the one Orca ships) driving Chrome, in place of the
       # Electron sidecar the image hides (Dockerfile).
       ORCA_BROWSER_EXECUTABLE: /usr/bin/google-chrome
-      # `ops` (platform/hermes/ops.sh): its key, hosts and nodes, and the checkout `ops ansible` runs.
+      # `ops` (platform/orca/ops.sh): its key, hosts and nodes, and the checkout `ops ansible` runs.
       OPS_POLICY: /etc/orca-policy
       OPS_REPO: /home/orca/work/coding/vps-deploy
 {% if s.github | default(false) %}
-      # git over HTTPS as the GitHub App tdt-hermes (gh-token, the key in the policy directory),
+      # git over HTTPS as the GitHub App tdt-orca (gh-token, the key in the policy directory),
       # never in a URL or .git/config; work goes to branches and pull requests.
-      GH_APP_ID: "5966075"
-      GH_APP_INSTALLATION_ID: "186822653"
+      GH_APP_ID: "6184418"
+      GH_APP_INSTALLATION_ID: "192099815"
       GH_APP_KEY: /etc/orca-policy/github-app.pem
       GIT_CONFIG_COUNT: "3"
       GIT_CONFIG_KEY_0: credential.https://github.com.helper
       GIT_CONFIG_VALUE_0: '!f() { test "$$1" = get && echo username=x-access-token && echo "password=$$(gh-token)"; }; f'
       GIT_CONFIG_KEY_1: user.name
-      GIT_CONFIG_VALUE_1: tdt-hermes[bot]
+      GIT_CONFIG_VALUE_1: tdt-orca[bot]
       GIT_CONFIG_KEY_2: user.email
-      GIT_CONFIG_VALUE_2: 362332754+tdt-hermes[bot]@users.noreply.github.com
+      GIT_CONFIG_VALUE_2: 368284963+tdt-orca[bot]@users.noreply.github.com
 {% endif %}
     # --refuse-public: a hostname pairing address would otherwise let public peers in; the only
     # peer is Traefik, on a private network.

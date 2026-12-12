@@ -67,25 +67,73 @@
   register: ops_pubkey
   failed_when: not ansible_check_mode and ops_pubkey.content is not defined
 
-- name: The Orca servers' keys (`ops` there too, platform/README.md "Orca")
-  ansible.builtin.slurp:
-    src: /etc/platform/{{ item.name }}/boss-key.pub
-  delegate_to: "{{ orca_host }}"
-  loop: "{{ hostvars[orca_host].orca_servers if orca_host else [] }}"
-  loop_control:
-    label: "{{ item.name }}"
-  register: ops_orca_keys
-  failed_when: not ansible_check_mode and ops_orca_keys.content is not defined
+# Orca's own way in (platform/orca/ops.sh, platform/README.md "Orca"): each server's ops key as
+# orca-ops, which may sudo anything, no code (the owner's choice, 2026-12-13). Before the boss's keys
+# below, so a run from Orca that drops its old line there has this one in place first.
+- name: Orca's way in
+  when: orca_host | length > 0
+  block:
+    - name: The Orca servers' keys
+      ansible.builtin.slurp:
+        src: /etc/platform/{{ item.name }}/ops-key.pub
+      delegate_to: "{{ orca_host }}"
+      loop: "{{ hostvars[orca_host].orca_servers }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: ops_orca_keys
+      failed_when: not ansible_check_mode and ops_orca_keys.content is not defined
+
+    - name: User orca-ops (root through sudo)
+      ansible.builtin.user:
+        name: orca-ops
+        system: true
+        home: /var/lib/orca-ops
+        shell: /bin/sh
+
+    - name: Sudo for orca-ops, any command
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/orca-ops
+        content: |
+          # ansible/roles/ops: the Orca servers (platform/orca/ops.sh), root without a code.
+          orca-ops ALL=(ALL) NOPASSWD: ALL
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Orca's keys, from the Orca node's address only
+      ansible.builtin.copy:
+        dest: /etc/ssh/orca-ops.keys
+        content: |
+          # ansible/roles/ops: each Orca server's ops key (on {{ orca_host }}).
+          {% for k in ops_orca_keys.results | default([]) if k.content is defined %}
+          restrict,from="{{ k.item.subnet if inventory_hostname == orca_host else hostvars[orca_host].edge_ip }}" {{ k.content | b64decode | trim }}
+          {% endfor %}
+        owner: root
+        group: root
+        mode: "0644"
+      register: ops_orca_keyfile
+
+    - name: "Sshd: orca-ops, commands only"
+      ansible.builtin.copy:
+        src: "{{ platform_src }}/orca/64-orca-ops.conf"
+        dest: /etc/ssh/sshd_config.d/64-orca-ops.conf
+        owner: root
+        group: root
+        mode: "0600"
+      register: ops_orca_sshd
+
+    - name: Reload sshd for orca-ops
+      when: ops_orca_keyfile.changed or ops_orca_sshd.changed
+      ansible.builtin.shell: restorecon /etc/ssh/orca-ops.keys /etc/ssh/sshd_config.d/64-orca-ops.conf && /usr/sbin/sshd -t && systemctl reload sshd
+      changed_when: true
 
 - name: It may log in only from the boss's address, without a terminal or forwarding
   ansible.builtin.copy:
     dest: /etc/ssh/hermes-ops.keys
     content: |
-      # ansible/roles/ops: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}), then each Orca server's.
+      # ansible/roles/ops: the boss agent's key ({{ hermes_boss_agent }} on {{ hermes_boss_host }}).
       restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ hermes_boss_from }}" {{ ops_pubkey.content | default('') | b64decode | trim }}
-      {% for k in ops_orca_keys.results | default([]) if k.content is defined %}
-      restrict,command="/usr/bin/sudo -n /usr/local/sbin/hermes-ops",from="{{ k.item.subnet if inventory_hostname == orca_host else hostvars[orca_host].edge_ip }}" {{ k.content | b64decode | trim }}
-      {% endfor %}
     owner: root
     group: root
     mode: "0644"

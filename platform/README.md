@@ -738,7 +738,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   full power, its secrets included: the boss is as trusted as the agents it manages. Their pinned
   config stays in git. A new key: delete `boss-key*` on n4 and run `--tags hermes` on n4, then
   the managed nodes, then `--tags ops` on every node.
-- Ops (the boss agent, every node, n1 included; `ansible/roles/ops`; the Orca servers too: Orca,
+- Ops (the boss agent, every node, n1 included; `ansible/roles/ops`; Orca has its own, Orca,
   Fleet): `ops` (`platform/hermes/ops.sh`,
   mounted at `/usr/local/bin/ops`) SSHes with the boss key as `hermes-ops` (`ops-nodes` beside it:
   each node's address, n4's at the bridge's gateway), whose `ForceCommand` (`61-hermes-ops.conf`;
@@ -822,7 +822,7 @@ in `TELEGRAM_ALLOWED_USERS` (its gateway logs `Unauthorized user: <id>`).
   no webhook), installed (186822653) on every repo of the owner's except OmniRoute (public, so
   readable; its own automation merges): contents, issues and pull requests read/write; Actions,
   checks and commit statuses read; no administration, workflows, secrets or environments.
-  `gh-token` (`platform/hermes/gh-token.py`, mounted at `/usr/local/bin/gh-token`) signs a JWT
+  `gh-token` (`platform/github/gh-token.py`, mounted at `/usr/local/bin/gh-token`) signs a JWT
   with the App key `/etc/platform/hermes/github-app.pem` (root, group 10000, 0640; GitHub keeps
   only its fingerprint: lost or leaked, generate a new one on the App's page, delete the old) and
   prints an installation token (an hour, cached in `~/.cache`); compose gives git a credential
@@ -1022,16 +1022,16 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   and `orca` browser commands run Chrome through that agent-browser too (`ORCA_BROWSER_EXECUTABLE`):
   Orca starts its Electron as a second browser (about 600 MB) whenever it finds it, so the image
   puts a script in its place (`/opt/Orca/orca-ide` → `orca-ide.bin`; Orca skips scripts).
-- **Fleet**: `ops` (`platform/hermes/ops.sh`, mounted at `/usr/local/bin/ops`), as the Hermes boss's
-  (Hermes agents, Ops): read-only checks on every node at any time, root (`root`, `ops ansible`) for
-  an hour after the owner's 6-digit code, for the Claude Code session that sent it
-  (`CLAUDE_CODE_SESSION_ID`, as `claude-<id>`). A node keeps one unlocked session: Orca's unlock ends
-  the boss's there, and the other way round. The orca role makes each server's `boss-key` (ops.sh's
-  name), `boss-known-hosts` and `ops-nodes` in `/etc/platform/<server>/` (`OPS_POLICY`; its own node
-  at the bridge gateway); the ops role lets the key in as `hermes-ops` from the Orca node's address
-  (the server's subnet on that node). The image has ansible-core (the workstation's version, through
+- **Fleet**: `ops` (`platform/orca/ops.sh`, mounted at `/usr/local/bin/ops`), Orca's own, nothing
+  shared with Hermes': checks and root (`root`, `ops ansible`) on every node at any time, no code
+  (the owner's choice, 2026-12-13). It SSHes as `orca-ops`, which may sudo anything
+  (`/etc/sudoers.d/orca-ops`), commands only (`64-orca-ops.conf`: no terminal or forwarding;
+  `restrict,from=` the Orca node's address, the server's subnet on that node). The orca role makes
+  each server's `ops-key`, `ops-known-hosts` and `ops-nodes` in `/etc/platform/<server>/`
+  (`OPS_POLICY`; its own node at the bridge gateway); the ops role lets the key in. Every command
+  goes to the node's journal through sudo. The image has ansible-core (the workstation's version, through
   uv) for `ops ansible` from `~/work/coding/vps-deploy` (`OPS_REPO`); the managed skill `fleet` says
-  how. A new key: delete `boss-key*` in `/etc/platform/<server>/`, then `--tags orca` on the Orca node
+  how. A new key: delete `ops-key*` in `/etc/platform/<server>/`, then `--tags orca` on the Orca node
   and `--tags ops` everywhere.
 - **Isolation**: uid 10100, no capabilities, `no-new-privileges`, `mem_limit` (`memory`),
   `oom_score_adj` 500, `orca.slice` (a fifth of the CPU when the edge is busy);
@@ -1052,14 +1052,12 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   profile `minecraft`, as did its packs and `web/seed` (`tools/orca_sync.sh` in mc-packs syncs more).
 - **Secrets**: `/etc/platform/orca/.env` (root, group 10100, 0640) with `ANTHROPIC_AUTH_TOKEN`, a
   client key of its own (display name `orca`, Home's `access/api-keys`); deleting it cuts the server
-  off. With `github: true`, `github-app.pem` next to it (a copy of Hermes', root, group 10100,
-  0640): git over HTTPS as tdt-hermes[bot] (`gh-token`), so work goes to branches and pull requests.
-  Claude Code there acts as its own App instead, `tdt-orca` (App ID 6184418, the owner's, private,
-  installation 192099815 on the same 9 repos; contents, issues, pull requests and workflows
-  read/write, Actions, checks and statuses read, no administration): `~/.local/bin/gh-token`
-  (ahead on PATH) runs this `gh-token` with its key `~/.config/orca-github/app.pem` and its own
-  cache, and `~/.claude/settings.json` `env` names it as the committer. Both sit in the volume, so
-  they outlive `--tags orca`. Every ruleset bypasses it by pull request like tdt-hermes, and so does
+  off. With `github: true`, `github-app.pem` next to it (root, group 10100, 0640): the key of
+  Orca's own GitHub App `tdt-orca` (App ID 6184418, the owner's, private, installation 192099815 on
+  the same 9 repos; contents, issues, pull requests and workflows read/write, Actions, checks and
+  statuses read, no administration). git over HTTPS as tdt-orca[bot] (`gh-token`,
+  `platform/github/gh-token.py`, the same script Hermes runs with its own App), so work goes to
+  branches and pull requests. Every ruleset bypasses it by pull request like tdt-hermes, and so does
   "Cloudflare changes: owner approves": the owner asked (2026-12-12) that Orca merge its own
   vps-deploy changes, Cloudflare included, while Hermes still waits for his review. Lost or leaked
   key: generate a new one on the App's page and delete the old.
