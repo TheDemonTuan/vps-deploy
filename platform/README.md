@@ -1069,8 +1069,9 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   works or waits for a person and no terminal is open, on two checks a minute apart, with no time
   limit (`systemctl status orca-drain-orca` shows what it waits for; close idle terminal tabs). So an
   `ops ansible` from the server finishes its turn first. A recreation still drops connected clients
-  for a few seconds; files and sessions stay in the volume. Another workspace: an entry in `projects`, then `--tags orca`. Bump Orca and Claude Code
-  in `platform/orca/Dockerfile` with their checksums, Chrome (`CHROME_VERSION`)
+  for a few seconds; files and sessions stay in the volume. Another workspace: an entry in `projects`, then `--tags orca`. Bump Orca in
+  `platform/orca/Dockerfile` with its checksum; Claude Code updates itself (its native install in the
+  home, `~/.local/bin/claude`, made from the image's copy once; `claude update` updates at once), Chrome (`CHROME_VERSION`)
   with each Google release.
 
 ## Vast.ai: Lunar Rewind renders (hermes-video)
