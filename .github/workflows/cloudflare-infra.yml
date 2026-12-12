@@ -36,7 +36,7 @@ jobs:
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
-          tofu_version: 1.13.10
+          tofu_version: v1.13.11
 
       - name: Check HCL formatting
         run: tofu fmt -check
@@ -104,7 +104,7 @@ jobs:
         if: steps.check_secrets.outputs.has_secrets == 'true'
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
-          tofu_version: 1.13.10
+          tofu_version: v1.13.11
           # The wrapper exits 0 for `plan -detailed-exitcode` with changes (opentofu/setup-opentofu#42), so main never applied.
           tofu_wrapper: false
 
