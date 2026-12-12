@@ -58,7 +58,7 @@ RUN apt-get update \
  && unzip -q -j /tmp/bun.zip bun-linux-x64/bun -d /usr/local/bin \
  && rm /tmp/bun.zip \
  && ln -s bun /usr/local/bin/bunx \
- && printf '#!/bin/bash\n# Bun as node; it answers `node script` but not `node --version`.\ncase "${1-}" in -v|--version) exec bun -p process.version ;; esac\nexec -a node bun "$@"\n' >/usr/local/bin/node \
+ && printf '#!/bin/bash\n# Bun as node; it answers `node script` but not `node --version`. Run as plain bun: named node,\n# it drops the first argument after `node -e <code>` (plugin hooks pass their script there).\ncase "${1-}" in -v|--version) exec bun -p process.version ;; esac\nexec bun "$@"\n' >/usr/local/bin/node \
  && chmod 0755 /usr/local/bin/node \
  && BUN_INSTALL=/opt/bun bun add -g --silent "ccstatusline@${CCSTATUSLINE_VERSION}" \
  && rm -rf /opt/bun/install/cache \
