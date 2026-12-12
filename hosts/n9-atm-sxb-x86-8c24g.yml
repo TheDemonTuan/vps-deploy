@@ -15,11 +15,12 @@ traefik:
   dynamic_dir: /opt/platform/edge/dynamic
   mount: /etc/traefik/dynamic
 # Strasbourg, FR: within NEAR_KM of Eygelshoven, so it shares Europe's readers (and Africa's, the
-# Middle East's) with n5 and n7; the US nodes take them when all three fail.
+# Middle East's) with n5 and n7; the US nodes take them when all three fail. Weight 40 over their
+# 30: 8 Ryzen 9950X cores and 24 GB against their 4-6 cores and 12-16 GB.
 edge:
   id: n9
   tunnel: 526f3225-b5de-45cd-80dc-b5072432ec72
-  weight: 0
+  weight: 40
   location: [48.58, 7.75]
 apps:
   mc-hub:
