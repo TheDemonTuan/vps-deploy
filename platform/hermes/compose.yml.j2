@@ -177,7 +177,7 @@ services:
   # 0600) is mounted here only, never in the agent; rclone serves that folder and nothing above it.
   # No cache: an upload is in Drive when its PUT returns. Deleted files go to Drive's trash.
   {{ agent.name }}-drive:
-    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
     container_name: {{ agent.name }}-drive
     restart: unless-stopped
     user: "10001:10001"
@@ -203,7 +203,7 @@ services:
   # /etc/platform/hermes-backup.env (root 0600): RCLONE_CONFIG_R2_ENDPOINT, RCLONE_CONFIG_R2_ACCESS_KEY_ID,
   # RCLONE_CONFIG_R2_SECRET_ACCESS_KEY (account token hermes-backups-<node>: objects of hermes-backups, that node's IP).
   backup:
-    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
     profiles: [backup]
     user: "10000:10000"
     read_only: true
