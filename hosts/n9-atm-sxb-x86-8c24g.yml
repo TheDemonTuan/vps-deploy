@@ -1,0 +1,41 @@
+version: 1
+host: n9-atm-sxb-x86-8c24g
+# AtmosNode (atmosnode.com, "VPS NVMe 5"; VirtFusion panel vm.byteproweb.com), OVH Strasbourg FR (EU-FR09),
+# AlmaLinux 10.3 x86-64 (the panel's "AlmaLinux 10 Micro" rebuilt with the fleet key for root, SELinux
+# shipped disabled; "Add a node" step 1 by hand), 8 vCPU (Ryzen 9 9950X), 24 GB, 240 GB NVMe. Balanced
+# apps and CLIProxyAPI.
+platform: linux/amd64
+ssh:
+  address: 46.105.34.32
+  port: 22
+  fingerprint: SHA256:E2pr/bsMbuB2jmIRgZqJAbX4yuH+IEOA00+qJF0y2dE
+  host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDDctwHYiZdj2K8H5jZ+r0T8JHQaCLC9+c/T0TjkDbTH
+traefik:
+  container: edge-traefik
+  dynamic_dir: /opt/platform/edge/dynamic
+  mount: /etc/traefik/dynamic
+# Strasbourg, FR: within NEAR_KM of Eygelshoven, so it shares Europe's readers (and Africa's, the
+# Middle East's) with n5 and n7; the US nodes take them when all three fail.
+edge:
+  id: n9
+  tunnel: 526f3225-b5de-45cd-80dc-b5072432ec72
+  weight: 0
+  location: [48.58, 7.75]
+apps:
+  mc-hub:
+    # Same bindings as on n1: the edge load balancer serves both hosts from either node.
+    api_host: thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: tuannguyenviet.site
+    work_dir: /opt/mc-hub
+    compose_project: mc-hub
+    edge_network: edge-mc-hub
+    route_name: mc-hub.yml
+  mc-hub-api:
+    api_host: api.thedemontuan.dev
+    dashboard_host: ""
+    dashboard_alias_host: minecraft-api.tuannguyenviet.site
+    work_dir: /opt/mc-hub-api
+    compose_project: mc-hub-api
+    edge_network: edge-mc-hub-api
+    route_name: mc-hub-api.yml

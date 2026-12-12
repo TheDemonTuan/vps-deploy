@@ -409,6 +409,13 @@ the nodes' `opc` keys); CI only lints it.
    `/etc/cloud/cloud.cfg.d/99-fleet.cfg` (`preserve_hostname: true`, `network: {config: disabled}`)
    so cloud-init keeps the hostname and the NetworkManager changes (profile `cloud-init enp1s0`), and
    its own 8 GB `/swapfile` instead of `/.swapfile`.
+   A VirtFusion panel (n9, AtmosNode: Rebuild → "AlmaLinux 10 Micro"): add the workstation's
+   `vps-fleet` key under SSH Keys and pick it in the rebuild (root by key, no password), timezone
+   UTC, a 4 GB swap (`/swap.img`), resolver 1.1.1.1. The Micro image lacks `sudo` and `grubby`
+   (install them first) and ships SELinux disabled (the n3 relabel steps) and the 99-fleet.cfg
+   cloud-init as on n8. Its IPv4 is a /32 with the gateway outside it: `ipv4.routes
+   "<gateway>/32"` on `cloud-init eth0` keeps the on-link route explicit (newer NetworkManager stops
+   adding it); `eth1` carries only IPv6, so `connection.autoconnect no` on it.
 2. **Cloudflare** (dashboard): the node's IP in the IP filter of the account tokens
    `litestream-mc-hub-db` and `mc-hub-media-nodes` (R2 backups and media; the litestream role
    fails on a node they refuse). Its tunnel `shared-edge-<host>` comes from `cloudflare/tofu`.
@@ -1118,10 +1125,10 @@ renders [Lunar Client](https://www.lunarclient.com) Rewind recordings with shade
   checks): only the owner's recordings, projects, packs and music go onto them, and the only key
   that reaches them is public.
 
-## CLIProxyAPI (n1, n2, n3, n4, n5, n6, n7, n8)
+## CLIProxyAPI (n1, n2, n3, n4, n5, n6, n7, n8, n9)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8.1.8 (`platform/cliproxyapi`, role
-`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all eight. All are nodes of
+`cliproxyapi`) on the nodes whose `host_vars` set `cliproxyapi: true`, all nine. All are nodes of
 [CLIProxyAPI Home](https://github.com/router-for-me/CLIProxyAPIHome) v1.3.0, which runs on both
 database nodes (`cliproxyapi_homes`: n1, n2) over one PostgreSQL database `home` (below): every
 account, client key and setting. Home refreshes the tokens and picks the account of each

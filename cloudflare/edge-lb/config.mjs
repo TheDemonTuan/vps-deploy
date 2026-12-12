@@ -78,6 +78,15 @@ export default {
       ],
       "name": "n8-vns-mia-x86-3c8g",
       "weight": 20
+    },
+    "n9": {
+      "ip": "46.105.34.32",
+      "location": [
+        48.58,
+        7.75
+      ],
+      "name": "n9-atm-sxb-x86-8c24g",
+      "weight": 0
     }
   },
   "rules": {
@@ -164,7 +173,8 @@ export default {
         "n5",
         "n6",
         "n7",
-        "n8"
+        "n8",
+        "n9"
       ],
       "primary": "n1",
       "rules": "mc-hub-api",
@@ -180,7 +190,8 @@ export default {
         "n5",
         "n6",
         "n7",
-        "n8"
+        "n8",
+        "n9"
       ],
       "primary": "n1",
       "rules": "cliproxyapi",
@@ -196,7 +207,8 @@ export default {
         "n5",
         "n6",
         "n7",
-        "n8"
+        "n8",
+        "n9"
       ],
       "primary": "n1",
       "rules": "cliproxyapi",
@@ -212,7 +224,8 @@ export default {
         "n5",
         "n6",
         "n7",
-        "n8"
+        "n8",
+        "n9"
       ],
       "primary": "n1",
       "rules": "mc-hub",
