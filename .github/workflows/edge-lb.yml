@@ -78,7 +78,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - run: python3 -m pip install 'PyYAML==6.0.3'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -107,7 +107,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - run: python3 -m pip install 'PyYAML==6.0.3'
       - name: Workers this change uploads (no Cloudflare access)
         run: |
@@ -127,7 +127,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - run: python3 -m pip install 'PyYAML==6.0.3'
       - name: Survey (hourly, strict; drift fails)
         env:
@@ -159,7 +159,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
       - run: python3 -m pip install 'PyYAML==6.0.3'
       - name: Deliver changed Workers (push, steady), or by hand a rollout step, rollback or unroute
         env:
