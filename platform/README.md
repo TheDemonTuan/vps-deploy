@@ -571,7 +571,7 @@ uploads edge-lb-live alone; the CrowdSec side with `ansible-playbook site.yml --
 
 ## Hermes agents (n3, n6, n7)
 
-[Hermes Agent](https://hermes-agent.nousresearch.com) v1.0.1, one container per agent and one
+[Hermes Agent](https://hermes-agent.nousresearch.com) v1.0.2, one container per agent and one
 Telegram bot per agent or profile, listed in `hermes_agents` in the `host_vars` of the node that
 runs it (fields: `ansible/group_vars/edge.yml`):
 
@@ -1065,9 +1065,13 @@ cloned once by the role (host_vars `projects`); Orca's worktrees and agents run 
   key: generate a new one on the App's page and delete the old.
   `machine-id` (made once by the role; the image links `/etc/machine-id` to it) keys whatever Orca
   seals (an Orca Cloud sign-in, were there one): a new one drops it.
-- **Changes**: `--tags orca` builds the image when a build file changed (the tag is their hash) and
-  recreates the server, which ends its running terminals and agents (files and sessions stay in the
-  volume). Another workspace: an entry in `projects`, then `--tags orca`. Bump Orca and Claude Code
+- **Changes**: `--tags orca` builds the image when a build file changed (the tag is their hash),
+  then returns; the server is recreated (or restarted, for a changed managed settings, gh-token or
+  ops) only once idle: the unit `orca-drain-<server>` (`platform/orca/drain.sh`) waits until no agent
+  works or waits for a person and no terminal is open, on two checks a minute apart, with no time
+  limit (`systemctl status orca-drain-orca` shows what it waits for; close idle terminal tabs). So an
+  `ops ansible` from the server finishes its turn first. A recreation still drops connected clients
+  for a few seconds; files and sessions stay in the volume. Another workspace: an entry in `projects`, then `--tags orca`. Bump Orca and Claude Code
   in `platform/orca/Dockerfile` with their checksums, Chrome (`CHROME_VERSION`)
   with each Google release.
 

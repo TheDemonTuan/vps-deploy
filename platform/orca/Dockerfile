@@ -4,8 +4,8 @@
 # to any of them builds the next image. Bump ORCA_* and CLAUDE_* together with their checksums.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 # renovate: datasource=github-releases depName=stablyai/orca extractVersion=^v(?<version>.+)$
-ARG ORCA_VERSION=1.4.305
-ARG ORCA_SHA256=ebb3a1dc95db827de66fe40daa2a1edb520032d4f4ad388014a83c225d1ecf95
+ARG ORCA_VERSION=1.4.308
+ARG ORCA_SHA256=4480f133db20cf7234c89223e897d205e699e66b5adaea70f20c85f18e328e0a
 # The owner's Claude Code release; checksum from downloads.claude.ai/claude-code-releases/<v>/manifest.json.
 ARG CLAUDE_VERSION=2.1.339
 ARG CLAUDE_SHA256=d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe
