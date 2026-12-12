@@ -7,8 +7,8 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 ARG ORCA_VERSION=1.4.308
 ARG ORCA_SHA256=4480f133db20cf7234c89223e897d205e699e66b5adaea70f20c85f18e328e0a
 # The owner's Claude Code release; checksum from downloads.claude.ai/claude-code-releases/<v>/manifest.json.
-ARG CLAUDE_VERSION=2.1.339
-ARG CLAUDE_SHA256=d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe
+ARG CLAUDE_VERSION=2.1.346
+ARG CLAUDE_SHA256=b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06
 # JavaScript is Bun alone; `node` runs it too, for npm packages' `#!/usr/bin/env node` scripts
 # (ccstatusline, mc-packs' Bedrock bot). Checksum from the release's SHASUMS256.txt.
 # renovate: datasource=github-releases depName=oven-sh/bun extractVersion=^bun-v(?<version>.+)$
